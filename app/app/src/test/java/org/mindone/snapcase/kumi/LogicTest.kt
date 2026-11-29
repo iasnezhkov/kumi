@@ -278,4 +278,43 @@ class LogicTest {
         val ramCaps = caps.copy(firmwareUpdate = false, persistentSettings = false)
         assertFalse(Routing.canOfferPairing(base.copy(device = dev.copy(capabilities = ramCaps), slots = null)))
     }
+
+    @Test
+    fun pairingSlotsFullAndOfferGateRespectMaxPairedHosts() {
+        val caps = Capabilities(
+            audioOut = true,
+            audioIn = false,
+            dsd = true,
+            parametricEq = true,
+            keymap = true,
+            layers = true,
+            battery = false,
+            persistentSettings = true,
+            firmwareUpdate = true,
+            developer = false,
+            lab = false,
+        )
+        val dev = DeviceInfo(1, KumiVersion(1, 2, 0), "1.2.0", 1L, listOf(1, 2, 3), "CASE-1".map { it.code }, false, caps)
+        val threeHosts = (0 until KumiLimits.MAX_PAIRED_HOSTS - 1).map {
+            PairedHostInfo(slot = it, fingerprint = listOf(it), label = "Phone $it")
+        }
+        val fourHosts = (0 until KumiLimits.MAX_PAIRED_HOSTS).map {
+            PairedHostInfo(slot = it, fingerprint = listOf(it), label = "Phone $it")
+        }
+
+        val emptyUnpaired = AuthStatus(sessionPaired = false, pairedSlot = null, hosts = emptyList())
+        val threeUnpaired = AuthStatus(sessionPaired = false, pairedSlot = null, hosts = threeHosts)
+        val fullUnpaired = AuthStatus(sessionPaired = false, pairedSlot = null, hosts = fourHosts)
+        val fullPaired = AuthStatus(sessionPaired = true, pairedSlot = 0, hosts = fourHosts)
+
+        assertFalse(Routing.pairingSlotsFull(emptyUnpaired))
+        assertFalse(Routing.pairingSlotsFull(threeUnpaired))
+        assertTrue(Routing.pairingSlotsFull(fullUnpaired))
+        assertFalse(Routing.pairingSlotsFull(fullPaired))
+
+        val base = KumiState(connected = true, device = dev, authStatus = threeUnpaired)
+        assertTrue(Routing.canOfferPairing(base))
+        assertFalse(Routing.canOfferPairing(base.copy(authStatus = fullUnpaired)))
+        assertFalse(Routing.offerPairing(base.copy(authStatus = fullUnpaired), dismissedKey = null))
+    }
 }

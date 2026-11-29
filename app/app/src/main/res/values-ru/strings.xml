@@ -1026,6 +1026,7 @@
     <string name="kumi_security_this_phone">этот телефон</string>
     <string name="kumi_security_revoke">Отозвать</string>
     <string name="kumi_security_unpair_all">Отвязать все</string>
+    <string name="kumi_security_slots_full">Все %1$d слота привязки заняты. Чтобы привязать этот телефон, нажмите «Отвязать все» и удерживайте Shift + Backspace на кейсе 2 с.</string>
     <string name="kumi_security_unpair_title">Отвязать все устройства?</string>
     <string name="kumi_security_unpair_body">Все привязанные телефоны и компьютеры будут удалены из кейса. Подтвердите удержанием Shift + Backspace на клавиатуре кейса.</string>
     <string name="kumi_security_rotate_serial">Сменить USB-серийник</string>

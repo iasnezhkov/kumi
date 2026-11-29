@@ -1026,6 +1026,7 @@
     <string name="kumi_security_this_phone">questo telefono</string>
     <string name="kumi_security_revoke">Revoca</string>
     <string name="kumi_security_unpair_all">Rimuovi tutti</string>
+    <string name="kumi_security_slots_full">Tutti i %1$d slot host sono occupati. Per associare questo telefono, tocca «Rimuovi tutti» e tieni premuto Shift + Backspace sulla custodia per 2 s.</string>
     <string name="kumi_security_unpair_title">Rimuovere tutti gli host?</string>
     <string name="kumi_security_unpair_body">Tutti i telefoni e computer abbinati verranno rimossi dalla cover. Conferma con Shift + Backspace sulla tastiera della cover.</string>
     <string name="kumi_security_rotate_serial">Ruota seriale USB</string>

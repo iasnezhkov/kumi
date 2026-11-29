@@ -20,12 +20,16 @@ object Routing {
 
     fun pairingKey(state: KumiState): String = state.device?.serialText ?: "default"
 
+    fun pairingSlotsFull(auth: AuthStatus): Boolean =
+        !auth.sessionPaired && auth.hosts.size >= KumiLimits.MAX_PAIRED_HOSTS
+
     fun canOfferPairing(state: KumiState): Boolean =
         state.connected &&
             !state.ramOnly &&
             state.diagnostics?.safeMode != true &&
             state.authStatus != null &&
-            !state.authStatus.sessionPaired
+            !state.authStatus.sessionPaired &&
+            state.authStatus.hosts.size < KumiLimits.MAX_PAIRED_HOSTS
 
     fun offerPairing(state: KumiState, dismissedKey: String?): Boolean =
         canOfferPairing(state) && dismissedKey != pairingKey(state)

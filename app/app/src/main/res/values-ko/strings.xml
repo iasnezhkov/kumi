@@ -1026,6 +1026,7 @@
     <string name="kumi_security_this_phone">이 휴대폰</string>
     <string name="kumi_security_revoke">해제</string>
     <string name="kumi_security_unpair_all">모두 해제</string>
+    <string name="kumi_security_slots_full">호스트 슬롯 %1$d개가 모두 가득 찼습니다. 이 휴대전화를 페어링하려면 「모두 해제」를 탭하고 케이스의 Shift + Backspace를 2초간 길게 누르세요.</string>
     <string name="kumi_security_unpair_title">모든 호스트를 해제할까요?</string>
     <string name="kumi_security_unpair_body">페어링된 모든 휴대폰과 컴퓨터가 케이스에서 삭제됩니다. 케이스 키보드에서 Shift + Backspace로 확인하세요.</string>
     <string name="kumi_security_rotate_serial">USB 시리얼 변경</string>

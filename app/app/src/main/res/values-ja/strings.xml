@@ -1026,6 +1026,7 @@
     <string name="kumi_security_this_phone">この端末</string>
     <string name="kumi_security_revoke">解除</string>
     <string name="kumi_security_unpair_all">すべて解除</string>
+    <string name="kumi_security_slots_full">%1$d台のペアリング枠がすべて埋まっています。この端末をペアリングするには「すべて解除」をタップし、ケースの Shift + Backspace を2秒間長押ししてください。</string>
     <string name="kumi_security_unpair_title">すべてのホストを解除しますか？</string>
     <string name="kumi_security_unpair_body">ペアリング済みのスマートフォンとPCがケースからすべて削除されます。ケースのキーボードで Shift + Backspace を押して確認します。</string>
     <string name="kumi_security_rotate_serial">USBシリアルを変更</string>

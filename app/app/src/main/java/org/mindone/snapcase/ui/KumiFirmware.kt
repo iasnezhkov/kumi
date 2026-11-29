@@ -725,6 +725,21 @@ private fun CaseSecurityCard(
                 }
             }
         }
+        val slotsFull = Routing.pairingSlotsFull(auth)
+        if (slotsFull) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(
+                    stringResource(R.string.kumi_security_slots_full, KumiLimits.MAX_PAIRED_HOSTS),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -740,8 +755,14 @@ private fun CaseSecurityCard(
                 }
             }
             if (auth.hosts.isNotEmpty()) {
-                TextButton(onClick = onUnpairAll, enabled = !busy) {
-                    Text(stringResource(R.string.kumi_security_unpair_all))
+                if (slotsFull) {
+                    FilledTonalButton(onClick = onUnpairAll, enabled = !busy) {
+                        Text(stringResource(R.string.kumi_security_unpair_all))
+                    }
+                } else {
+                    TextButton(onClick = onUnpairAll, enabled = !busy) {
+                        Text(stringResource(R.string.kumi_security_unpair_all))
+                    }
                 }
             }
         }
