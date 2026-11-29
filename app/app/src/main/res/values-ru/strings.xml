@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">Двойное нажатие для медиа</string>
     <string name="shortcuts_media_desc">Вне полей ввода (включая экран блокировки): 2× Левый Shift = прошлый трек, 2× Backspace = следующий трек, 2× Пробел = пауза / воспроизведение.</string>
     <string name="shortcuts_media_toggle">Управление музыкой двойным нажатием</string>
-    <string name="settings_launcher_title">Лаунчер</string>
-    <string name="settings_launcher_bridge">Быстрые действия из лаунчера</string>
-    <string name="settings_launcher_bridge_text">Передавать статус ЦАП, эквалайзера и слоёв в MindOne Launcher и разрешить быстрые переключатели звука.</string>
     <string name="shortcuts_tab_speed_keys">Быстрый запуск</string>
     <string name="kumi_auto_level">Автогромкость (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

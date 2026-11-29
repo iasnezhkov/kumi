@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">ダブルタップでメディア操作</string>
     <string name="shortcuts_media_desc">入力欄以外（ロック画面含む）: 左 Shift×2＝前の曲、Backspace×2＝次の曲、Space×2＝再生／一時停止。</string>
     <string name="shortcuts_media_toggle">ダブルタップメディア操作を有効化</string>
-    <string name="settings_launcher_title">ランチャー</string>
-    <string name="settings_launcher_bridge">ランチャーのクイック操作を許可</string>
-    <string name="settings_launcher_bridge_text">DAC・EQ・レイヤーの状態を MindOne Launcher と共有し、オーディオのクイック切替を許可します。</string>
     <string name="shortcuts_tab_speed_keys">スピードキー</string>
     <string name="kumi_auto_level">オートレベル (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

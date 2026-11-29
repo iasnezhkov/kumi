@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">Sterowanie mediami dwuklikiem</string>
     <string name="shortcuts_media_desc">Poza polami tekstowymi (także na ekranie blokady): 2× Lewy Shift = poprzedni utwór, 2× Backspace = następny utwór, 2× Spacja = odtwarzaj/pauza.</string>
     <string name="shortcuts_media_toggle">Włącz dwuklik multimediów</string>
-    <string name="settings_launcher_title">Launcher</string>
-    <string name="settings_launcher_bridge">Zezwól na szybkie sterowanie z launchera</string>
-    <string name="settings_launcher_bridge_text">Udostępnia stan DAC, EQ i warstw w MindOne Launcher oraz pozwala na szybkie przełączanie dźwięku.</string>
     <string name="shortcuts_tab_speed_keys">Szybki start</string>
     <string name="kumi_auto_level">Autopoziom (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

@@ -41,23 +41,20 @@ fun AppSettingsScreen(prefs: AppPreferences) {
 
     val shChannel = stringResource(R.string.settings_update_channel)
     val shDemo = stringResource(R.string.menu_demo)
-    val shLauncher = stringResource(R.string.settings_launcher_title)
     val shBack = stringResource(R.string.action_back)
     val settingsKeys = rememberMnemonicKeys(
         specs = listOf(
             ShortcutSpec("channel", shChannel, KeyEvent.KEYCODE_U),
-            ShortcutSpec("launcher", shLauncher, KeyEvent.KEYCODE_L),
             ShortcutSpec("demo", shDemo, KeyEvent.KEYCODE_D),
         ),
     )
     RegisterScreenKeys(
-        key = listOf(settings.includePrereleases, settings.demoMode, settings.launcherBridgeEnabled, settingsKeys),
+        key = listOf(settings.includePrereleases, settings.demoMode, settingsKeys),
         shortcuts = settingsKeys.pairs() + ("⌫" to shBack),
     ) { code, repeat ->
         if (repeat) return@RegisterScreenKeys false
         when (settingsKeys.idFor(code)) {
             "channel" -> { prefs.setIncludePrereleases(!settings.includePrereleases); true }
-            "launcher" -> { prefs.setLauncherBridgeEnabled(!settings.launcherBridgeEnabled); true }
             "demo" -> { prefs.setDemoMode(!settings.demoMode); true }
             else -> false
         }
@@ -125,17 +122,6 @@ fun AppSettingsScreen(prefs: AppPreferences) {
                 if (repository != settings.releaseRepository && repoValid) {
                     TextButton(onClick = { prefs.setReleaseRepository(repository) }) { Text(stringResource(R.string.action_save)) }
                 }
-            }
-        }
-        item {
-            SectionCard(stringResource(R.string.settings_launcher_title)) {
-                ToggleRow(
-                    title = stringResource(R.string.settings_launcher_bridge),
-                    subtitle = stringResource(R.string.settings_launcher_bridge_text),
-                    checked = settings.launcherBridgeEnabled,
-                    onCheckedChange = { prefs.setLauncherBridgeEnabled(it) },
-                    keyHint = settingsKeys.label("launcher"),
-                )
             }
         }
         item {

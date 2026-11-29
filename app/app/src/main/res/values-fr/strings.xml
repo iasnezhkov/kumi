@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">Double appui multimédia</string>
     <string name="shortcuts_media_desc">Hors champs texte (y compris écran verrouillé) : 2× Maj gauche = piste précédente, 2× Retour arrière = piste suivante, 2× Espace = lecture/pause.</string>
     <string name="shortcuts_media_toggle">Activer les touches média double appui</string>
-    <string name="settings_launcher_title">Lanceur</string>
-    <string name="settings_launcher_bridge">Autoriser les commandes rapides du lanceur</string>
-    <string name="settings_launcher_bridge_text">Partage l\'état du DAC, de l\'égaliseur et des couches avec MindOne Launcher et autorise les commandes audio rapides.</string>
     <string name="shortcuts_tab_speed_keys">Touches rapides</string>
     <string name="kumi_auto_level">Niveau auto (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

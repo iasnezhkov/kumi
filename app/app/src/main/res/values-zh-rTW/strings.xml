@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">雙擊控制媒體播放</string>
     <string name="shortcuts_media_desc">在非輸入區域（包括鎖定畫面）：雙擊左 Shift = 上一首，雙擊 Backspace = 下一首，雙擊空白鍵 = 播放/暫停。</string>
     <string name="shortcuts_media_toggle">啟用雙擊媒體鍵</string>
-    <string name="settings_launcher_title">啟動器</string>
-    <string name="settings_launcher_bridge">允許啟動器快捷控制</string>
-    <string name="settings_launcher_bridge_text">與 MindOne Launcher 分享 DAC、等化器與圖層狀態，並允許快捷切換音訊選項。</string>
     <string name="shortcuts_tab_speed_keys">速啟鍵</string>
     <string name="kumi_auto_level">自動響度 (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

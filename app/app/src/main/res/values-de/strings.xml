@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">Doppelklick-Mediensteuerung</string>
     <string name="shortcuts_media_desc">Außerhalb von Textfeldern (auch auf dem Sperrbildschirm): 2× Linke Umschalttaste = vorheriger Titel, 2× Backspace = nächster Titel, 2× Leertaste = Wiedergabe/Pause.</string>
     <string name="shortcuts_media_toggle">Doppelklick-Medientasten aktivieren</string>
-    <string name="settings_launcher_title">Launcher</string>
-    <string name="settings_launcher_bridge">Schnellsteuerung im Launcher erlauben</string>
-    <string name="settings_launcher_bridge_text">Live-Status von DAC, EQ und Ebenen mit MindOne Launcher teilen und schnelle Audio-Schalter erlauben.</string>
     <string name="shortcuts_tab_speed_keys">Schnelltasten</string>
     <string name="kumi_auto_level">Auto-Pegel (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

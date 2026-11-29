@@ -1006,9 +1006,6 @@
     <string name="shortcuts_media_title">Double-tap media controls</string>
     <string name="shortcuts_media_desc">Outside text fields (including lock screen): 2× Left Shift = previous track, 2× Backspace = next track, 2× Space = play/pause.</string>
     <string name="shortcuts_media_toggle">Enable double-tap media keys</string>
-    <string name="settings_launcher_title">Launcher</string>
-    <string name="settings_launcher_bridge">Allow Launcher quick controls</string>
-    <string name="settings_launcher_bridge_text">Share live DAC, EQ, and layer status with MindOne Launcher and let it toggle quick audio controls.</string>
     <string name="shortcuts_tab_speed_keys">Speed keys</string>
     <string name="kumi_auto_level">Auto-level (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

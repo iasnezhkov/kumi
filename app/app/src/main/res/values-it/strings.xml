@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">Controlli media con doppio tocco</string>
     <string name="shortcuts_media_desc">Fuori dai campi di testo (anche su schermata di blocco): 2× Shift sin. = brano precedente, 2× Backspace = brano successivo, 2× Spazio = play/pausa.</string>
     <string name="shortcuts_media_toggle">Attiva doppio tocco multimediale</string>
-    <string name="settings_launcher_title">Launcher</string>
-    <string name="settings_launcher_bridge">Consenti controlli rapidi del launcher</string>
-    <string name="settings_launcher_bridge_text">Condivide stato DAC, EQ e livelli con MindOne Launcher e consente i controlli audio rapidi.</string>
     <string name="shortcuts_tab_speed_keys">Tasti rapidi</string>
     <string name="kumi_auto_level">Livello auto (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>

@@ -990,9 +990,6 @@
     <string name="shortcuts_media_title">두 번 눌러 미디어 제어</string>
     <string name="shortcuts_media_desc">입력창 밖(잠금 화면 포함): 왼쪽 Shift 2× = 이전 곡, Backspace 2× = 다음 곡, Space 2× = 재생/일시정지.</string>
     <string name="shortcuts_media_toggle">두 번 눌러 미디어 제어 켜기</string>
-    <string name="settings_launcher_title">런처</string>
-    <string name="settings_launcher_bridge">런처 빠른 제어 허용</string>
-    <string name="settings_launcher_bridge_text">DAC, EQ 및 레이어 상태를 MindOne Launcher와 공유하고 빠른 오디오 제어를 허용합니다.</string>
     <string name="shortcuts_tab_speed_keys">스피드 키</string>
     <string name="kumi_auto_level">자동 음량 (LUFS)</string>
     <string name="kumi_auto_level_target">%1$d LUFS</string>
