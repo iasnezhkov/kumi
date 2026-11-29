@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">Desparear todos os dispositivos?</string>
     <string name="kumi_security_unpair_body">Todos os telefones e computadores pareados serão removidos da capa. Confirme com Shift + Backspace no teclado da capa.</string>
     <string name="kumi_security_rotate_serial">Girar serial USB</string>
+    <string name="kumi_keys_media_window">Janela de toque</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">Emparelhe este telefone com a capa</string>
+    <string name="kumi_pair_banner_body">Configuração única para que o teclado, o Line-Out e as atualizações funcionem automaticamente, bloqueando dispositivos desconhecidos.</string>
+    <string name="kumi_pair_done_note">Este telefone está emparelhado com a capa.</string>
 </resources>

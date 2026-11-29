@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">Відв\'язати всі пристрої?</string>
     <string name="kumi_security_unpair_body">Усі прив\'язані телефони та комп\'ютери буде видалено з кейса. Підтвердьте утриманням Shift + Backspace на клавіатурі кейса.</string>
     <string name="kumi_security_rotate_serial">Змінити USB-серійник</string>
+    <string name="kumi_keys_media_window">Вікно натискання</string>
+    <string name="kumi_keys_media_window_ms">%1$d мс</string>
+    <string name="kumi_pair_banner_title">Прив’яжіть телефон до кейса</string>
+    <string name="kumi_pair_banner_body">Одноразове налаштування: розкладка, Line-Out та оновлення застосовуватимуться без підтвердження з клавіатури, а сторонні пристрої залишаться заблокованими.</string>
+    <string name="kumi_pair_done_note">Цей телефон прив’язано до кейса.</string>
 </resources>

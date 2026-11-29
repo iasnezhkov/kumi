@@ -388,7 +388,7 @@ impl Shared {
         drop(controls);
         self.settings_revision.set(self.settings_revision.get().wrapping_add(1));
         let mut uac = self.uac.borrow_mut();
-        if !uac.present() {
+        if !uac.present() || uac.ota_silenced() {
             uac.set_eq_active(active_eq);
         }
         (true, keymap_dirty)
@@ -1150,7 +1150,7 @@ async fn requests<'d>(mut input: usb::Endpoint<'d>, shared: &Shared, jedec: [u8;
         };
         {
             let mut uac = shared.uac.borrow_mut();
-            if !uac.present() {
+            if !uac.present() || uac.ota_silenced() {
                 uac.set_eq_active(active_eq);
             }
         }

@@ -33,11 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -375,12 +377,22 @@ fun RegisterScreenKeys(
     onKey: (Int, Boolean) -> Boolean,
 ) {
     val bus = LocalScreenKeyBus.current ?: return
-    DisposableEffect(bus, key, shortcuts, onKey) {
-        bus.screenHandler = onKey
-        bus.shortcuts = shortcuts
+    val currentOnKey by rememberUpdatedState(onKey)
+    val currentShortcuts by rememberUpdatedState(shortcuts)
+    SideEffect {
+        if (bus.shortcuts != currentShortcuts) {
+            bus.shortcuts = currentShortcuts
+        }
+    }
+    DisposableEffect(bus, key) {
+        val delegate: (Int, Boolean) -> Boolean = { code, repeat -> currentOnKey(code, repeat) }
+        bus.screenHandler = delegate
+        bus.shortcuts = currentShortcuts
         onDispose {
-            if (bus.screenHandler === onKey) bus.screenHandler = null
-            if (bus.shortcuts === shortcuts) bus.shortcuts = emptyList()
+            if (bus.screenHandler === delegate) {
+                bus.screenHandler = null
+                bus.shortcuts = emptyList()
+            }
         }
     }
 }
@@ -392,19 +404,23 @@ fun RegisterScreenTabs(
     onSelect: (Int) -> Unit,
 ) {
     val bus = LocalScreenKeyBus.current ?: return
-    DisposableEffect(bus, count, current, onSelect) {
+    val currentCount by rememberUpdatedState(count)
+    val currentIndex by rememberUpdatedState(current)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    DisposableEffect(bus) {
         val cycle: (Boolean) -> Boolean = { reverse ->
-            if (count <= 1) {
+            val n = currentCount
+            if (n <= 1) {
                 false
             } else {
-                val next = if (reverse) (current + count - 1) % count else (current + 1) % count
-                onSelect(next)
+                val next = if (reverse) (currentIndex + n - 1) % n else (currentIndex + 1) % n
+                currentOnSelect(next)
                 true
             }
         }
         val direct: (Int) -> Boolean = { idx ->
-            if (idx in 0 until count) {
-                onSelect(idx)
+            if (idx in 0 until currentCount) {
+                currentOnSelect(idx)
                 true
             } else {
                 false

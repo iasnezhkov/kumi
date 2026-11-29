@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">Отвязать все устройства?</string>
     <string name="kumi_security_unpair_body">Все привязанные телефоны и компьютеры будут удалены из кейса. Подтвердите удержанием Shift + Backspace на клавиатуре кейса.</string>
     <string name="kumi_security_rotate_serial">Сменить USB-серийник</string>
+    <string name="kumi_keys_media_window">Окно нажатия</string>
+    <string name="kumi_keys_media_window_ms">%1$d мс</string>
+    <string name="kumi_pair_banner_title">Привяжите телефон к кейсу</string>
+    <string name="kumi_pair_banner_body">Настройка на один раз: раскладка, Line-Out и обновления будут применяться без подтверждения с клавиатуры, а чужие устройства останутся заблокированы.</string>
+    <string name="kumi_pair_done_note">Этот телефон привязан к кейсу.</string>
 </resources>

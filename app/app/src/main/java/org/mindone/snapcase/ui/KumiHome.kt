@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -97,6 +99,7 @@ import org.mindone.snapcase.kumi.KumiState
 import org.mindone.snapcase.kumi.KumiVersion
 import org.mindone.snapcase.kumi.OutputFilter
 import org.mindone.snapcase.kumi.ReleaseVersion
+import org.mindone.snapcase.kumi.Routing
 import org.mindone.snapcase.kumi.SlotState
 import org.mindone.snapcase.kumi.ToneEqSettings
 import org.mindone.snapcase.protocol.DacFilter
@@ -114,6 +117,8 @@ fun KumiHomeScreen(
     onOpenShortcuts: () -> Unit,
     onOpenFirmware: () -> Unit,
     onOpenUpdates: () -> Unit = onOpenFirmware,
+    pairingBannerDismissed: String? = null,
+    onDismissPairingBanner: (String) -> Unit = {},
     onEnableDemo: () -> Unit = {},
     overflowMenu: @Composable () -> Unit = {},
 ) {
@@ -353,6 +358,11 @@ fun KumiHomeScreen(
                         fwVersion = fwUpdate?.toString(),
                         appUpdate = appUpdate,
                         onOpenUpdates = onOpenUpdates,
+                    )
+                } else if (Routing.offerPairing(state, pairingBannerDismissed)) {
+                    HomePairingCard(
+                        onPair = { kumi.pairThisPhone() },
+                        onDismiss = { onDismissPairingBanner(Routing.pairingKey(state)) },
                     )
                 }
 
@@ -611,6 +621,71 @@ private fun HomeUpdateCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(stringResource(R.string.kumi_updates_cta_short), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePairingCard(
+    onPair: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_lock),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    stringResource(R.string.kumi_pair_banner_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                stringResource(R.string.kumi_pair_banner_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(
+                    onClick = onPair,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(stringResource(R.string.kumi_security_pair_action), style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSecondaryContainer),
+                ) {
+                    Text(stringResource(R.string.kumi_offer_later), style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

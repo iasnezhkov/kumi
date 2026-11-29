@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">取消所有主機配對？</string>
     <string name="kumi_security_unpair_body">將從保護殼移除所有已配對的手機與電腦。請在保護殼鍵盤上按住 Shift + Backspace 確認。</string>
     <string name="kumi_security_rotate_serial">輪換 USB 序號</string>
+    <string name="kumi_keys_media_window">雙擊間隔</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">將此手機與保護殼配對</string>
+    <string name="kumi_pair_banner_body">一次性設定：之後鍵盤配置、Line-Out 與韌體更新將自動生效，同時阻擋未授權裝置。</string>
+    <string name="kumi_pair_done_note">此手機已與保護殼配對。</string>
 </resources>

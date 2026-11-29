@@ -231,4 +231,51 @@ class LogicTest {
         assertEquals(validSha, apps[0].sha256)
         assertNull(apps[1].sha256)
     }
+
+    @Test
+    fun pairingOfferShowsOnlyForConnectedUnpairedNormalCaseAndRespectsDismissal() {
+        val caps = Capabilities(
+            audioOut = true,
+            audioIn = false,
+            dsd = true,
+            parametricEq = true,
+            keymap = true,
+            layers = true,
+            battery = false,
+            persistentSettings = true,
+            firmwareUpdate = true,
+            developer = false,
+            lab = false,
+        )
+        val dev = DeviceInfo(1, KumiVersion(1, 2, 0), "1.2.0", 1L, listOf(1, 2, 3), "CASE-1".map { it.code }, false, caps)
+        val unpaired = AuthStatus(sessionPaired = false, pairedSlot = null, hosts = emptyList())
+        val paired = AuthStatus(sessionPaired = true, pairedSlot = 0, hosts = emptyList())
+        val base = KumiState(connected = true, device = dev, authStatus = unpaired)
+
+        assertTrue(Routing.canOfferPairing(base))
+        assertTrue(Routing.offerPairing(base, dismissedKey = null))
+        assertFalse(Routing.offerPairing(base, dismissedKey = "CASE-1"))
+        assertTrue(Routing.offerPairing(base, dismissedKey = "CASE-2"))
+
+        assertFalse(Routing.canOfferPairing(base.copy(connected = false)))
+        assertFalse(Routing.canOfferPairing(base.copy(authStatus = null)))
+        assertFalse(Routing.canOfferPairing(base.copy(authStatus = paired)))
+        assertFalse(
+            Routing.canOfferPairing(
+                base.copy(
+                    diagnostics = Diagnostics(
+                        bootCount = 1L,
+                        safeMode = true,
+                        stage = 0,
+                        uptimeMs = 1_000L,
+                        droppedEvents = 0L,
+                        watchdogArmed = true,
+                        lastCrash = null,
+                    ),
+                ),
+            ),
+        )
+        val ramCaps = caps.copy(firmwareUpdate = false, persistentSettings = false)
+        assertFalse(Routing.canOfferPairing(base.copy(device = dev.copy(capabilities = ramCaps), slots = null)))
+    }
 }

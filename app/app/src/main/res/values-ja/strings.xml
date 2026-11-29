@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">すべてのホストを解除しますか？</string>
     <string name="kumi_security_unpair_body">ペアリング済みのスマートフォンとPCがケースからすべて削除されます。ケースのキーボードで Shift + Backspace を押して確認します。</string>
     <string name="kumi_security_rotate_serial">USBシリアルを変更</string>
+    <string name="kumi_keys_media_window">タップ間隔</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">このスマホをケースとペアリング</string>
+    <string name="kumi_pair_banner_body">一度ペアリングすると、キー設定・Line-Out・更新が自動で適用され、未登録端末からの操作をブロックします。</string>
+    <string name="kumi_pair_done_note">このスマホはケースとペアリング済みです。</string>
 </resources>

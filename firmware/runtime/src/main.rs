@@ -317,6 +317,7 @@ where
     const SLEEP_SOF_TIMEOUT_US: u64 = 5_000_000;
     const WAKEUP_GRACE_US: u64 = 2_000_000;
     const IDLE_SLEEP_MS: u32 = 30_000;
+    const AUTOSAVE_QUIET_MS: u32 = 250;
     let boot_us = board::monotonic_us();
     let mut last_sof_us = boot_us;
     let mut wakeup_grace_until_us = 0u64;
@@ -325,6 +326,8 @@ where
     let mut remote_wakeup_sent = false;
     let mut idle_streak = 0u8;
     let mut last_rpc = shared.rpc_activity.get();
+    let mut last_rpc_ms = (boot_us / 1_000) as u32;
+    let mut audio_quiet_since_ms: Option<u32> = None;
     let mut frame = kumi_chip::regs::usb_frame();
     let mut counting = false;
     loop {
@@ -336,14 +339,15 @@ where
         }
         let _ = reports.as_mut().poll(&mut context);
         let mut loop_busy = false;
-        let rpc_now = shared.rpc_activity.get();
-        if rpc_now != last_rpc {
-            last_rpc = rpc_now;
-            loop_busy = true;
-        }
         let now = kumi_chip::regs::usb_frame();
         let now_us = board::monotonic_us();
         let mono_ms = (now_us / 1_000) as u32;
+        let rpc_now = shared.rpc_activity.get();
+        if rpc_now != last_rpc {
+            last_rpc = rpc_now;
+            last_rpc_ms = mono_ms;
+            loop_busy = true;
+        }
         if boot_grace && now_us.saturating_sub(boot_us) >= SLEEP_BOOT_GRACE_US {
             boot_grace = false;
         }
@@ -374,7 +378,16 @@ where
             keymap_dirty = true;
         }
         let streaming = audio.as_ref().is_some_and(uac::Stream::streaming);
-        let _ = shared.persist_settings(shared.take_flush(), streaming);
+        let audio_active_now = streaming || shared.audio.borrow().busy();
+        if audio_active_now {
+            audio_quiet_since_ms = None;
+        } else {
+            let _ = audio_quiet_since_ms.get_or_insert(mono_ms);
+        }
+        let autosave_blocked = audio_active_now
+            || audio_quiet_since_ms.is_none_or(|since| mono_ms.wrapping_sub(since) < AUTOSAVE_QUIET_MS)
+            || mono_ms.wrapping_sub(last_rpc_ms) < AUTOSAVE_QUIET_MS;
+        let _ = shared.persist_settings(shared.take_flush(), autosave_blocked);
         let want_audio = board::raw_access()
             || !shared.controls.borrow().dac_extras().auto_uac_on_jack
             || shared.uac.borrow().jack() == Jack::Headphones;
@@ -389,7 +402,7 @@ where
             && !shared.audio.borrow().busy();
         if !need_reenum {
             usb_reboot_at = None;
-        } else if can_reenum && !shared.autosave_pending() {
+        } else if can_reenum {
             let _ = usb_reboot_at.get_or_insert_with(|| mono_ms.wrapping_add(200));
         }
         if let Some(at) = usb_reboot_at

@@ -524,4 +524,48 @@ class KumiSessionTest {
         assertFalse(rig.state.authStatus?.sessionPaired == true)
         assertTrue(rig.state.authStatus?.hosts?.isEmpty() == true)
     }
+
+    @Test
+    fun selectEqUpdatesOptimisticallyWithoutExtraAudioStatusRoundTrip() = runTest {
+        val rig = connected()
+        rig.bridge.calls.clear()
+        rig.session.selectEq(null)
+        assertNull(rig.state.audio?.eqActive)
+        advanceUntilIdle()
+        assertEquals(listOf("audio/eq/select"), rig.bridge.calls)
+        assertNull(rig.state.audio?.eqActive)
+        assertNull(rig.state.error)
+    }
+
+    @Test
+    fun pollMetersYieldsWhileMutationIsPendingAndResumesAfter() = runTest {
+        val rig = Rig(this)
+        rig.bridge.handlers["audio/status"] = { """{"ok":${Contract.json.getJSONObject("audio_status")}}""" }
+        rig.session.refreshNow()
+        assertNotNull(rig.state.audio?.stream)
+        rig.bridge.calls.clear()
+
+        val meterJob = rig.session.pollMeters()
+        rig.session.selectEq(null)
+        advanceUntilIdle()
+        meterJob.join()
+        assertEquals(0, rig.bridge.calls.count { it == "audio/meters" })
+        assertEquals(0, rig.bridge.calls.count { it == "audio/spectrum" })
+        assertEquals(listOf("audio/eq/select"), rig.bridge.calls)
+
+        rig.bridge.calls.clear()
+        rig.session.pollMetersNow()
+        assertEquals(1, rig.bridge.calls.count { it == "audio/meters" })
+        assertEquals(1, rig.bridge.calls.count { it == "audio/spectrum" })
+    }
+
+    @Test
+    fun pollDoesNotOverwriteOptimisticEqWhileMutationIsQueued() = runTest {
+        val rig = connected()
+        assertEquals(0, rig.state.audio?.eqActive)
+        rig.session.refresh()
+        rig.session.selectEq(null)
+        advanceUntilIdle()
+        assertNull(rig.state.audio?.eqActive)
+    }
 }

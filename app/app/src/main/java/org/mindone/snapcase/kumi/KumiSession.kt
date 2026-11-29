@@ -2,6 +2,8 @@
 package org.mindone.snapcase.kumi
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -107,6 +109,8 @@ class KumiSession(
     private val connecting = Mutex()
     private val eqJobs = ConcurrentHashMap<Int, Job>()
     private val eqBefore = ConcurrentHashMap<Int, EqSnapshot>()
+    private val pendingMutations = AtomicInteger(0)
+    private val audioMutationGen = AtomicLong(0)
     @Volatile private var toneJob: Job? = null
     @Volatile private var presenceJob: Job? = null
 
@@ -465,6 +469,7 @@ class KumiSession(
 
     private fun poll(c: KumiClient) {
         runCatching {
+            val audioGenBefore = audioMutationGen.get()
             val audio = c.audioStatus()
             val keyboard = c.keyboardStatus()
             if (audio.stream == null) {
@@ -476,11 +481,15 @@ class KumiSession(
                 c.pollTopics()
             }
             val prev = _state.value
+            val preserveEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
+            val mergedAudio = if (preserveEq && prev.audio != null) audio.copy(eqActive = prev.audio.eqActive) else audio
             val clearTransient = prev.error != null && prev.errorKind == null
-            if (prev.audio != audio || prev.keyboard != keyboard || clearTransient) {
+            if (prev.audio != mergedAudio || prev.keyboard != keyboard || clearTransient) {
                 _state.update {
+                    val keepEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
+                    val nextAudio = if (keepEq && it.audio != null) audio.copy(eqActive = it.audio.eqActive) else audio
                     it.copy(
-                        audio = audio,
+                        audio = nextAudio,
                         keyboard = keyboard,
                         error = if (clearTransient) null else it.error,
                         errorBridgeKind = if (clearTransient) null else it.errorBridgeKind,
@@ -494,9 +503,11 @@ class KumiSession(
     fun pollMeters(): Job = scope.launch(dispatcher) { pollMetersNow() }
 
     suspend fun pollMetersNow() = withContext(dispatcher) {
+        if (pendingMutations.get() > 0) return@withContext
         val c = client ?: return@withContext
         if (_state.value.audio?.stream == null) return@withContext
         runCatching { c.audioMeters() }.getOrNull()?.let { m -> _liveMeters.value = m }
+        if (pendingMutations.get() > 0) return@withContext
         if (spectrumSupported) {
             runCatching { c.audioSpectrum() }.getOrNull()?.let { s -> _liveSpectrum.value = s }
         }
@@ -533,7 +544,14 @@ class KumiSession(
     ): Job {
         _state.update { optimistic(it).copy(error = null, errorKind = null, errorBridgeKind = null) }
         SnapLiveMirror.update(_state.value, _kind.value)
-        return scope.launch(dispatcher) { perform(send, retry, onSuccess, recover) }
+        pendingMutations.incrementAndGet()
+        return scope.launch(dispatcher) {
+            try {
+                perform(send, retry, onSuccess, recover)
+            } finally {
+                pendingMutations.decrementAndGet()
+            }
+        }
     }
 
     private fun perform(
@@ -720,6 +738,7 @@ class KumiSession(
     fun editEq(slot: Int, profile: EqProfile, immediate: Boolean = false, activate: Boolean = false): Job {
         eqBefore.putIfAbsent(slot, EqSnapshot(_state.value.eqSlots.getOrNull(slot)))
         val audioBefore = if (activate) _state.value.audio else null
+        if (activate) audioMutationGen.incrementAndGet()
         _state.update { s ->
             s.copy(
                 eqSlots = s.eqSlots.replaced(slot, profile),
@@ -728,25 +747,37 @@ class KumiSession(
                 errorKind = null,
             )
         }
+        SnapLiveMirror.update(_state.value, _kind.value)
         eqJobs[slot]?.cancel()
+        val eager = immediate || activate
+        if (eager) pendingMutations.incrementAndGet()
         return scope.launch(dispatcher) {
-            if (!immediate && !activate) delay(EQ_SETTLE_MS)
-            val before = eqBefore.remove(slot)?.profile
-            perform({ c ->
-                c.setEq(slot, profile)
-                if (activate) {
-                    c.selectEq(slot)
-                    val audio = c.audioStatus()
-                    _state.update { s -> s.copy(audio = audio) }
+            var counted = eager
+            try {
+                if (!eager) {
+                    delay(EQ_SETTLE_MS)
+                    pendingMutations.incrementAndGet()
+                    counted = true
                 }
-            }) { c ->
-                val restored = reread(c, { it.eq(slot) }, before)
-                val restoredAudio = if (activate) reread(c, KumiClient::audioStatus, audioBefore) else null
-                return@perform { s ->
-                    s.copy(
-                        eqSlots = s.eqSlots.replaced(slot, restored),
-                        audio = if (activate) restoredAudio else s.audio,
-                    )
+                val before = eqBefore.remove(slot)?.profile
+                perform({ c ->
+                    c.setEq(slot, profile)
+                    if (activate) {
+                        c.selectEq(slot)
+                    }
+                }) { c ->
+                    val restored = reread(c, { it.eq(slot) }, before)
+                    val restoredAudio = if (activate) reread(c, KumiClient::audioStatus, audioBefore) else null
+                    return@perform { s ->
+                        s.copy(
+                            eqSlots = s.eqSlots.replaced(slot, restored),
+                            audio = if (activate) restoredAudio else s.audio,
+                        )
+                    }
+                }
+            } finally {
+                if (counted) {
+                    pendingMutations.decrementAndGet()
                 }
             }
         }.also { eqJobs[slot] = it }
@@ -754,10 +785,9 @@ class KumiSession(
 
     fun selectEq(slot: Int?): Job {
         val before = _state.value.audio
+        audioMutationGen.incrementAndGet()
         return change({ s -> s.copy(audio = s.audio?.copy(eqActive = slot)) }, { c ->
             c.selectEq(slot)
-            val audio = c.audioStatus()
-            _state.update { s -> s.copy(audio = audio) }
         }) { c ->
             val audio = reread(c, KumiClient::audioStatus, before)
             return@change { s -> s.copy(audio = audio) }

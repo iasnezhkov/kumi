@@ -13,6 +13,8 @@ pub struct Controls {
     settings: StoredSettings,
     dirty: bool,
     keymap_dirty: bool,
+    eq_rev: u32,
+    base_eq_rev: u32,
 }
 
 fn slot_index(slot: u8) -> Result<usize, CaseError> {
@@ -71,11 +73,19 @@ impl Controls {
             }
         }
         settings.paired_hosts.retain(|h| !h.pubkey.iter().all(|&b| b == 0));
-        Self { settings, dirty: false, keymap_dirty: false }
+        Self { settings, dirty: false, keymap_dirty: false, eq_rev: 0, base_eq_rev: 0 }
     }
 
     pub fn settings(&self) -> &StoredSettings {
         &self.settings
+    }
+
+    pub fn eq_revision(&self) -> u32 {
+        self.eq_rev
+    }
+
+    pub fn base_eq_revision(&self) -> u32 {
+        self.base_eq_rev
     }
 
     pub fn dirty(&self) -> bool {
@@ -145,6 +155,7 @@ impl Controls {
             return Ok(());
         }
         self.settings.eq_base = base;
+        self.base_eq_rev = self.base_eq_rev.wrapping_add(1);
         self.dirty = true;
         Ok(())
     }
@@ -267,6 +278,7 @@ impl Controls {
             return Ok(());
         }
         self.settings.eq_slots[index] = Some(update.profile);
+        self.eq_rev = self.eq_rev.wrapping_add(1);
         self.dirty = true;
         Ok(())
     }
@@ -285,6 +297,7 @@ impl Controls {
             return Ok(());
         }
         self.settings.active_eq = selection;
+        self.eq_rev = self.eq_rev.wrapping_add(1);
         self.dirty = true;
         Ok(())
     }
@@ -430,6 +443,12 @@ impl Controls {
         }
         if self.settings != before {
             self.dirty = true;
+            if before.eq_slots != self.settings.eq_slots || before.active_eq != self.settings.active_eq {
+                self.eq_rev = self.eq_rev.wrapping_add(1);
+            }
+            if before.eq_base != self.settings.eq_base {
+                self.base_eq_rev = self.base_eq_rev.wrapping_add(1);
+            }
             if before.keymap != self.settings.keymap
                 || before.key_config != self.settings.key_config
                 || before.macros != self.settings.macros
@@ -580,5 +599,40 @@ mod tests {
         assert!(controls.dac_extras_raises_risk(&line_out));
         let hpf = DacExtras { high_pass_filter: false, ..controls.dac_extras() };
         assert!(!controls.dac_extras_raises_risk(&hpf));
+    }
+
+    #[test]
+    fn eq_revisions_advance_only_on_eq_changes() {
+        let mut controls = Controls::new(StoredSettings::default());
+        let eq0 = controls.eq_revision();
+        let base0 = controls.base_eq_revision();
+
+        controls.set_dsp(DspSettings { limiter: true, ..controls.dsp() }).unwrap();
+        assert_eq!(controls.eq_revision(), eq0);
+        assert_eq!(controls.base_eq_revision(), base0);
+
+        let profile = EqProfile { preamp_centi_db: -200, bands: heapless::Vec::new() };
+        controls.set_eq(EqSlotUpdate { slot: 0, profile: profile.clone() }).unwrap();
+        let eq1 = controls.eq_revision();
+        assert_ne!(eq1, eq0);
+        assert_eq!(controls.base_eq_revision(), base0);
+
+        controls.set_eq(EqSlotUpdate { slot: 0, profile }).unwrap();
+        assert_eq!(controls.eq_revision(), eq1);
+
+        controls.select_eq(Some(0)).unwrap();
+        let eq2 = controls.eq_revision();
+        assert_ne!(eq2, eq1);
+
+        controls
+            .set_eq_base(EqBaseSettings { enabled: true, profile: EqProfile { preamp_centi_db: 0, bands: heapless::Vec::new() } })
+            .unwrap();
+        let base1 = controls.base_eq_revision();
+        assert_ne!(base1, base0);
+        assert_eq!(controls.eq_revision(), eq2);
+
+        controls.reset(SettingsScope::Audio).unwrap();
+        assert_ne!(controls.eq_revision(), eq2);
+        assert_ne!(controls.base_eq_revision(), base1);
     }
 }

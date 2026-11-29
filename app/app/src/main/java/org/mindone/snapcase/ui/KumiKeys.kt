@@ -422,6 +422,37 @@ fun KumiKeysScreen(
                                                 }
                                             }
                                         }
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                stringResource(R.string.kumi_keys_media_window),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            listOf(180, 240, 320).forEach { winMs ->
+                                                val selected = media.windowMs == winMs
+                                                Surface(
+                                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .height(28.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { kumi.setMediaGestures(media.copy(windowMs = winMs)) },
+                                                ) {
+                                                    Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            stringResource(R.string.kumi_keys_media_window_ms, winMs),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

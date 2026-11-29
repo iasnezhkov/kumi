@@ -1048,4 +1048,9 @@
     <string name="kumi_security_unpair_title">Unpair all hosts?</string>
     <string name="kumi_security_unpair_body">All paired phones and computers will be removed from the case. Confirm with Shift + Backspace on the case keyboard.</string>
     <string name="kumi_security_rotate_serial">Rotate USB serial</string>
+    <string name="kumi_keys_media_window">Tap window</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">Pair this phone with your case</string>
+    <string name="kumi_pair_banner_body">One-time setup so keyboard settings, Line-Out, and updates work automatically while blocking untrusted devices.</string>
+    <string name="kumi_pair_done_note">This phone is paired with your case.</string>
 </resources>

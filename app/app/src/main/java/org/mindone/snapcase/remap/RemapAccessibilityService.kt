@@ -161,8 +161,7 @@ class RemapAccessibilityService : AccessibilityService() {
         _detectedHomeFlow.value = cachedDefaultHome?.takeIf { it != "android" } ?: cachedInstalledHomes.firstOrNull { it != "android" }
     }
 
-    private fun resolveForegroundAppPackage(): String? {
-        val interactiveWindows = runCatching { windows }.getOrNull()
+    private fun resolveForegroundAppPackage(interactiveWindows: List<AccessibilityWindowInfo>?): String? {
         if (!interactiveWindows.isNullOrEmpty()) {
             val activeApp = interactiveWindows
                 .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -187,11 +186,10 @@ class RemapAccessibilityService : AccessibilityService() {
 
     private fun isKeyguardLocked(): Boolean = keyguardManager?.let { it.isKeyguardLocked || it.isDeviceLocked } == true
 
-    private fun isEditableInputFocused(): Boolean {
+    private fun isEditableInputFocused(interactiveWindows: List<AccessibilityWindowInfo>?): Boolean {
         if (SnapStripImeService.editableInputActive) return true
         val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focused != null && isNodeEditable(focused)) return true
-        val interactiveWindows = runCatching { windows }.getOrNull()
         if (interactiveWindows != null) {
             for (win in interactiveWindows) {
                 if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
@@ -315,7 +313,7 @@ class RemapAccessibilityService : AccessibilityService() {
         if (event.repeatCount > 0) {
             return code in mediaConsumedKeys
         }
-        if (code == KeyEvent.KEYCODE_SPACE && !locked && fgPkg == packageName) {
+        if (shouldPassMediaKeyToApp(code, locked, fgPkg, packageName)) {
             return false
         }
         val mediaKey = when (code) {
@@ -359,14 +357,21 @@ class RemapAccessibilityService : AccessibilityService() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 && event.keyCode in backConsumedKeys) {
             return true
         }
-        if (!backspaceAsBack) return false
+        if (!shouldInterceptBackspaceAsBack(
+                backspaceAsBack = backspaceAsBack,
+                onHome = onHome,
+                editable = editable,
+                fgPkg = fgPkg,
+                selfPkg = packageName,
+                keyTesterActive = keyTesterActive,
+                excluded = backspaceExcluded,
+            )
+        ) return false
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return false
-        if (onHome || editable) return false
-        if (fgPkg == null || (fgPkg == packageName && keyTesterActive) || fgPkg in backspaceExcluded) return false
         val device = if (::inputManager.isInitialized) inputManager.getInputDevice(event.deviceId) else null
         if (device != null && device.isVirtual) return false
-        if (mediaDoubleTap) {
+        if (shouldDelayBackspaceForMedia(mediaDoubleTap, org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive)) {
             pendingBackJob?.cancel()
             backConsumedKeys.add(event.keyCode)
             pendingBackJob = scope.launch {
@@ -404,9 +409,14 @@ class RemapAccessibilityService : AccessibilityService() {
                 val handledQuick = quickSearchConsumedKeys.remove(event.keyCode)
                 if (handledMedia || handledBack || handledSpeed || handledQuick) return true
             } else if (!locked) {
-                val editable = isEditableInputFocused()
                 val needWindowCheck = mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
-                val fgPkg = if (needWindowCheck) resolveForegroundAppPackage() else null
+                val interactiveWindows = if (needWindowCheck || !SnapStripImeService.editableInputActive) {
+                    runCatching { windows }.getOrNull()
+                } else {
+                    null
+                }
+                val editable = isEditableInputFocused(interactiveWindows)
+                val fgPkg = if (needWindowCheck) resolveForegroundAppPackage(interactiveWindows) else null
                 if (tryMediaDoubleTap(event, editable, fgPkg, locked = false)) return true
                 val needHomeOrBack = homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
                 if (needHomeOrBack) {
@@ -459,10 +469,14 @@ class RemapAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
-        if (!pkg.isNullOrBlank() && pkg != "com.android.systemui" && pkg != packageName) {
-            lastAppWindowPackage = pkg
-            if (overlayController?.isShowing == true && !isOnHomeLauncher(pkg)) {
-                overlayController?.dismiss()
+        if (!pkg.isNullOrBlank() && pkg != "com.android.systemui") {
+            if (pkg != packageName) {
+                lastAppWindowPackage = pkg
+                if (overlayController?.isShowing == true && !isOnHomeLauncher(pkg)) {
+                    overlayController?.dismiss()
+                }
+            } else if (overlayController?.isShowing != true) {
+                lastAppWindowPackage = pkg
             }
         }
     }
@@ -517,6 +531,26 @@ class RemapAccessibilityService : AccessibilityService() {
             active = value
             _activeFlow.value = value
         }
+
+        fun shouldPassMediaKeyToApp(keyCode: Int, locked: Boolean, fgPkg: String?, selfPkg: String): Boolean =
+            !locked && fgPkg == selfPkg && (keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_DEL)
+
+        fun shouldInterceptBackspaceAsBack(
+            backspaceAsBack: Boolean,
+            onHome: Boolean,
+            editable: Boolean,
+            fgPkg: String?,
+            selfPkg: String,
+            keyTesterActive: Boolean,
+            excluded: Set<String>,
+        ): Boolean {
+            if (!backspaceAsBack || onHome || editable || keyTesterActive) return false
+            if (fgPkg == null || fgPkg == selfPkg || fgPkg in excluded) return false
+            return true
+        }
+
+        fun shouldDelayBackspaceForMedia(mediaDoubleTap: Boolean, hardwareMediaGesturesActive: Boolean): Boolean =
+            mediaDoubleTap && !hardwareMediaGesturesActive
 
         fun isNodeEditable(node: AccessibilityNodeInfo): Boolean {
             if (node.isPassword) return true

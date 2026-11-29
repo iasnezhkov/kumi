@@ -237,6 +237,10 @@ impl Function {
         self.eq_active = eq_active;
     }
 
+    pub fn ota_silenced(&self) -> bool {
+        self.ota_silence
+    }
+
     pub fn eq_profile(&self) -> u8 {
         self.eq_active.map_or(0, |slot| slot + 1)
     }
@@ -359,6 +363,9 @@ pub struct Stream<'d> {
     pending_transport: Option<Transport>,
     equalizer: Equalizer,
     settings_rev: u32,
+    last_eq_key: Option<(u32, u32, usize)>,
+    last_eq_applied: Option<u8>,
+    last_base_key: Option<(u32, u32, bool)>,
     last_output: Option<OutputSettings>,
     last_extras: Option<DacExtras>,
     frame_buf: [i32; MAX_PACKET_FRAMES * 2],
@@ -397,6 +404,9 @@ impl<'d> Stream<'d> {
             pending_transport: None,
             equalizer: Equalizer::new(),
             settings_rev: 0,
+            last_eq_key: None,
+            last_eq_applied: None,
+            last_base_key: None,
             last_output: None,
             last_extras: None,
             frame_buf: [0; MAX_PACKET_FRAMES * 2],
@@ -453,19 +463,33 @@ impl<'d> Stream<'d> {
     fn sync_settings(&mut self, shared: &Shared, rate: u32, transport: Transport) -> bool {
         let dsd = transport.is_dsd();
         let rev = shared.settings_revision.get();
-        let (output, dsp, dsp_extras, extras, active_eq, profile, eq_base, tone_eq) = {
+        let budget = if dsd { 0 } else { max_eq_bands(rate) };
+        let (output, dsp, dsp_extras, extras, tone_eq, eq_key, eq_update, base_key, base_update) = {
             let controls = shared.controls.borrow();
-            let active = controls.active_eq();
-            let profile = active.and_then(|slot| controls.eq(slot).ok().flatten());
+            let eq_key = (controls.eq_revision(), rate, budget);
+            let base_key = (controls.base_eq_revision(), rate, dsd);
+            let eq_update = if self.last_eq_key != Some(eq_key) {
+                let active = controls.active_eq();
+                let profile = active.and_then(|slot| controls.eq(slot).ok().flatten());
+                Some((active, profile))
+            } else {
+                None
+            };
+            let base_update = if self.last_base_key != Some(base_key) {
+                Some(if dsd { EqBaseSettings::default() } else { controls.eq_base() })
+            } else {
+                None
+            };
             (
                 controls.output(),
                 controls.dsp(),
                 controls.dsp_extras(),
                 controls.dac_extras(),
-                active,
-                profile,
-                controls.eq_base(),
                 controls.tone_eq(),
+                eq_key,
+                eq_update,
+                base_key,
+                base_update,
             )
         };
         let host_vol = if dsd || extras.line_out {
@@ -502,27 +526,35 @@ impl<'d> Stream<'d> {
         }
         self.last_output = Some(output);
         self.last_extras = Some(extras);
-        let budget = if dsd { 0 } else { max_eq_bands(rate) };
-        let applied = match (active_eq, profile.as_ref()) {
-            (Some(slot), Some(profile))
-                if budget > 0
-                    && self.equalizer.configure_profile(profile, rate).is_ok()
-                    && self.equalizer.band_count() <= budget =>
-            {
-                Some(slot)
-            }
-            _ => {
-                self.equalizer.bypass_eq();
-                None
-            }
+        let applied = if let Some((active_eq, profile)) = eq_update {
+            let applied = match (active_eq, profile.as_ref()) {
+                (Some(slot), Some(profile))
+                    if budget > 0
+                        && self.equalizer.configure_profile(profile, rate).is_ok()
+                        && self.equalizer.band_count() <= budget =>
+                {
+                    Some(slot)
+                }
+                _ => {
+                    self.equalizer.bypass_eq();
+                    None
+                }
+            };
+            self.last_eq_key = Some(eq_key);
+            self.last_eq_applied = applied;
+            applied
+        } else {
+            self.last_eq_applied
         };
         let effective_dsp = if dsd { DspSettings::default() } else { dsp };
         let effective_dsp_extras = if dsd { DspExtras::default() } else { dsp_extras };
-        let effective_base = if dsd { EqBaseSettings::default() } else { eq_base };
         let effective_tone = if dsd { ToneEqSettings::default() } else { tone_eq };
         let _ = self.equalizer.configure_dsp(effective_dsp, rate);
         let _ = self.equalizer.configure_dsp_extras(effective_dsp_extras, rate);
-        let _ = self.equalizer.configure_base_eq(&effective_base, rate);
+        if let Some(effective_base) = base_update {
+            let _ = self.equalizer.configure_base_eq(&effective_base, rate);
+            self.last_base_key = Some(base_key);
+        }
         let _ = self.equalizer.configure_tone_eq(effective_tone, rate);
         self.equalizer.set_loudness_volume(host_vol);
         self.settings_rev = rev;
@@ -756,6 +788,9 @@ impl<'d> Stream<'d> {
         self.failure = None;
         self.volume = None;
         self.applied_volume = None;
+        self.last_eq_key = None;
+        self.last_eq_applied = None;
+        self.last_base_key = None;
         self.equalizer.reset_stream();
         self.alternate = 0;
         {

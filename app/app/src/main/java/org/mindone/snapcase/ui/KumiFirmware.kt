@@ -85,6 +85,7 @@ import org.mindone.snapcase.kumi.KumiVersion
 import org.mindone.snapcase.kumi.ReleaseAsset
 import org.mindone.snapcase.kumi.ReleaseCatalog
 import org.mindone.snapcase.kumi.ReleaseVersion
+import org.mindone.snapcase.kumi.Routing
 import org.mindone.snapcase.kumi.SlotState
 import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.transport.CaseKind
@@ -327,6 +328,9 @@ fun KumiFirmwareScreen(
                                 flows.close()
                                 onOpenHome()
                             },
+                            canPair = Routing.canOfferPairing(state),
+                            paired = state.connected && state.authStatus?.sessionPaired == true,
+                            onPair = { kumi.pairThisPhone() },
                         )
                     }
                 }
@@ -496,6 +500,9 @@ fun KumiFirmwareScreen(
                                 flows.close()
                                 onOpenHome()
                             },
+                            canPair = Routing.canOfferPairing(state),
+                            paired = state.connected && state.authStatus?.sessionPaired == true,
+                            onPair = { kumi.pairThisPhone() },
                         )
                     }
                 }
@@ -628,7 +635,10 @@ fun KumiFirmwareScreen(
         ConfirmDialog(
             title = stringResource(R.string.kumi_security_unpair_title),
             text = stringResource(R.string.kumi_security_unpair_body),
-            onConfirm = { kumi.unpairAllHosts() },
+            onConfirm = {
+                prefs.dismissPairingBanner(null)
+                kumi.unpairAllHosts()
+            },
             onDismiss = { confirmUnpairAll = false },
         )
     }
@@ -1405,7 +1415,15 @@ private fun sourceName(source: FirmwareSource): Int = when (source) {
 }
 
 @Composable
-private fun FlowCard(flow: FlowState, onResume: () -> Unit, onClose: () -> Unit, onOpenHome: () -> Unit) {
+private fun FlowCard(
+    flow: FlowState,
+    onResume: () -> Unit,
+    onClose: () -> Unit,
+    onOpenHome: () -> Unit,
+    canPair: Boolean = false,
+    paired: Boolean = false,
+    onPair: () -> Unit = {},
+) {
     val failed = flow.step == FlowStep.FAILED
     val done = flow.step == FlowStep.DONE
     Card(
@@ -1494,6 +1512,56 @@ private fun FlowCard(flow: FlowState, onResume: () -> Unit, onClose: () -> Unit,
                 Note(stringResource(R.string.kumi_flow_keep_attached))
             }
             if (done) Text(stringResource(doneText(flow.kind)), style = MaterialTheme.typography.bodyMedium)
+            val pairingEligible = done && (flow.kind == FlowKind.INSTALL || flow.kind == FlowKind.UPDATE)
+            if (pairingEligible && canPair) {
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_lock),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                stringResource(R.string.kumi_pair_banner_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                stringResource(R.string.kumi_pair_banner_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else if (pairingEligible && paired) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.kumi_pair_done_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
             if (failed) {
                 Text(flow.error ?: "", style = MaterialTheme.typography.bodyMedium)
                 flow.failure?.let { failure ->
@@ -1505,12 +1573,24 @@ private fun FlowCard(flow: FlowState, onResume: () -> Unit, onClose: () -> Unit,
                 if (flow.replug) Note(stringResource(R.string.kumi_flow_replug))
                 Note(stringResource(R.string.kumi_flow_safe))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (done && flow.kind == FlowKind.INSTALL) {
-                    Button(onClick = onOpenHome) { Text(stringResource(R.string.kumi_flow_open_kumi)) }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (pairingEligible && canPair) {
+                    Button(onClick = onPair) { Text(stringResource(R.string.kumi_security_pair_action)) }
+                    if (flow.kind == FlowKind.INSTALL) {
+                        OutlinedButton(onClick = onOpenHome) { Text(stringResource(R.string.kumi_flow_open_kumi)) }
+                    } else {
+                        TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
+                    }
+                } else {
+                    if (done && flow.kind == FlowKind.INSTALL) {
+                        Button(onClick = onOpenHome) { Text(stringResource(R.string.kumi_flow_open_kumi)) }
+                    }
+                    if (failed && flow.resumable) Button(onClick = onResume) { Text(stringResource(R.string.kumi_flow_resume)) }
+                    if (failed || done) TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
                 }
-                if (failed && flow.resumable) Button(onClick = onResume) { Text(stringResource(R.string.kumi_flow_resume)) }
-                if (failed || done) TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
             }
         }
     }

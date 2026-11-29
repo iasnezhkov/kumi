@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">Rozparować wszystkie urządzenia?</string>
     <string name="kumi_security_unpair_body">Wszystkie sparowane telefony i komputery zostaną usunięte z etui. Potwierdź skrótem Shift + Backspace na klawiaturze etui.</string>
     <string name="kumi_security_rotate_serial">Zmień numer USB</string>
+    <string name="kumi_keys_media_window">Okno kliknięcia</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">Sparuj ten telefon z etui</string>
+    <string name="kumi_pair_banner_body">Jednorazowa konfiguracja: układ klawiszy, Line-Out i aktualizacje będą działać automatycznie, a nieznane urządzenia pozostaną zablokowane.</string>
+    <string name="kumi_pair_done_note">Ten telefon jest sparowany z etui.</string>
 </resources>

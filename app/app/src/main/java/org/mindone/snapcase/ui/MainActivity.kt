@@ -274,8 +274,10 @@ fun SnapApp(
             }
         }
     }
-    LaunchedEffect(lifecycleOwner, home, screen, streaming) {
-        if (home != HomeKind.KUMI || !streaming || (screen != Screen.HOME && screen != Screen.KUMI_AUDIO && screen != Screen.KUMI_EQ)) {
+    val needsMeters = home == HomeKind.KUMI && streaming &&
+        (screen == Screen.HOME || screen == Screen.KUMI_AUDIO || screen == Screen.KUMI_EQ)
+    LaunchedEffect(lifecycleOwner, needsMeters) {
+        if (!needsMeters) {
             return@LaunchedEffect
         }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -445,6 +447,8 @@ fun SnapApp(
                             },
                             onOpenFirmware = { openFirmware(0) },
                             onOpenUpdates = { openFirmware(1) },
+                            pairingBannerDismissed = settings.pairingBannerDismissed,
+                            onDismissPairingBanner = viewModel.prefs::dismissPairingBanner,
                             onEnableDemo = { viewModel.prefs.setDemoMode(true) },
                             overflowMenu = overflowMenu,
                         )

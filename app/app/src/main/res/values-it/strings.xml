@@ -1032,4 +1032,9 @@
     <string name="kumi_security_unpair_title">Rimuovere tutti gli host?</string>
     <string name="kumi_security_unpair_body">Tutti i telefoni e computer abbinati verranno rimossi dalla cover. Conferma con Shift + Backspace sulla tastiera della cover.</string>
     <string name="kumi_security_rotate_serial">Ruota seriale USB</string>
+    <string name="kumi_keys_media_window">Finestra tocco</string>
+    <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_pair_banner_title">Associa questo telefono alla cover</string>
+    <string name="kumi_pair_banner_body">Configurazione una tantum per applicare automaticamente tastiera, Line-Out e aggiornamenti bloccando i dispositivi sconosciuti.</string>
+    <string name="kumi_pair_done_note">Questo telefono è associato alla cover.</string>
 </resources>

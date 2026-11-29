@@ -44,6 +44,7 @@ data class AppSettings(
     val stockBackups: List<StoredBackup> = emptyList(),
     val kumiSeen: Boolean = false,
     val offerDismissed: String? = null,
+    val pairingBannerDismissed: String? = null,
     val customEqPresets: List<CustomEqPreset> = emptyList(),
     val imeStripEnabled: Boolean = true,
     val imeAlwaysShowStrip: Boolean = true,
@@ -91,6 +92,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             stockBackups = mergeBackups(prefs[STOCK_BACKUPS], prefs[STOCK_BACKUP]),
             kumiSeen = prefs[KUMI_SEEN] ?: false,
             offerDismissed = prefs[OFFER_DISMISSED],
+            pairingBannerDismissed = prefs[PAIRING_BANNER_DISMISSED],
             customEqPresets = CustomEqPreset.parseList(prefs[CUSTOM_EQ_PRESETS]),
             imeStripEnabled = prefs[IME_STRIP_ENABLED] ?: true,
             imeAlwaysShowStrip = prefs[IME_ALWAYS_SHOW_STRIP] ?: true,
@@ -204,6 +206,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         if (value == null) prefs.remove(OFFER_DISMISSED) else prefs[OFFER_DISMISSED] = value
     }
 
+    suspend fun setPairingBannerDismissed(value: String?) = store.edit { prefs ->
+        if (value == null) prefs.remove(PAIRING_BANNER_DISMISSED) else prefs[PAIRING_BANNER_DISMISSED] = value
+    }
+
     suspend fun updateRemapTable(transform: (RemapTable) -> RemapTable) = store.edit { prefs ->
         prefs[REMAP_TABLE] = transform(RemapTable.parseOrEmpty(prefs[REMAP_TABLE])).serialize()
     }
@@ -289,6 +295,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         }
         private val KUMI_SEEN = booleanPreferencesKey("kumi_seen")
         private val OFFER_DISMISSED = stringPreferencesKey("kumi_offer_dismissed")
+        private val PAIRING_BANNER_DISMISSED = stringPreferencesKey("kumi_pairing_banner_dismissed")
         private val CUSTOM_EQ_PRESETS = stringPreferencesKey("kumi_custom_eq_presets")
         private val IME_STRIP_ENABLED = booleanPreferencesKey("ime_strip_enabled")
         private val IME_ALWAYS_SHOW_STRIP = booleanPreferencesKey("ime_always_show_strip")

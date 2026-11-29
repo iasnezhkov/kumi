@@ -34,6 +34,7 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun setEqSampleRate(value: Int) = edit { setEqSampleRate(value) }
     fun setRestoreOnConnect(value: Boolean) = edit { setRestoreOnConnect(value) }
     fun dismissOffer(version: String) = edit { setOfferDismissed(version) }
+    fun dismissPairingBanner(key: String?) = edit { setPairingBannerDismissed(key) }
     fun addRemap(from: Int, to: Int) = edit { updateRemapTable { it.with(from, to) } }
     fun removeRemap(from: Int) = edit { updateRemapTable { it.without(from) } }
     fun clearRemap() = edit { updateRemapTable { RemapTable.EMPTY } }

@@ -17,4 +17,16 @@ object Routing {
 
     fun offerInstall(kind: CaseKind, available: KumiVersion?, dismissed: String?): Boolean =
         kind == CaseKind.STOCK && available != null && dismissed != available.toString()
+
+    fun pairingKey(state: KumiState): String = state.device?.serialText ?: "default"
+
+    fun canOfferPairing(state: KumiState): Boolean =
+        state.connected &&
+            !state.ramOnly &&
+            state.diagnostics?.safeMode != true &&
+            state.authStatus != null &&
+            !state.authStatus.sessionPaired
+
+    fun offerPairing(state: KumiState, dismissedKey: String?): Boolean =
+        canOfferPairing(state) && dismissedKey != pairingKey(state)
 }

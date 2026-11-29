@@ -443,7 +443,7 @@ fun KumiEqScreen(
             text = stringResource(R.string.kumi_eq_reset_confirm_text),
             onConfirm = {
                 selectedBuiltInId = KumiEqPresets.FLAT
-                kumi.editEq(slot, EqProfile.FLAT)
+                kumi.editEq(slot, EqProfile.FLAT, immediate = true)
             },
             onDismiss = { confirmReset = false },
         )

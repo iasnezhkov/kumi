@@ -4,6 +4,9 @@ package org.mindone.snapcase.kumi
 import android.content.Context
 import android.net.Uri
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +61,12 @@ object SnapLiveMirror {
     @Volatile var hardwareMediaGesturesActive: Boolean = false
         private set
 
+    private val persistExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "kumi-mirror").apply { isDaemon = true }
+    }
+    private val pendingPersist = AtomicReference<KumiLiveSnapshot?>()
+    private val persistScheduled = AtomicBoolean(false)
+
     fun bindContext(context: Context) {
         appContext = context.applicationContext
     }
@@ -73,8 +82,10 @@ object SnapLiveMirror {
         updatePending = available
         _snapshot.value = _snapshot.value.copy(updateAvailable = available)
         appContext?.let { ctx ->
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_UPDATE, available).apply()
-            notifyObserver(ctx)
+            persistExecutor.execute {
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_UPDATE, available).apply()
+                notifyObserver(ctx)
+            }
         }
     }
 
@@ -120,7 +131,7 @@ object SnapLiveMirror {
     }
 
     fun publishFromBridge(next: KumiLiveSnapshot) {
-        publish(next)
+        publish(next, sync = true)
     }
 
     fun clear() {
@@ -132,7 +143,8 @@ object SnapLiveMirror {
             updateAvailable = updatePending,
             updatedAtMs = System.currentTimeMillis(),
         )
-        appContext?.let(::notifyObserver)
+        pendingPersist.set(null)
+        appContext?.let { ctx -> persistExecutor.execute { notifyObserver(ctx) } }
     }
 
     fun persisted(context: Context): KumiLiveSnapshot {
@@ -162,9 +174,35 @@ object SnapLiveMirror {
         )
     }
 
-    private fun publish(next: KumiLiveSnapshot) {
+    private fun publish(next: KumiLiveSnapshot, sync: Boolean = false) {
         _snapshot.value = next
         val ctx = appContext ?: return
+        if (sync) {
+            persistAndNotify(ctx, next)
+            return
+        }
+        pendingPersist.set(next)
+        scheduleDrain(ctx)
+    }
+
+    private fun scheduleDrain(ctx: Context) {
+        if (!persistScheduled.compareAndSet(false, true)) return
+        persistExecutor.execute {
+            try {
+                while (true) {
+                    val snap = pendingPersist.getAndSet(null) ?: break
+                    persistAndNotify(ctx, snap)
+                }
+            } finally {
+                persistScheduled.set(false)
+                if (pendingPersist.get() != null) {
+                    scheduleDrain(ctx)
+                }
+            }
+        }
+    }
+
+    private fun persistAndNotify(ctx: Context, next: KumiLiveSnapshot) {
         if (next.connected || next.updatedAtMs > 0L) {
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putString(KEY_FW, next.fwVersion)

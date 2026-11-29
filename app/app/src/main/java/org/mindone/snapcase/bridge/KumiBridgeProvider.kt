@@ -144,7 +144,7 @@ class KumiBridgeProvider : ContentProvider() {
                 streamKind = stream?.kind?.name,
                 sampleRateHz = stream?.rateHz ?: 0,
                 streamBits = stream?.bits ?: 0,
-                eqActiveSlot = audio?.eqActive ?: prev.eqActiveSlot,
+                eqActiveSlot = if (audio != null) (audio.eqActive ?: -1) else prev.eqActiveSlot,
                 eqFilledMask = prev.eqFilledMask,
                 crossfeed = dsp?.crossfeed?.name ?: prev.crossfeed,
                 lineOut = dacExtras?.lineOut ?: prev.lineOut,
