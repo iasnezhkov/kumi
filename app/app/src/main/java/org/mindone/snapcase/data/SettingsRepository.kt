@@ -19,6 +19,7 @@ import org.mindone.snapcase.ime.QuickLauncher
 import org.mindone.snapcase.ime.SpeedKeyBinding
 import org.mindone.snapcase.ime.TextSnippet
 import org.mindone.snapcase.kumi.CustomEqPreset
+import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.BiquadDesigner
 import org.mindone.snapcase.protocol.EqSetting
 import org.mindone.snapcase.remap.RemapTable
@@ -40,6 +41,7 @@ data class AppSettings(
     val includePrereleases: Boolean = false,
     val releaseRepository: String = "",
     val stockBackup: String? = null,
+    val stockBackups: List<StoredBackup> = emptyList(),
     val kumiSeen: Boolean = false,
     val offerDismissed: String? = null,
     val customEqPresets: List<CustomEqPreset> = emptyList(),
@@ -65,7 +67,7 @@ data class AppSettings(
     val mediaDoubleTap: Boolean = true,
     val backspaceBackExcluded: Set<String> = SettingsRepository.DEFAULT_BACKSPACE_EXCLUDED,
     val quickSearchRecent: List<String> = emptyList(),
-    val launcherBridgeEnabled: Boolean = true,
+    val launcherBridgeEnabled: Boolean = false,
 )
 
 class SettingsRepository(private val store: DataStore<Preferences>) {
@@ -86,6 +88,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             includePrereleases = prefs[INCLUDE_PRERELEASES] ?: false,
             releaseRepository = prefs[RELEASE_REPOSITORY] ?: "",
             stockBackup = prefs[STOCK_BACKUP],
+            stockBackups = mergeBackups(prefs[STOCK_BACKUPS], prefs[STOCK_BACKUP]),
             kumiSeen = prefs[KUMI_SEEN] ?: false,
             offerDismissed = prefs[OFFER_DISMISSED],
             customEqPresets = CustomEqPreset.parseList(prefs[CUSTOM_EQ_PRESETS]),
@@ -115,7 +118,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             mediaDoubleTap = prefs[MEDIA_DOUBLE_TAP] ?: true,
             backspaceBackExcluded = parsePackageSet(prefs[BACKSPACE_BACK_EXCLUDED]),
             quickSearchRecent = parseRecentList(prefs[QUICK_SEARCH_RECENT]),
-            launcherBridgeEnabled = prefs[LAUNCHER_BRIDGE_ENABLED] ?: true,
+            launcherBridgeEnabled = prefs[LAUNCHER_BRIDGE_ENABLED] ?: false,
         )
     }
 
@@ -144,6 +147,56 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setReleaseRepository(value: String) = store.edit { it[RELEASE_REPOSITORY] = value.trim() }
 
     suspend fun setStockBackup(value: String) = store.edit { it[STOCK_BACKUP] = value }
+
+    suspend fun saveStockBackup(backup: StoredBackup) = store.edit { prefs ->
+        val existing = mergeBackups(prefs[STOCK_BACKUPS], prefs[STOCK_BACKUP])
+        val next = buildList {
+            add(backup)
+            existing.forEach { item ->
+                val sameSerial = !backup.caseSerial.isNullOrBlank() && item.caseSerial == backup.caseSerial
+                val samePath = item.path == backup.path
+                val sameUntaggedHash = backup.caseSerial.isNullOrBlank() && item.caseSerial.isNullOrBlank() && item.sha256 == backup.sha256
+                if (!sameSerial && !samePath && !sameUntaggedHash) add(item)
+            }
+        }.take(MAX_STOCK_BACKUPS)
+        prefs[STOCK_BACKUPS] = StoredBackup.serializeList(next)
+        prefs[STOCK_BACKUP] = backup.serialize()
+    }
+
+    suspend fun tagStockBackupSerial(sha256: String, caseSerial: String, path: String? = null) = store.edit { prefs ->
+        if (caseSerial.isBlank()) return@edit
+        val existing = mergeBackups(prefs[STOCK_BACKUPS], prefs[STOCK_BACKUP])
+        val target = (if (!path.isNullOrBlank()) existing.firstOrNull { it.path == path } else null)
+            ?: existing.firstOrNull { it.sha256 == sha256 && it.caseSerial == null }
+            ?: existing.firstOrNull { it.sha256 == sha256 }
+            ?: return@edit
+        val tagged = target.copy(caseSerial = caseSerial)
+        val next = buildList {
+            add(tagged)
+            existing.forEach { item ->
+                if (item.path != target.path && item.caseSerial != caseSerial) add(item)
+            }
+        }.take(MAX_STOCK_BACKUPS)
+        prefs[STOCK_BACKUPS] = StoredBackup.serializeList(next)
+        prefs[STOCK_BACKUP] = tagged.serialize()
+    }
+
+    suspend fun retagStockBackupSerial(oldSerial: String, newSerial: String) = store.edit { prefs ->
+        if (oldSerial.isBlank() || newSerial.isBlank() || oldSerial == newSerial) return@edit
+        val existing = mergeBackups(prefs[STOCK_BACKUPS], prefs[STOCK_BACKUP])
+        var changed = false
+        val next = existing.map { item ->
+            if (item.caseSerial == oldSerial) {
+                changed = true
+                item.copy(caseSerial = newSerial)
+            } else {
+                item
+            }
+        }
+        if (!changed) return@edit
+        prefs[STOCK_BACKUPS] = StoredBackup.serializeList(next)
+        next.firstOrNull()?.let { prefs[STOCK_BACKUP] = it.serialize() }
+    }
 
     suspend fun setKumiSeen(value: Boolean) = store.edit { it[KUMI_SEEN] = value }
 
@@ -225,6 +278,15 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
         private val RELEASE_REPOSITORY = stringPreferencesKey("release_repository")
         private val STOCK_BACKUP = stringPreferencesKey("kumi_stock_backup")
+        private val STOCK_BACKUPS = stringPreferencesKey("kumi_stock_backups")
+        private const val MAX_STOCK_BACKUPS = 8
+
+        private fun mergeBackups(listJson: String?, legacyJson: String?): List<StoredBackup> {
+            val list = StoredBackup.parseList(listJson)
+            val legacy = StoredBackup.parse(legacyJson)
+            if (legacy == null || list.any { it.sha256 == legacy.sha256 && it.path == legacy.path }) return list
+            return list + legacy
+        }
         private val KUMI_SEEN = booleanPreferencesKey("kumi_seen")
         private val OFFER_DISMISSED = stringPreferencesKey("kumi_offer_dismissed")
         private val CUSTOM_EQ_PRESETS = stringPreferencesKey("kumi_custom_eq_presets")

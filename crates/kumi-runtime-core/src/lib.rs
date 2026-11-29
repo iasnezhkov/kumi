@@ -351,6 +351,9 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
         let slot = self.info.ok_or(CaseError::WrongState)?.slot.other();
         let state = self.state.ok_or(CaseError::WrongState)?;
         let next = policy::prefer(&state, slot).map_err(|_| CaseError::WrongState)?;
+        if state.slot(slot).generation < policy::min_confirmed_generation(&state) {
+            return Err(CaseError::VerifyFailed);
+        }
         if !verify(&mut self.flash, slot) {
             return Err(CaseError::VerifyFailed);
         }

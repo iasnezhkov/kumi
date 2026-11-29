@@ -503,6 +503,46 @@ data class PresenceStatus(
     }
 }
 
+data class PairedHostInfo(
+    val slot: Int,
+    val fingerprint: List<Int>,
+    val label: String,
+) {
+    val fingerprintHex: String get() = fingerprint.joinToString("") { "%02x".format(it) }
+
+    companion object {
+        fun from(j: JSONObject) = PairedHostInfo(
+            j.getInt("slot"),
+            j.getJSONArray("fingerprint").ints(),
+            j.optString("label", ""),
+        )
+    }
+}
+
+data class AuthStatus(
+    val sessionPaired: Boolean = false,
+    val pairedSlot: Int? = null,
+    val hosts: List<PairedHostInfo> = emptyList(),
+) {
+    companion object {
+        fun from(j: JSONObject) = AuthStatus(
+            j.optBoolean("session_paired", false),
+            j.optIntOrNull("paired_slot"),
+            j.optJSONArray("hosts")?.objects()?.map(PairedHostInfo::from) ?: emptyList(),
+        )
+    }
+}
+
+data class AuthChallenge(val nonce: List<Int>) {
+    val nonceBytes: ByteArray get() = ByteArray(nonce.size) { nonce[it].toByte() }
+
+    companion object {
+        fun from(j: JSONObject) = AuthChallenge(j.getJSONArray("nonce").ints())
+    }
+}
+
+data class HostIdentity(val pubkey: List<Int>, val fingerprint: String)
+
 enum class CaseHotkey {
     CycleEq, CycleFilter, CycleCrossfeed, ToggleLimiter, ToggleMono, ToggleMute, ToggleLineOut, ToggleLoudness, ToggleCapsWord,
 }
@@ -778,6 +818,8 @@ object KumiLimits {
     const val TEST_TONE_MAX_HZ = 12_000
     const val TEST_TONE_MIN_MS = 100
     const val TEST_TONE_MAX_MS = 5_000
+    const val MAX_PAIRED_HOSTS = 4
+    const val HOST_LABEL_LEN = 24
 }
 
 data class WordBlock(val address: Long, val words: List<Long>) {
@@ -1023,7 +1065,7 @@ object Replies {
     fun caseResult(value: Any?): Any? {
         val j = value as? JSONObject ?: throw BridgeException(BridgeFailure("Malformed", value.toString().take(200)))
         if (j.has("Err")) {
-            val raw = j.opt("Err").toString()
+            val raw = j.opt("Err")?.toString().orEmpty()
             throw CaseErrorException(enumOr(raw, CaseError.Unknown), raw)
         }
         return j.opt("Ok").takeUnless { it == JSONObject.NULL }

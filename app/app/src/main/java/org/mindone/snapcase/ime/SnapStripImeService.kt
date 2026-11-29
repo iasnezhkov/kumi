@@ -279,7 +279,7 @@ class SnapStripImeService : InputMethodService() {
                         },
                         onPickEmoji = { glyph ->
                             triggerHaptic(isKeyPress = false)
-                            emojiCatalog.recordRecent(glyph)
+                            if (!isSensitiveField(currentInputEditorInfo)) emojiCatalog.recordRecent(glyph)
                             processor.commitEmoji(glyph, inputTarget)
                             publishState()
                         },
@@ -612,7 +612,7 @@ class SnapStripImeService : InputMethodService() {
                 target = inputTarget,
             )
             if (consumed) {
-                if (keyCode == KeyEvent.KEYCODE_ENTER && !firstEmoji.isNullOrEmpty()) {
+                if (keyCode == KeyEvent.KEYCODE_ENTER && !firstEmoji.isNullOrEmpty() && !isSensitiveField(currentInputEditorInfo)) {
                     emojiCatalog.recordRecent(firstEmoji)
                 }
                 publishState()
@@ -781,7 +781,7 @@ class SnapStripImeService : InputMethodService() {
             kumiLayer = kumiSnapshot.activeLayer,
             kumiCapsWord = kumiSnapshot.capsWord,
             hasHardwareKeyboard = hasHardwareKeyboard(),
-            clipboard = clipboardStore.items.value,
+            clipboard = clipboardStore.currentItems(),
             physicalShiftHeld = physicalShiftHeld,
             physicalCapsLock = physicalCapsLock,
         )
@@ -831,6 +831,7 @@ class SnapStripImeService : InputMethodService() {
     private fun isSensitiveField(info: EditorInfo?): Boolean {
         if (info == null) return false
         if (isQuickSearchField(info)) return true
+        if (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return true
         val type = info.inputType
         val cls = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION

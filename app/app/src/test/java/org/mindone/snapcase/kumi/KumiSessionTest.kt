@@ -26,12 +26,31 @@ class KumiSessionTest {
             {"slot":"B","state":"Empty","version":null,"size":0}]}"""
     }
 
-    private class Rig(scope: TestScope, kind: CaseKind = CaseKind.KUMI) {
+    private class FakeHostKey : HostKeyProvider {
+        val id = HostIdentity(List(32) { it + 1 }, "1122334455667788")
+        var signed = 0
+        override fun identity(): HostIdentity = id
+        override fun signChallenge(nonce: ByteArray): List<List<Int>> {
+            signed++
+            return listOf(List(32) { 0x11 }, List(32) { 0x22 })
+        }
+    }
+
+    private class Rig(scope: TestScope, kind: CaseKind = CaseKind.KUMI, val hostKey: HostKeyProvider? = null) {
         val port = FakePort(kind)
         val bridge = CaseBridge(port)
         var busy = false
         var connectedCalls = 0
-        val session = KumiSession(scope, StandardTestDispatcher(scope.testScheduler), bridge, port, { busy }, { connectedCalls++ })
+        val session = KumiSession(
+            scope,
+            StandardTestDispatcher(scope.testScheduler),
+            bridge,
+            port,
+            { busy },
+            { connectedCalls++ },
+            hostKey = hostKey,
+            hostLabel = "MindOne",
+        )
         val state: KumiState get() = session.state.value
     }
 
@@ -424,5 +443,85 @@ class KumiSessionTest {
         rig.bridge.calls.clear()
         rig.session.refreshNow()
         assertEquals(1, rig.bridge.calls.count { it == "pollTopics" })
+    }
+
+    @Test
+    fun pairedPhoneSilentlyAuthenticatesOnConnectAndReauthenticatesAfterReset() = runTest {
+        val hostKey = FakeHostKey()
+        val rig = Rig(this, hostKey = hostKey)
+        var sessionAuthed = false
+        rig.bridge.handlers["auth/status"] = {
+            """{"ok":{"session_paired":$sessionAuthed,"paired_slot":${if (sessionAuthed) 0 else "null"},"hosts":[{"slot":0,"fingerprint":[17,34,51,68,85,102,119,136],"label":"MindOne"}]}}"""
+        }
+        rig.bridge.handlers["auth/verify"] = {
+            sessionAuthed = true
+            """{"ok":{"Ok":0}}"""
+        }
+        rig.bridge.handlers["keys/map/set"] = {
+            if (sessionAuthed) """{"ok":{"Ok":null}}""" else """{"ok":{"Err":"PresenceRequired"}}"""
+        }
+
+        rig.session.refreshNow()
+        assertTrue(rig.state.connected)
+        assertEquals(1, hostKey.signed)
+        assertTrue(rig.state.authStatus?.sessionPaired == true)
+        assertEquals("1122334455667788", rig.state.localHostFingerprint)
+
+        sessionAuthed = false
+        rig.session.setKey(KeymapEntry(0, 0x04, KeyAction.Key(0x05)))
+        advanceUntilIdle()
+        assertEquals(2, hostKey.signed)
+        assertNull(rig.state.presencePrompt)
+        assertNull(rig.state.error)
+        assertTrue(rig.state.keymap.any { it.source == 0x04 && it.action == KeyAction.Key(0x05) })
+    }
+
+    @Test
+    fun pairThisPhonePromptsTier2ThenPairsAndRevokeAndRotateWork() = runTest {
+        val hostKey = FakeHostKey()
+        val rig = Rig(this, hostKey = hostKey)
+        var tier2 = false
+        var paired = false
+        rig.bridge.handlers["auth/status"] = {
+            val hosts = if (paired) """[{"slot":0,"fingerprint":[17,34,51,68,85,102,119,136],"label":"MindOne"}]""" else "[]"
+            """{"ok":{"session_paired":$paired,"paired_slot":${if (paired) 0 else "null"},"hosts":$hosts}}"""
+        }
+        rig.bridge.handlers["auth/pair"] = {
+            if (tier2) {
+                paired = true
+                tier2 = false
+                """{"ok":{"Ok":0}}"""
+            } else {
+                """{"ok":{"Err":"PresenceRequired"}}"""
+            }
+        }
+        rig.bridge.handlers["system/presence"] = {
+            """{"ok":{"tier":${if (tier2) 2 else 0},"remaining_ms":${if (tier2) 60000 else 0},"passthrough":false}}"""
+        }
+        rig.bridge.handlers["auth/revoke"] = {
+            paired = false
+            """{"ok":{"Ok":null}}"""
+        }
+
+        rig.session.refreshNow()
+        assertFalse(rig.state.authStatus?.sessionPaired == true)
+
+        rig.session.pairThisPhone()
+        testScheduler.advanceTimeBy(100)
+        assertEquals(PresencePrompt(2), rig.state.presencePrompt)
+        tier2 = true
+        advanceUntilIdle()
+        assertNull(rig.state.presencePrompt)
+        assertTrue(rig.state.authStatus?.sessionPaired == true)
+        assertEquals(1, rig.state.authStatus?.hosts?.size)
+
+        rig.session.rotateSerial()
+        advanceUntilIdle()
+        assertTrue("device/rotate-serial" in rig.bridge.calls)
+
+        rig.session.revokeHost(0)
+        advanceUntilIdle()
+        assertFalse(rig.state.authStatus?.sessionPaired == true)
+        assertTrue(rig.state.authStatus?.hosts?.isEmpty() == true)
     }
 }

@@ -954,7 +954,7 @@
     <string name="home_search_try">빠른 검색 체험</string>
     <string name="home_search_placeholder">앱 검색…</string>
     <string name="home_search_empty">일치하는 앱 없음</string>
-    <string name="home_search_footer_hint">Enter 열기 · ↑↓ 선택 · Esc 닫기</string>
+    <string name="home_search_footer_hint">Enter 열기 · Shift+Enter 다음 · ⌫ 닫기</string>
     <string name="ime_tab_snippets">상용구</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">오디오 출력에 일시적인 오류가 발생했습니다. 소리가 멈추면 이어폰을 다시 꽂거나 재생을 재시작하세요.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">먼저 케이스 키보드에서 확인하세요: Shift + Backspace를 2초간 길게 누르세요.</string>
     <string name="kumi_presence_title">케이스 키보드에서 확인</string>
     <string name="kumi_presence_tier1_body">이 작업을 허용하려면 케이스 키보드에서 Shift + Backspace를 2초간 길게 누르세요.</string>
-    <string name="kumi_presence_tier2_body">BootROM으로 들어가려면 케이스 키보드에서 Shift + Backspace를 2초간 길게 누르세요.</string>
+    <string name="kumi_presence_tier2_body">이 보안 작업을 확인하려면 케이스 키보드에서 Shift + Backspace를 2초간 길게 누르세요.</string>
+    <string name="kumi_security_title">호스트 페어링 및 보안</string>
+    <string name="kumi_security_paired">페어링됨</string>
+    <string name="kumi_security_unpaired">페어링 안 됨</string>
+    <string name="kumi_security_summary_paired">이 휴대폰은 암호화 페어링(OPSP-1)되었습니다. 키맵, 매크로, 청력 보호 한도 변경 시 추가 단계가 필요 없습니다.</string>
+    <string name="kumi_security_summary_unpaired">오디오 EQ와 DSP는 바로 사용할 수 있습니다. 이 휴대폰을 한 번 페어링하면 매번 물리 확인 없이 키맵, 매크로, 출력 제한을 편집할 수 있습니다.</string>
+    <string name="kumi_security_pair_action">이 휴대폰 페어링</string>
+    <string name="kumi_security_hosts_count">페어링된 호스트 (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">이 휴대폰</string>
+    <string name="kumi_security_revoke">해제</string>
+    <string name="kumi_security_unpair_all">모두 해제</string>
+    <string name="kumi_security_unpair_title">모든 호스트를 해제할까요?</string>
+    <string name="kumi_security_unpair_body">페어링된 모든 휴대폰과 컴퓨터가 케이스에서 삭제됩니다. 케이스 키보드에서 Shift + Backspace로 확인하세요.</string>
+    <string name="kumi_security_rotate_serial">USB 시리얼 변경</string>
 </resources>

@@ -954,7 +954,7 @@
     <string name="home_search_try">Essayer la recherche rapide</string>
     <string name="home_search_placeholder">Rechercher des applis…</string>
     <string name="home_search_empty">Aucune application correspondante</string>
-    <string name="home_search_footer_hint">Entrée ouvre · ↑↓ choisir · Échap ferme</string>
+    <string name="home_search_footer_hint">Entrée ouvre · Shift+Entrée suiv. · ⌫ ferme</string>
     <string name="ime_tab_snippets">Extraits</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Brève coupure de sortie audio. Rebranchez le casque ou relancez la lecture si le son s\'est arrêté.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Confirmez d’abord sur le clavier de l’étui : maintenez Shift + Retour arrière 2 s.</string>
     <string name="kumi_presence_title">Confirmer sur le clavier de l’étui</string>
     <string name="kumi_presence_tier1_body">Maintenez Shift + Retour arrière sur le clavier de l’étui pendant 2 secondes pour autoriser cette action.</string>
-    <string name="kumi_presence_tier2_body">Maintenez Shift + Retour arrière sur le clavier de l’étui pendant 2 secondes pour entrer en BootROM.</string>
+    <string name="kumi_presence_tier2_body">Maintenez Maj + Retour arrière sur le clavier de la coque pendant 2 secondes pour confirmer cette action de sécurité.</string>
+    <string name="kumi_security_title">Appairage d\'hôte et sécurité</string>
+    <string name="kumi_security_paired">Appairé</string>
+    <string name="kumi_security_unpaired">Non appairé</string>
+    <string name="kumi_security_summary_paired">Ce téléphone est appairé de manière cryptographique (OPSP-1). Les réglages de touches, macros et limites fonctionnent sans étape supplémentaire.</string>
+    <string name="kumi_security_summary_unpaired">L\'EQ et le DSP fonctionnent immédiatement. Appairez ce téléphone une fois pour modifier les touches, macros ou limites sans répéter la confirmation.</string>
+    <string name="kumi_security_pair_action">Appairer ce téléphone</string>
+    <string name="kumi_security_hosts_count">Hôtes appairés (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">ce téléphone</string>
+    <string name="kumi_security_revoke">Révoquer</string>
+    <string name="kumi_security_unpair_all">Tout dissocier</string>
+    <string name="kumi_security_unpair_title">Dissocier tous les hôtes ?</string>
+    <string name="kumi_security_unpair_body">Tous les téléphones et ordinateurs appairés seront supprimés de la coque. Confirmez avec Maj + Retour arrière sur le clavier.</string>
+    <string name="kumi_security_rotate_serial">Changer le numéro USB</string>
 </resources>

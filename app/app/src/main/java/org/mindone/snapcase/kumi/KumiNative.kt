@@ -57,6 +57,8 @@ object KumiNative {
     @JvmStatic external fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String
     @JvmStatic external fun eqResponse(profile: String, sampleRate: Int, points: Int, lowHz: Double, highHz: Double): String
     @JvmStatic external fun eqAutoPreamp(profile: String, sampleRate: Int): String
+    @JvmStatic external fun ed25519PublicKey(seed: ByteArray): String
+    @JvmStatic external fun ed25519SignChallenge(seed: ByteArray, nonce: ByteArray): String
     @JvmStatic external fun simCreate(): Long
     @JvmStatic external fun simDestroy(handle: Long)
     @JvmStatic external fun simMode(handle: Long): Int
@@ -83,6 +85,8 @@ interface KumiBridge {
     fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String
     fun eqResponse(profile: String, sampleRate: Int, points: Int, lowHz: Double, highHz: Double): String
     fun eqAutoPreamp(profile: String, sampleRate: Int): String
+    fun ed25519PublicKey(seed: ByteArray): String
+    fun ed25519SignChallenge(seed: ByteArray, nonce: ByteArray): String
     fun resetSession() {}
 }
 
@@ -109,6 +113,8 @@ object NativeBridge : KumiBridge {
     override fun eqResponse(profile: String, sampleRate: Int, points: Int, lowHz: Double, highHz: Double) =
         KumiNative.eqResponse(profile, sampleRate, points, lowHz, highHz)
     override fun eqAutoPreamp(profile: String, sampleRate: Int) = KumiNative.eqAutoPreamp(profile, sampleRate)
+    override fun ed25519PublicKey(seed: ByteArray) = KumiNative.ed25519PublicKey(seed)
+    override fun ed25519SignChallenge(seed: ByteArray, nonce: ByteArray) = KumiNative.ed25519SignChallenge(seed, nonce)
 }
 
 class SimulatedCasePort(private val sim: SimulatedCase) : CasePort {

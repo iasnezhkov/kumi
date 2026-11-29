@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import org.mindone.snapcase.BuildConfig
 import org.mindone.snapcase.data.AppPreferences
 import org.mindone.snapcase.data.SettingsRepository
+import org.mindone.snapcase.kumi.AndroidHostKeyStore
 import org.mindone.snapcase.kumi.AssetPackages
 import org.mindone.snapcase.kumi.BackupStore
 import org.mindone.snapcase.kumi.EqMath
@@ -76,9 +78,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var appliedDemo: Boolean = false
     @Volatile private var flashFocusRequest: AudioFocusRequest? = null
 
-    val kumi: KumiSession = KumiSession(viewModelScope, caseDispatcher, NativeBridge, casePort, flowBusy = { flows.busy }, onConnected = {
-        if (!prefs.settings.value.kumiSeen) prefs.setKumiSeen(true)
-    })
+    private val hostKeyStore = AndroidHostKeyStore(File(application.filesDir, "kumi/host_key.enc"), NativeBridge)
+
+    val kumi: KumiSession = KumiSession(
+        viewModelScope,
+        caseDispatcher,
+        NativeBridge,
+        casePort,
+        flowBusy = { flows.busy },
+        onConnected = {
+            if (!prefs.settings.value.kumiSeen) prefs.setKumiSeen(true)
+        },
+        hostKey = hostKeyStore,
+        hostLabel = Build.MODEL.ifBlank { "MindOne" },
+        onSerialRotated = prefs::retagStockBackupSerial,
+    )
 
     val catalog = ReleaseCatalog(
         viewModelScope, Dispatchers.IO, NativeBridge, File(application.cacheDir, "kumi"), AssetPackages(application), NativeDemoPackages,
@@ -88,8 +102,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val flows: InstallFlow = InstallFlow(
         viewModelScope, caseDispatcher, NativeBridge, casePort, ServiceMode(casePort), kumi,
         object : FlowStore {
-            override fun stockBackup(): StoredBackup? = StoredBackup.parse(prefs.settings.value.stockBackup)
-            override suspend fun saveStockBackup(backup: StoredBackup) = prefs.setStockBackup(backup.serialize())
+            override fun stockBackup(): StoredBackup? {
+                val serial = kumi.state.value.device?.serialText
+                return StoredBackup.selectForCase(prefs.settings.value.stockBackups, serial)
+                    ?: StoredBackup.parse(prefs.settings.value.stockBackup)?.takeIf { it.caseSerial == null || it.caseSerial == serial }
+            }
+            override fun stockBackups(): List<StoredBackup> = prefs.settings.value.stockBackups
+            override suspend fun saveStockBackup(backup: StoredBackup) = prefs.saveStockBackup(backup)
+            override suspend fun tagStockBackupSerial(sha256: String, caseSerial: String, path: String?) =
+                prefs.tagStockBackupSerial(sha256, caseSerial, path)
             override suspend fun setKumiSeen(seen: Boolean) = prefs.setKumiSeen(seen)
         },
         BackupStore(File(application.filesDir, "kumi")),

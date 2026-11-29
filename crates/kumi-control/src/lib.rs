@@ -4,10 +4,10 @@
 use heapless::Vec;
 use kumi_icd::{
     COMBO_SLOTS, CaseError, ComboSlotUpdate, DacExtras, DspExtras, DspSettings, EQ_SLOTS, EqBaseSettings, EqProfile, EqSelection,
-    EqSlotUpdate, KEYMAP_CHUNK, KeyAction, KeyCombo, KeyConfig, KeymapChunk, KeymapEntry, KeymapPage, MACRO_SLOTS, MacroProgram,
-    MacroSlotUpdate, MediaGestures, MicSettings, OutputSettings, SettingsScope, ToneEqSettings,
+    EqSlotUpdate, HOST_LABEL_LEN, KEYMAP_CHUNK, KeyAction, KeyCombo, KeyConfig, KeymapChunk, KeymapEntry, KeymapPage,
+    MACRO_SLOTS, MacroProgram, MacroSlotUpdate, MediaGestures, MicSettings, OutputSettings, SettingsScope, ToneEqSettings,
 };
-use kumi_settings::{KEYMAP_MAX, StoredSettings};
+use kumi_settings::{KEYMAP_MAX, PairedHost, StoredSettings};
 
 pub struct Controls {
     settings: StoredSettings,
@@ -32,7 +32,45 @@ fn check(valid: bool) -> Result<(), CaseError> {
 }
 
 impl Controls {
-    pub fn new(settings: StoredSettings) -> Self {
+    pub fn new(mut settings: StoredSettings) -> Self {
+        let defaults = StoredSettings::default();
+        if !settings.output.is_valid() {
+            settings.output = defaults.output;
+        }
+        if settings.output.volume_limit_centi_db < 0 {
+            settings.dac_extras.line_out = false;
+        }
+        if !settings.dsp_extras.is_valid() {
+            settings.dsp_extras = defaults.dsp_extras;
+        }
+        if !settings.eq_base.is_valid() {
+            settings.eq_base = defaults.eq_base;
+        }
+        if !settings.tone_eq.is_valid() {
+            settings.tone_eq = defaults.tone_eq;
+        }
+        if !settings.media_gestures.is_valid() {
+            settings.media_gestures = defaults.media_gestures;
+        }
+        if !settings.key_config.is_valid() {
+            settings.key_config = defaults.key_config;
+        }
+        for slot in &mut settings.eq_slots {
+            if slot.as_ref().is_some_and(|p| !p.is_valid()) {
+                *slot = None;
+            }
+        }
+        for slot in &mut settings.macros {
+            if slot.as_ref().is_some_and(|m| !m.is_valid()) {
+                *slot = None;
+            }
+        }
+        for slot in &mut settings.combos {
+            if slot.as_ref().is_some_and(|c| !c.is_valid()) {
+                *slot = None;
+            }
+        }
+        settings.paired_hosts.retain(|h| !h.pubkey.iter().all(|&b| b == 0));
         Self { settings, dirty: false, keymap_dirty: false }
     }
 
@@ -58,10 +96,14 @@ impl Controls {
 
     pub fn set_output(&mut self, output: OutputSettings) -> Result<(), CaseError> {
         check(output.is_valid())?;
-        if self.settings.output == output {
+        let line_out_off = output.volume_limit_centi_db < 0 && self.settings.dac_extras.line_out;
+        if self.settings.output == output && !line_out_off {
             return Ok(());
         }
         self.settings.output = output;
+        if line_out_off {
+            self.settings.dac_extras.line_out = false;
+        }
         self.dirty = true;
         Ok(())
     }
@@ -141,6 +183,9 @@ impl Controls {
     }
 
     pub fn set_dac_extras(&mut self, extras: DacExtras) -> Result<(), CaseError> {
+        if extras.line_out && self.settings.output.volume_limit_centi_db < 0 {
+            return Err(CaseError::InvalidArgument);
+        }
         if self.settings.dac_extras == extras {
             return Ok(());
         }
@@ -294,11 +339,76 @@ impl Controls {
         Ok(())
     }
 
+    pub fn output_raises_risk(&self, next: &OutputSettings) -> bool {
+        next.volume_limit_centi_db > self.settings.output.volume_limit_centi_db
+            || (next.dsd_direct && !self.settings.output.dsd_direct)
+    }
+
+    pub fn dac_extras_raises_risk(&self, next: &DacExtras) -> bool {
+        next.line_out && !self.settings.dac_extras.line_out
+    }
+
+    pub fn paired_hosts(&self) -> &[PairedHost] {
+        &self.settings.paired_hosts
+    }
+
+    pub fn pair_host(&mut self, pubkey: [u8; 32], label: heapless::String<HOST_LABEL_LEN>) -> Result<u8, CaseError> {
+        if pubkey.iter().all(|&b| b == 0) {
+            return Err(CaseError::InvalidArgument);
+        }
+        if let Some(index) = self.settings.paired_hosts.iter().position(|h| h.pubkey == pubkey) {
+            if self.settings.paired_hosts[index].label != label {
+                self.settings.paired_hosts[index].label = label;
+                self.dirty = true;
+            }
+            return Ok(index as u8);
+        }
+        let slot = self.settings.paired_hosts.len();
+        self.settings.paired_hosts.push(PairedHost { pubkey, label }).map_err(|_| CaseError::StorageFull)?;
+        self.dirty = true;
+        Ok(slot as u8)
+    }
+
+    pub fn revoke_host(&mut self, slot: u8) -> Result<(), CaseError> {
+        let index = usize::from(slot);
+        if index >= self.settings.paired_hosts.len() {
+            return Err(CaseError::InvalidArgument);
+        }
+        self.settings.paired_hosts.remove(index);
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn unpair_all(&mut self) -> Result<(), CaseError> {
+        if !self.settings.paired_hosts.is_empty() {
+            self.settings.paired_hosts.clear();
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    pub fn serial_salt(&self) -> u64 {
+        self.settings.serial_salt
+    }
+
+    pub fn set_serial_salt(&mut self, salt: u64) {
+        if self.settings.serial_salt != salt {
+            self.settings.serial_salt = salt;
+            self.dirty = true;
+        }
+    }
+
     pub fn reset(&mut self, scope: SettingsScope) -> Result<(), CaseError> {
         let before = self.settings.clone();
         let defaults = StoredSettings::default();
         match scope {
-            SettingsScope::All => self.settings = defaults,
+            SettingsScope::All => {
+                let paired_hosts = self.settings.paired_hosts.clone();
+                let serial_salt = self.settings.serial_salt;
+                self.settings = defaults;
+                self.settings.paired_hosts = paired_hosts;
+                self.settings.serial_salt = serial_salt;
+            }
             SettingsScope::Audio => {
                 self.settings.output = defaults.output;
                 self.settings.dsp = defaults.dsp;
@@ -407,5 +517,68 @@ mod tests {
         assert!(!controls.take_keymap_dirty());
         controls.reset(SettingsScope::Keymap).unwrap();
         assert!(controls.take_keymap_dirty());
+    }
+
+    #[test]
+    fn line_out_respects_volume_limit_and_sanitizes_loaded_settings() {
+        let mut loaded = StoredSettings::default();
+        loaded.output.volume_limit_centi_db = -600;
+        loaded.dac_extras.line_out = true;
+        let mut controls = Controls::new(loaded);
+        assert!(!controls.dac_extras().line_out);
+        assert_eq!(
+            controls.set_dac_extras(DacExtras { line_out: true, ..controls.dac_extras() }),
+            Err(CaseError::InvalidArgument)
+        );
+
+        let full_scale = OutputSettings { volume_limit_centi_db: 0, ..controls.output() };
+        controls.set_output(full_scale).unwrap();
+        controls.set_dac_extras(DacExtras { line_out: true, ..controls.dac_extras() }).unwrap();
+        assert!(controls.dac_extras().line_out);
+
+        let limited = OutputSettings { volume_limit_centi_db: -300, ..controls.output() };
+        controls.set_output(limited).unwrap();
+        assert!(!controls.dac_extras().line_out);
+    }
+
+    #[test]
+    fn paired_hosts_cap_at_four_deduplicate_and_survive_reset_all() {
+        let mut controls = Controls::new(StoredSettings::default());
+        assert_eq!(controls.pair_host([0; 32], heapless::String::new()), Err(CaseError::InvalidArgument));
+        for i in 0..4u8 {
+            let label = heapless::String::try_from("host").unwrap();
+            assert_eq!(controls.pair_host([i + 1; 32], label), Ok(i));
+        }
+        assert_eq!(controls.pair_host([1; 32], heapless::String::try_from("renamed").unwrap()), Ok(0));
+        assert_eq!(controls.paired_hosts()[0].label.as_str(), "renamed");
+        assert_eq!(controls.pair_host([9; 32], heapless::String::new()), Err(CaseError::StorageFull));
+
+        controls.set_serial_salt(0x1234_5678);
+        controls.reset(SettingsScope::All).unwrap();
+        assert_eq!(controls.paired_hosts().len(), 4);
+        assert_eq!(controls.serial_salt(), 0x1234_5678);
+
+        assert_eq!(controls.revoke_host(4), Err(CaseError::InvalidArgument));
+        controls.revoke_host(1).unwrap();
+        assert_eq!(controls.paired_hosts().len(), 3);
+        controls.unpair_all().unwrap();
+        assert!(controls.paired_hosts().is_empty());
+    }
+
+    #[test]
+    fn hearing_safety_risk_predicates_flag_only_increases() {
+        let mut controls = Controls::new(StoredSettings::default());
+        let lower = OutputSettings { volume_limit_centi_db: -600, ..controls.output() };
+        assert!(!controls.output_raises_risk(&lower));
+        controls.set_output(lower).unwrap();
+        let raise = OutputSettings { volume_limit_centi_db: -300, ..controls.output() };
+        assert!(controls.output_raises_risk(&raise));
+        let dsd = OutputSettings { dsd_direct: true, ..controls.output() };
+        assert!(controls.output_raises_risk(&dsd));
+
+        let line_out = DacExtras { line_out: true, ..controls.dac_extras() };
+        assert!(controls.dac_extras_raises_risk(&line_out));
+        let hpf = DacExtras { high_pass_filter: false, ..controls.dac_extras() };
+        assert!(!controls.dac_extras_raises_risk(&hpf));
     }
 }

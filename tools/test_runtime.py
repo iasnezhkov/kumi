@@ -67,17 +67,6 @@ class RuntimeScenarios:
             with self.subTest(vector=vector['name']):
                 self.request(vector['name'])
 
-    def test_the_first_keyboard_link_frames_and_replies_are_logged_for_dev_peek(self):
-        from kbdlink_log import SYMBOL, decode
-        self.host.uart(uart_frame(bytes(5), command=0x11, group=0x80) + keys(4))
-        self.host.drain_in(1)
-        address = elf_symbols(self.elf)[SYMBOL]
-        records = decode(bytes(self.emu.uc.mem_read(address, 64)))
-        self.assertEqual([(r['dir'], r['group'], r['command']) for r in records],
-                         [('from_mcu', '0x80', '0x11'), ('to_mcu', '0x80', '0x11'), ('from_mcu', '0x01', '0x64')])
-        self.assertEqual(bytes.fromhex(records[1]['body']), b'0.0.1')
-        self.assertEqual(records[2]['body'], '040000040000000000')
-
     def test_uart_remap_press_and_release_in_one_poll_are_not_lost(self):
         self.request('remap_a_to_b')
         self.host.uart(keys(4) + keys())
@@ -403,9 +392,9 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(all(record == b'KDIA' for record in records))
         self.assertEqual(report['restarts'], 5)
 
-    def test_lost_ram_loses_the_crash_records_but_the_journal_still_reaches_the_boot_rom(self):
+    def test_lost_ram_loses_the_crash_records_and_stays_in_signed_safe_mode(self):
         modes, records, report = self.faults('lost')
-        self.assertEqual(modes, ['runtime'] * 4 + ['bootrom'])
+        self.assertEqual(modes, ['runtime'] * 5)
         self.assertEqual(records, [bytes(4)] * 5)
         self.assertEqual(report['restarts'], 5)
 

@@ -523,6 +523,7 @@ fn restore_osc_ldo() {
 }
 
 fn boot() -> Outcome {
+    let watchdog_reset = unsafe { watchdog::caused_last_reset() };
     let key = public_key();
     let (flash, identity) = match open_session(Writer::Stage0) {
         Ok(pair) => pair,
@@ -537,7 +538,8 @@ fn boot() -> Outcome {
     }
     switch_turbo_dcdc();
     let boot_flash = BootFlash::from_session(flash, Writer::Stage0, &identity);
-    let (outcome, report, boot_flash) = Stage0 { key: key.as_ref(), dry_run: false }.run(boot_flash, &mut Ram, &mut RamAreas);
+    let (outcome, report, boot_flash) =
+        Stage0 { key: key.as_ref(), dry_run: false }.run_with_reset(boot_flash, &mut Ram, &mut RamAreas, watchdog_reset);
     boot_flash.finish();
     restore_osc_ldo();
     if guard_qspi {

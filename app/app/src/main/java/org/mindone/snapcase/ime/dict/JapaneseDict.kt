@@ -83,8 +83,9 @@ class JapaneseDict(
             for (i in MAGIC.indices) require(data[i] == MAGIC[i]) { "invalid ja dictionary magic" }
             val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             val count = buf.getInt(8)
-            val tableEnd = 12 + count * 11
-            require(count >= 0 && tableEnd <= data.size) { "corrupt ja dictionary" }
+            val tableEndLong = 12L + count.toLong() * 11L
+            require(count >= 0 && tableEndLong <= data.size.toLong()) { "corrupt ja dictionary" }
+            val tableEnd = tableEndLong.toInt()
             val rOff = IntArray(count)
             val rLen = ByteArray(count)
             val sOff = IntArray(count)
@@ -98,8 +99,8 @@ class JapaneseDict(
                 val so = buf.getInt(base + 5)
                 val sl = data[base + 9]
                 val rk = data[base + 10]
-                require(ro >= 0 && ro + (rl.toInt() and 0xFF) <= poolSize) { "corrupt ja reading" }
-                require(so >= 0 && so + (sl.toInt() and 0xFF) <= poolSize) { "corrupt ja surface" }
+                require(ro >= 0 && ro.toLong() + (rl.toInt() and 0xFF).toLong() <= poolSize.toLong()) { "corrupt ja reading" }
+                require(so >= 0 && so.toLong() + (sl.toInt() and 0xFF).toLong() <= poolSize.toLong()) { "corrupt ja surface" }
                 rOff[i] = ro
                 rLen[i] = rl
                 sOff[i] = so
@@ -120,6 +121,7 @@ class JapaneseDict(
                 val cost = parts[3].trim().toIntOrNull() ?: continue
                 val surface = parts[4].trim()
                 if (reading.isEmpty() || surface.isEmpty() || reading.length > 20 || surface.length > 20) continue
+                if (surface.any { it.code < 0x20 || it.code == 0x7F }) continue
                 if (!reading.all { it in '\u3041'..'\u3096' || it == 'ー' }) continue
                 if (surface == reading && cost > 2500) continue
                 if (!seen.add("$reading\u0000$surface")) continue

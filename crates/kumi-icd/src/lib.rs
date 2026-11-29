@@ -51,6 +51,9 @@ pub type ImpedanceResult = CaseResult<ImpedanceReport>;
 pub type MacroResult = CaseResult<Option<MacroProgram>>;
 pub type ComboResult = CaseResult<Option<KeyCombo>>;
 pub type TelemetryResult = CaseResult<SystemTelemetry>;
+pub type SlotIndexResult = CaseResult<u8>;
+pub type AuthChallengeResult = CaseResult<AuthChallenge>;
+pub type SerialResult = CaseResult<Option<[u8; 8]>>;
 pub type EqSelection = Option<u8>;
 
 endpoints! {
@@ -61,6 +64,13 @@ endpoints! {
     | GetDiagnostics       | ()               | DiagnosticsResult | "system/diagnostics"    |
     | GetTelemetry         | ()               | TelemetryResult   | "system/telemetry"      |
     | GetPresence          | ()               | PresenceStatus    | "system/presence"       |
+    | GetAuthStatus        | ()               | AuthStatus        | "auth/status"           |
+    | AuthPair             | PairHostRequest  | SlotIndexResult   | "auth/pair"             |
+    | GetAuthChallenge     | ()               | AuthChallengeResult | "auth/challenge"      |
+    | AuthVerify           | AuthVerifyRequest | SlotIndexResult  | "auth/verify"           |
+    | AuthRevoke           | u8               | Ack               | "auth/revoke"           |
+    | AuthUnpair           | ()               | Ack               | "auth/unpair"           |
+    | RotateSerial         | ()               | SerialResult      | "device/rotate-serial"  |
     | SubscribeEvents      | EventMask        | EventsResult      | "events/subscribe"      |
     | GetAudioStatus       | ()               | AudioStatus       | "audio/status"          |
     | GetOutputSettings    | ()               | OutputSettings    | "audio/output/get"      |

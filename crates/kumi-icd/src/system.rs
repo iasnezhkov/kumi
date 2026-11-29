@@ -7,6 +7,8 @@ use crate::device::Version;
 
 pub const UPDATE_BLOCK: usize = 256;
 pub const CRASH_MESSAGE_LEN: usize = 96;
+pub const MAX_PAIRED_HOSTS: usize = 4;
+pub const HOST_LABEL_LEN: usize = 24;
 
 pub mod stage {
     pub const UNKNOWN: u16 = 0x0000;
@@ -156,4 +158,57 @@ pub struct PresenceStatus {
     pub tier: u8,
     pub remaining_ms: u32,
     pub passthrough: bool,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, PartialEq, Eq)]
+pub struct PairedHostInfo {
+    pub slot: u8,
+    pub fingerprint: [u8; 8],
+    pub label: heapless::String<HOST_LABEL_LEN>,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, PartialEq, Eq, Default)]
+pub struct AuthStatus {
+    pub session_paired: bool,
+    pub paired_slot: Option<u8>,
+    pub hosts: Vec<PairedHostInfo, MAX_PAIRED_HOSTS>,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, PartialEq, Eq)]
+pub struct PairHostRequest {
+    pub pubkey: [u8; 32],
+    pub label: heapless::String<HOST_LABEL_LEN>,
+}
+
+impl PairHostRequest {
+    pub fn is_valid(&self) -> bool {
+        !self.pubkey.iter().all(|&b| b == 0) && !self.label.bytes().any(|b| b < 0x20 || b == 0x7F)
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthChallenge {
+    pub nonce: [u8; 32],
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthVerifyRequest {
+    pub signature: [[u8; 32]; 2],
+}
+
+impl AuthVerifyRequest {
+    pub fn signature_bytes(&self) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        out[..32].copy_from_slice(&self.signature[0]);
+        out[32..].copy_from_slice(&self.signature[1]);
+        out
+    }
+
+    pub fn from_signature_bytes(sig: [u8; 64]) -> Self {
+        let mut a = [0u8; 32];
+        let mut b = [0u8; 32];
+        a.copy_from_slice(&sig[..32]);
+        b.copy_from_slice(&sig[32..]);
+        Self { signature: [a, b] }
+    }
 }

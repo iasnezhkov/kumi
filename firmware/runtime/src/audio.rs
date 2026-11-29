@@ -34,6 +34,7 @@ struct Ring([[i32; 2]; RING_FRAMES]);
 
 static mut RING: Ring = Ring([[0; 2]; RING_FRAMES]);
 static mut MONITOR: [u32; MONITOR_WORDS] = [0; MONITOR_WORDS];
+#[cfg(feature = "lab")]
 #[unsafe(no_mangle)]
 static mut KUMI_PROBE_TRACE: [u32; i2s::PROBE_SAMPLES] = [0; i2s::PROBE_SAMPLES];
 
@@ -65,11 +66,16 @@ fn monitor_address() -> u32 {
 }
 
 pub fn monitor(index: usize) -> u32 {
+    if index >= MONITOR_WORDS {
+        return 0;
+    }
     unsafe { read_volatile((&raw const MONITOR).cast::<u32>().add(index)) }
 }
 
 pub fn record(index: usize, value: u32) {
-    unsafe { write_volatile((&raw mut MONITOR).cast::<u32>().add(index), value) };
+    if index < MONITOR_WORDS {
+        unsafe { write_volatile((&raw mut MONITOR).cast::<u32>().add(index), value) };
+    }
 }
 
 pub fn clear_monitor() {
@@ -96,8 +102,12 @@ static mut CACHED_DECODING: Option<i2s::Decoding> = None;
 #[unsafe(link_section = ".text.cold")]
 #[inline(never)]
 pub fn learn(dma: &mut I2sDma, rate_hz: u32) -> Result<Probe, i2s::I2sError> {
-    let trace = &raw mut KUMI_PROBE_TRACE;
-    let probe = dma.learn_into(&mut Mmio, rate_hz, unsafe { &mut *trace });
+    let mut samples = [0u32; i2s::PROBE_SAMPLES];
+    let probe = dma.learn_into(&mut Mmio, rate_hz, &mut samples);
+    #[cfg(feature = "lab")]
+    unsafe {
+        (&raw mut KUMI_PROBE_TRACE).write(samples);
+    }
     match probe {
         Ok(probe) => {
             if let Ok(decoding) = probe.result {

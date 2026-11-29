@@ -1,5 +1,20 @@
 # Kumi Changelog
 
+## 1.2.0
+
+### OPSP-1 Security Architecture & Zero-Friction Host Pairing
+- **Tier-1 Cryptographic Host Pairing (Ed25519 challenge-response):** pair up to 4 trusted hosts (phones and computers) once via the physical `LShift + Backspace` (2 s) chord. Paired phones authenticate silently on every USB connect with 0 extra steps, while untrusted apps, foreign PCs, and browser tabs are blocked (`PresenceRequired`) from `EventMask::KEYS`, keymap/macro/combo/media mutations, hearing-safety overrides (`volume_limit` raises, 2 Vrms `Line-Out`, `dsd_direct`), `settings/reset`, and OTA `update/begin`. Routine Tier-0 audio controls (EQ, Tone, Crossfeed, Auto-Level, DAC filter, meters) remain open everywhere.
+- **Case Security UI & Android Keystore wrapping:** stores the host Ed25519 seed wrapped in Android Keystore AES-256-GCM (excluded from cloud backup and device transfer), with one-tap phone pairing, per-host revocation, Tier-2 unpair-all, and interactive `Shift + Backspace` presence prompts for unpaired OTA updates and factory restores.
+- **Rotatable USB privacy serial (`device/rotate-serial`):** rotate the SipHash-2-4 USB `iSerialNumber` salt on demand from the app or CLI (`kumi serial rotate`) with automatic USB re-enumeration and automatic stock-backup re-tagging.
+- **Hardened `stage0` & runtime invariants:** full-range persisted monotonic `min_generation` anti-rollback (surviving `OtherSlot` + `update/begin`), crash-only `CrashStreak` escalation (clean VBUS power-cycles stay in signed Safe Mode while real crashes and hardware watchdog resets reach BootROM recovery), speculative payload load guard, `FORMAT` byte covered in settings CRC (v8 with seamless migration from v6/v7), hearing-safety `Line-Out` vs `volume_limit` clamp, `ota_silence` reset on USB bus reset, dirty-gated flash saves, and full `unsafe` audit + release ELF symbol-strip gate.
+- **Open Peripheral Security Profile ([OPSP-1](docs/SECURITY-PROFILE.md)):** documents the four-tier authorization model, honest non-Secure-Boot hardware boundary, and firmware/app compliance matrix.
+
+### Companion App Hardening, Multi-Case Backups & UX Fixes
+- **Hardened APK self-updater:** fail-closed certificate verification, strict anti-downgrade (`versionCode > installed`), GitHub asset SHA-256 verification, immutable read-only APK staging with automatic cleanup, and canonical-repository restriction for app self-updates.
+- **IME privacy, Accessibility lockscreen & pinned dictionaries:** Kumi Strip honors `IME_FLAG_NO_PERSONALIZED_LEARNING` (incognito) and password fields, prunes expired unpinned clipboard entries on read, pins immutable commit SHAs and SHA-256 digests for all 20 downloadable dictionaries (with redirects disabled, 16 MiB cap, and 64-bit binary parser bounds), and guards media double-taps, quick-search, and password fields on the lockscreen.
+- **Per-case stock backups:** binds stored stock flash backups to each case's serial (up to 8 cases on one phone) with legacy backup migration, so restoring one case never flashes another case's backup.
+- **Audio & 36-key polish:** eliminates audible stop clicks during UAC2 rate/stream switches (`192 -> 48 kHz`) via pre-I2S-stop CS43198 soft-ramp mute, replaces nonexistent `↑↓`/`Esc` hints in Instant Search with real 36-key shortcuts (`Alt+G/B`, `Shift+Enter`, `⌫`) across all 13 UI locales, and fixes Turkish `Shift+i -> İ` capitalization in Kumi Strip `TR` mode.
+
 ## 1.1.0
 
 ### Hi-Fi Audio, Live DSP & True 2 Vrms Line-Out

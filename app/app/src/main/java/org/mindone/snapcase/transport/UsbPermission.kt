@@ -23,9 +23,10 @@ object UsbPermission {
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(context: Context, intent: Intent) {
                         val target = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-                        if (target != null && target.deviceId != device.deviceId) return
+                        if (target == null || target.deviceId != device.deviceId) return
                         runCatching { context.unregisterReceiver(this) }
-                        if (continuation.isActive) continuation.resume(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                        val ok = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && manager.hasPermission(device)
+                        if (continuation.isActive) continuation.resume(ok)
                     }
                 }
                 context.registerReceiver(receiver, IntentFilter(ACTION), Context.RECEIVER_NOT_EXPORTED)

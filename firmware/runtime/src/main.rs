@@ -81,10 +81,12 @@ unsafe impl critical_section::Impl for CriticalSection {
     unsafe fn acquire() -> bool {
         let old: u32;
         unsafe { asm!("csrrci {0}, mstatus, 8", out(reg) old, options(nomem, nostack)) };
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         old & 8 != 0
     }
 
     unsafe fn release(restore: bool) {
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         if restore {
             unsafe { asm!("csrsi mstatus, 8", options(nomem, nostack)) };
         }
@@ -104,13 +106,18 @@ fn mark(stage: u16) {
     lab::mark(stage);
 }
 
+#[cfg(feature = "lab")]
 const LINK_LOG_RECORDS: usize = 64;
+#[cfg(feature = "lab")]
 const LINK_LOG_BODY: usize = 12;
 
+#[cfg(feature = "lab")]
 #[unsafe(no_mangle)]
 static mut KUMI_LINK_LOG: [[u8; 4 + LINK_LOG_BODY]; LINK_LOG_RECORDS] = [[0; 4 + LINK_LOG_BODY]; LINK_LOG_RECORDS];
+#[cfg(feature = "lab")]
 static mut LINK_LOG_NEXT: usize = 0;
 
+#[cfg(feature = "lab")]
 #[unsafe(link_section = ".text.cold")]
 #[inline(never)]
 fn log_link(direction: u8, group: u8, command: u8, body: &[u8]) {
@@ -130,6 +137,10 @@ fn log_link(direction: u8, group: u8, command: u8, body: &[u8]) {
         (&raw mut LINK_LOG_NEXT).write(next + 1);
     }
 }
+
+#[cfg(not(feature = "lab"))]
+#[inline(always)]
+fn log_link(_direction: u8, _group: u8, _command: u8, _body: &[u8]) {}
 
 fn settings_has_mouse(settings: &kumi_settings::StoredSettings) -> bool {
     settings.keymap.iter().any(|entry| matches!(entry.action, kumi_icd::KeyAction::Mouse(_)))
@@ -188,7 +199,8 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     shared.uac.borrow_mut().set_jack(initial_jack);
     let state = usb::State::new();
     let driver = usb::Driver::new(&state, USB_SPEED);
-    let serial_bytes = board::serial().map(kumi_chip::efuse::format_serial_hex);
+    let boot_serial_salt = shared.controls.borrow().serial_salt();
+    let serial_bytes = board::serial_with_salt(boot_serial_salt).map(kumi_chip::efuse::format_serial_hex);
     let mut config = embassy_usb::Config::new(USB_VENDOR_ID, USB_PRODUCT_ID);
     config.manufacturer = Some("Kumi");
     config.product = Some(if board::LAB { "Kumi Lab" } else { "Kumi" });
@@ -265,6 +277,7 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
         &mut audio,
         audio_function,
         mouse_function,
+        boot_serial_salt,
         &mut jack,
     )
 }
@@ -281,6 +294,7 @@ fn run_loop<'a, U, C, R>(
     audio: &mut Option<uac::Stream<'a>>,
     audio_function: bool,
     mouse_function: bool,
+    boot_serial_salt: u64,
     jack: &mut kumi_audio::jack::Detector,
 ) -> !
 where
@@ -364,7 +378,10 @@ where
         let want_audio = board::raw_access()
             || !shared.controls.borrow().dac_extras().auto_uac_on_jack
             || shared.uac.borrow().jack() == Jack::Headphones;
-        let need_reenum = !board::raw_access() && (keymap.has_mouse_action() != mouse_function || want_audio != audio_function);
+        let need_reenum = !board::raw_access()
+            && (keymap.has_mouse_action() != mouse_function
+                || want_audio != audio_function
+                || shared.serial_salt.get() != boot_serial_salt);
         let can_reenum = !streaming
             && shared.developer().is_err()
             && shared.storage.borrow().is_confirmed()

@@ -457,6 +457,7 @@ mod tests {
             ],
             unhealthy_starts: 0,
             bootrom_pending: false,
+            min_generation: 0,
         };
         let encoded = initial.encode();
         let start = BOOT_JOURNAL.offset as usize;

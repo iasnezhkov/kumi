@@ -4,18 +4,20 @@
 use kumi_control::Controls;
 use kumi_icd::frame;
 use kumi_icd::{
-    Ack, AudioBenchRequest, AudioBenchResult, AudioMeters, AudioSpectrum, AudioStatus, ByteBlock, CaseError, CountResult,
-    DevUnlockRequest, DeviceInfo, DiagnosticsResult, EventMask, EventsResult, FaultKind, FlashTestResult, I2cRequest, I2cResult,
-    ImpedanceResult, KeyboardStatus, PeekRequest, PokeRequest, PresenceStatus, RebootTarget, SettingsScope, SlotResult,
-    SlotTable, TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest, WordsResult,
+    Ack, AudioBenchRequest, AudioBenchResult, AudioMeters, AudioSpectrum, AudioStatus, AuthChallengeResult, AuthStatus,
+    AuthVerifyRequest, ByteBlock, CaseError, CountResult, DevUnlockRequest, DeviceInfo, DiagnosticsResult, EventMask,
+    EventsResult, FaultKind, FlashTestResult, I2cRequest, I2cResult, ImpedanceResult, KeyboardStatus, PairHostRequest,
+    PeekRequest, PokeRequest, PresenceStatus, RebootTarget, SerialResult, SettingsScope, SlotIndexResult, SlotResult, SlotTable,
+    TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest, WordsResult,
 };
 use kumi_icd::{
-    ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke, DevUartSend, DevUnlock, GetAudioMeters,
-    GetAudioSpectrum, GetAudioStatus, GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq,
-    GetEqBase, GetKeyConfig, GetKeyboardStatus, GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence,
-    GetSlots, GetTelemetry, GetToneEq, MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, SaveSettings,
-    SelectEq, SetCombo, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey, SetKeyConfig, SetMacro,
-    SetMediaGestures, SetMic, SetOutputSettings, SetToneEq, SubscribeEvents, UpdateBegin, UpdateChunk, UpdateFinish,
+    AuthPair, AuthRevoke, AuthUnpair, AuthVerify, ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek,
+    DevPoke, DevUartSend, DevUnlock, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus, GetCombo,
+    GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig, GetKeyboardStatus,
+    GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry, GetToneEq,
+    MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, RotateSerial, SaveSettings, SelectEq, SetCombo,
+    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic,
+    SetOutputSettings, SetToneEq, SubscribeEvents, UpdateBegin, UpdateChunk, UpdateFinish,
 };
 use kumi_settings::StoredSettings;
 use postcard_rpc::header::VarKey;
@@ -67,6 +69,33 @@ pub trait Provider {
     }
     fn require_tier1(&mut self) -> Ack {
         Ok(())
+    }
+    fn auth_status(&mut self, controls: &Controls) -> AuthStatus {
+        let _ = controls;
+        AuthStatus::default()
+    }
+    fn auth_pair(&mut self, controls: &mut Controls, request: PairHostRequest) -> SlotIndexResult {
+        let _ = (controls, request);
+        Err(CaseError::Unsupported)
+    }
+    fn auth_challenge(&mut self) -> AuthChallengeResult {
+        Err(CaseError::Unsupported)
+    }
+    fn auth_verify(&mut self, controls: &Controls, request: AuthVerifyRequest) -> SlotIndexResult {
+        let _ = (controls, request);
+        Err(CaseError::Unsupported)
+    }
+    fn auth_revoke(&mut self, controls: &mut Controls, slot: u8) -> Ack {
+        let _ = (controls, slot);
+        Err(CaseError::Unsupported)
+    }
+    fn auth_unpair(&mut self, controls: &mut Controls) -> Ack {
+        let _ = controls;
+        Err(CaseError::Unsupported)
+    }
+    fn rotate_serial(&mut self, controls: &mut Controls) -> SerialResult {
+        let _ = controls;
+        Err(CaseError::Unsupported)
     }
     fn measure_impedance(&mut self) -> ImpedanceResult {
         Err(CaseError::Unsupported)
@@ -180,20 +209,49 @@ fn route<P: Provider>(
         k if is::<GetDiagnostics>(k) => reply::<GetDiagnostics, _>(payload, out, |()| provider.diagnostics()),
         k if is::<GetTelemetry>(k) => reply::<GetTelemetry, _>(payload, out, |()| provider.telemetry()),
         k if is::<GetPresence>(k) => reply::<GetPresence, _>(payload, out, |()| provider.presence()),
-        k if is::<SubscribeEvents>(k) => reply::<SubscribeEvents, _>(payload, out, |events| provider.subscribe(events)),
+        k if is::<GetAuthStatus>(k) => reply::<GetAuthStatus, _>(payload, out, |()| provider.auth_status(controls)),
+        k if is::<AuthPair>(k) => reply::<AuthPair, _>(payload, out, |request: PairHostRequest| {
+            valid(request.is_valid())?;
+            provider.auth_pair(controls, request)
+        }),
+        k if is::<GetAuthChallenge>(k) => reply::<GetAuthChallenge, _>(payload, out, |()| provider.auth_challenge()),
+        k if is::<AuthVerify>(k) => reply::<AuthVerify, _>(payload, out, |request| provider.auth_verify(controls, request)),
+        k if is::<AuthRevoke>(k) => reply::<AuthRevoke, _>(payload, out, |slot| {
+            provider.require_tier1()?;
+            provider.auth_revoke(controls, slot)
+        }),
+        k if is::<AuthUnpair>(k) => reply::<AuthUnpair, _>(payload, out, |()| provider.auth_unpair(controls)),
+        k if is::<RotateSerial>(k) => reply::<RotateSerial, _>(payload, out, |()| {
+            provider.require_tier1()?;
+            provider.rotate_serial(controls)
+        }),
+        k if is::<SubscribeEvents>(k) => reply::<SubscribeEvents, _>(payload, out, |events: EventMask| {
+            if events.contains(EventMask::KEYS) {
+                provider.require_tier1()?;
+            }
+            provider.subscribe(events)
+        }),
         k if is::<GetAudioStatus>(k) => reply::<GetAudioStatus, _>(payload, out, |()| provider.audio_status()),
         k if is::<GetOutputSettings>(k) => reply::<GetOutputSettings, _>(payload, out, |()| controls.output()),
-        k if is::<SetOutputSettings>(k) => {
-            reply::<SetOutputSettings, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_output(value)))
-        }
+        k if is::<SetOutputSettings>(k) => reply::<SetOutputSettings, _>(payload, out, |value| {
+            audio(provider)?;
+            if controls.output_raises_risk(&value) {
+                provider.require_tier1()?;
+            }
+            controls.set_output(value)
+        }),
         k if is::<GetDspSettings>(k) => reply::<GetDspSettings, _>(payload, out, |()| controls.dsp()),
         k if is::<SetDspSettings>(k) => {
             reply::<SetDspSettings, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_dsp(value)))
         }
         k if is::<GetDacExtras>(k) => reply::<GetDacExtras, _>(payload, out, |()| controls.dac_extras()),
-        k if is::<SetDacExtras>(k) => {
-            reply::<SetDacExtras, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_dac_extras(value)))
-        }
+        k if is::<SetDacExtras>(k) => reply::<SetDacExtras, _>(payload, out, |value| {
+            audio(provider)?;
+            if controls.dac_extras_raises_risk(&value) {
+                provider.require_tier1()?;
+            }
+            controls.set_dac_extras(value)
+        }),
         k if is::<MeasureImpedance>(k) => {
             reply::<MeasureImpedance, _>(payload, out, |()| audio(provider).and_then(|()| provider.measure_impedance()))
         }
@@ -224,16 +282,34 @@ fn route<P: Provider>(
         k if is::<GetMic>(k) => reply::<GetMic, _>(payload, out, |()| Ok(controls.mic())),
         k if is::<SetMic>(k) => reply::<SetMic, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_mic(value))),
         k if is::<GetKeymap>(k) => reply::<GetKeymap, _>(payload, out, |page| controls.keymap(page)),
-        k if is::<SetKey>(k) => reply::<SetKey, _>(payload, out, |entry| controls.set_key(entry)),
-        k if is::<ClearKeymap>(k) => reply::<ClearKeymap, _>(payload, out, |()| controls.clear_keymap()),
+        k if is::<SetKey>(k) => reply::<SetKey, _>(payload, out, |entry| {
+            provider.require_tier1()?;
+            controls.set_key(entry)
+        }),
+        k if is::<ClearKeymap>(k) => reply::<ClearKeymap, _>(payload, out, |()| {
+            provider.require_tier1()?;
+            controls.clear_keymap()
+        }),
         k if is::<GetMacro>(k) => reply::<GetMacro, _>(payload, out, |slot| controls.macro_slot(slot)),
-        k if is::<SetMacro>(k) => reply::<SetMacro, _>(payload, out, |update| controls.set_macro(update)),
+        k if is::<SetMacro>(k) => reply::<SetMacro, _>(payload, out, |update| {
+            provider.require_tier1()?;
+            controls.set_macro(update)
+        }),
         k if is::<GetCombo>(k) => reply::<GetCombo, _>(payload, out, |slot| controls.combo_slot(slot)),
-        k if is::<SetCombo>(k) => reply::<SetCombo, _>(payload, out, |update| controls.set_combo(update)),
+        k if is::<SetCombo>(k) => reply::<SetCombo, _>(payload, out, |update| {
+            provider.require_tier1()?;
+            controls.set_combo(update)
+        }),
         k if is::<GetKeyConfig>(k) => reply::<GetKeyConfig, _>(payload, out, |()| controls.key_config()),
-        k if is::<SetKeyConfig>(k) => reply::<SetKeyConfig, _>(payload, out, |value| controls.set_key_config(value)),
+        k if is::<SetKeyConfig>(k) => reply::<SetKeyConfig, _>(payload, out, |value| {
+            provider.require_tier1()?;
+            controls.set_key_config(value)
+        }),
         k if is::<GetMediaGestures>(k) => reply::<GetMediaGestures, _>(payload, out, |()| controls.media_gestures()),
-        k if is::<SetMediaGestures>(k) => reply::<SetMediaGestures, _>(payload, out, |value| controls.set_media_gestures(value)),
+        k if is::<SetMediaGestures>(k) => reply::<SetMediaGestures, _>(payload, out, |value| {
+            provider.require_tier1()?;
+            controls.set_media_gestures(value)
+        }),
         k if is::<GetKeyboardStatus>(k) => reply::<GetKeyboardStatus, _>(payload, out, |()| provider.keyboard_status()),
         k if is::<SaveSettings>(k) => reply::<SaveSettings, _>(payload, out, |()| {
             let res = provider.save(controls.settings());
@@ -245,13 +321,21 @@ fn route<P: Provider>(
         k if is::<ResetSettings>(k) => reply::<ResetSettings, _>(payload, out, |scope| {
             if scope == SettingsScope::Audio {
                 audio(provider)?;
+                if controls.output().volume_limit_centi_db < 0 {
+                    provider.require_tier1()?;
+                }
+            } else {
+                provider.require_tier1()?;
             }
             controls.reset(scope)
         }),
         k if is::<GetSlots>(k) => reply::<GetSlots, _>(payload, out, |()| provider.slots()),
         k if is::<Reboot>(k) => reply::<Reboot, _>(payload, out, |target| provider.reboot(target)),
         k if is::<ConfirmBoot>(k) => reply::<ConfirmBoot, _>(payload, out, |()| provider.confirm_boot()),
-        k if is::<UpdateBegin>(k) => reply::<UpdateBegin, _>(payload, out, |manifest| provider.update_begin(manifest)),
+        k if is::<UpdateBegin>(k) => reply::<UpdateBegin, _>(payload, out, |manifest| {
+            provider.require_tier1()?;
+            provider.update_begin(manifest)
+        }),
         k if is::<UpdateChunk>(k) => reply::<UpdateChunk, _>(payload, out, |block| provider.update_chunk(block)),
         k if is::<UpdateFinish>(k) => reply::<UpdateFinish, _>(payload, out, |()| provider.update_finish()),
         k if is::<DevUnlock>(k) => reply::<DevUnlock, _>(payload, out, |request: DevUnlockRequest| {

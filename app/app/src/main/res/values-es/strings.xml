@@ -954,7 +954,7 @@
     <string name="home_search_try">Probar búsqueda rápida</string>
     <string name="home_search_placeholder">Buscar aplicaciones…</string>
     <string name="home_search_empty">No hay aplicaciones coincidentes</string>
-    <string name="home_search_footer_hint">Intro abre · ↑↓ selecciona · Esc cierra</string>
+    <string name="home_search_footer_hint">Intro abre · Shift+Intro sig. · ⌫ cierra</string>
     <string name="ime_tab_snippets">Fragmentos</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Breve fallo en la salida de audio. Vuelva a conectar los auriculares o reinicie la reproducción si se detuvo el sonido.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Confirma primero en el teclado de la funda: mantén Shift + Backspace durante 2 s.</string>
     <string name="kumi_presence_title">Confirmar en el teclado de la funda</string>
     <string name="kumi_presence_tier1_body">Mantén pulsados Shift + Backspace en el teclado de la funda durante 2 segundos para permitir esta acción.</string>
-    <string name="kumi_presence_tier2_body">Mantén pulsados Shift + Backspace en el teclado de la funda durante 2 segundos para entrar en BootROM.</string>
+    <string name="kumi_presence_tier2_body">Mantén pulsado Shift + Backspace en el teclado de la funda durante 2 segundos para confirmar esta acción de seguridad.</string>
+    <string name="kumi_security_title">Emparejamiento y seguridad</string>
+    <string name="kumi_security_paired">Emparejado</string>
+    <string name="kumi_security_unpaired">No emparejado</string>
+    <string name="kumi_security_summary_paired">Este teléfono está emparejado criptográficamente (OPSP-1). Los cambios de mapa de teclas, macros y límites funcionan sin pasos extra.</string>
+    <string name="kumi_security_summary_unpaired">El EQ y DSP funcionan al instante. Empareja este teléfono una vez para editar teclas, macros o límites de salida sin repetir la confirmación física.</string>
+    <string name="kumi_security_pair_action">Emparejar este teléfono</string>
+    <string name="kumi_security_hosts_count">Dispositivos emparejados (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">este teléfono</string>
+    <string name="kumi_security_revoke">Revocar</string>
+    <string name="kumi_security_unpair_all">Desemparejar todo</string>
+    <string name="kumi_security_unpair_title">¿Desemparejar todos los dispositivos?</string>
+    <string name="kumi_security_unpair_body">Se eliminarán todos los teléfonos y ordenadores emparejados de la funda. Confirma con Shift + Backspace en el teclado de la funda.</string>
+    <string name="kumi_security_rotate_serial">Rotar serie USB</string>
 </resources>

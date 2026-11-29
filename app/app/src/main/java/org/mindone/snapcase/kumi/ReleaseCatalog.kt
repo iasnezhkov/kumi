@@ -98,8 +98,11 @@ class ReleaseCatalog(
 
     private fun cachedApks(): Map<String, File> {
         val dir = File(cacheDir, FirmwareCatalog.APP_UPDATES_DIR)
+        val hashedTail = Regex("""-[0-9a-f]{12}\.${AppReleaseAsset.EXTENSION}$""")
         return dir.listFiles { f -> f.isFile && f.name.endsWith(".${AppReleaseAsset.EXTENSION}") }
-            ?.associateBy { it.name } ?: emptyMap()
+            ?.sortedBy { it.lastModified() }
+            ?.associateBy { it.name.replace(hashedTail, ".${AppReleaseAsset.EXTENSION}") }
+            ?: emptyMap()
     }
 
     private fun installed(): List<FirmwarePackage> {
@@ -135,16 +138,18 @@ class ReleaseCatalog(
     private suspend fun fetchReleases() = fetchMutex.withLock {
         val config = settings()
         val repository = config.repository.ifBlank { defaultRepository }
+        val canonicalRepo = repository.equals(defaultRepository, ignoreCase = true)
         _state.update { it.copy(checking = true, releaseError = null, noReleases = false) }
         val result = runCatching { catalog().releaseFeed(repository, config.includePrereleases) }
         _state.update { state ->
             result.fold(
                 onSuccess = { feed ->
+                    val trustedAppReleases = if (canonicalRepo) feed.app else emptyList()
                     state.copy(
                         checking = false,
                         releases = feed.firmware,
-                        appReleases = feed.app,
-                        noReleases = feed.firmware.isEmpty() && feed.app.isEmpty(),
+                        appReleases = trustedAppReleases,
+                        noReleases = feed.firmware.isEmpty() && trustedAppReleases.isEmpty(),
                     )
                 },
                 onFailure = {

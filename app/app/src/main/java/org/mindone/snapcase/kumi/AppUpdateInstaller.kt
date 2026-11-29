@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 import org.mindone.snapcase.BuildConfig
 
 sealed interface AppInstallResult {
@@ -21,8 +22,14 @@ sealed interface AppInstallResult {
 }
 
 object AppUpdateInstaller {
-    fun install(context: Context, apkFile: File): AppInstallResult {
+    fun install(context: Context, apkFile: File, expectedSha256: String? = null): AppInstallResult {
         if (!apkFile.isFile) return AppInstallResult.InvalidApk
+        if (!expectedSha256.isNullOrBlank()) {
+            val actualSha = runCatching { sha256Hex(apkFile) }.getOrNull() ?: return AppInstallResult.InvalidApk
+            if (!actualSha.equals(expectedSha256.trim(), ignoreCase = true)) {
+                return AppInstallResult.InvalidApk
+            }
+        }
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val archive = runCatching {
@@ -39,7 +46,7 @@ object AppUpdateInstaller {
         if (archiveSigners.isNullOrEmpty() || installedSigners.isNullOrEmpty() || !signaturesMatch(archiveSigners, installedSigners)) {
             return AppInstallResult.SignatureMismatch(BuildConfig.SYSTEM_BUILD)
         }
-        if (archive.longVersionCode < installed.longVersionCode) {
+        if (archive.longVersionCode <= installed.longVersionCode) {
             return AppInstallResult.InvalidApk
         }
         if (!pm.canRequestPackageInstalls()) {
@@ -53,6 +60,7 @@ object AppUpdateInstaller {
                 AppInstallResult.LaunchFailed
             }
         }
+        apkFile.setReadOnly()
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apkFile)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -70,5 +78,18 @@ object AppUpdateInstaller {
         val setA = a.map { it.toCharsString() }.toSet()
         val setB = b.map { it.toCharsString() }.toSet()
         return setA == setB
+    }
+
+    internal fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(16 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }

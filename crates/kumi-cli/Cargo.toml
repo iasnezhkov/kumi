@@ -11,6 +11,7 @@ name = "kumi"
 path = "src/main.rs"
 
 [dependencies]
+ed25519-dalek.workspace = true
 embedded-storage.workspace = true
 kumi-boot-core = { path = "../kumi-boot-core" }
 kumi-buxx = { path = "../kumi-buxx" }

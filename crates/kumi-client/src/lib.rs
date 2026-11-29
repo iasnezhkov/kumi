@@ -2,18 +2,19 @@
 use std::fmt;
 
 use kumi_icd::{
-    AudioBench, AudioBenchRequest, AudioMeters, AudioSpectrum, AudioStart, AudioStatus, BYTE_BLOCK, ByteBlock, CaseError,
-    CaseResult, ClearKeymap, ComboSlotUpdate, ConfirmBoot, DacExtras, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke,
-    DevUartSend, DevUnlock, DevUnlockRequest, DeviceInfo, Diagnostics, DspExtras, DspSettings, EqBaseSettings, EqProfile,
-    EqSelection, EqSlotUpdate, EventMask, FaultKind, FlashTestReport, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetCombo,
-    GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig, GetKeyboardStatus,
-    GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry, GetToneEq, I2cReply,
-    I2cRequest, ImpedanceReport, KeyAction, KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry, KeymapPage, LAYERS,
-    MacroProgram, MacroSlotUpdate, MeasureImpedance, MediaGestures, MicSettings, OutputSettings, PeekRequest, PingEndpoint,
-    PlayTestTone, PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings, SaveSettings, SelectEq, SetCombo,
-    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic,
-    SetOutputSettings, SetToneEq, SettingsScope, SlotTable, SubscribeEvents, SystemTelemetry, TestToneRequest, ToneEqSettings,
-    WordBlock,
+    AudioBench, AudioBenchRequest, AudioMeters, AudioSpectrum, AudioStart, AudioStatus, AuthChallenge, AuthPair, AuthRevoke,
+    AuthStatus, AuthUnpair, AuthVerify, AuthVerifyRequest, BYTE_BLOCK, ByteBlock, CaseError, CaseResult, ClearKeymap,
+    ComboSlotUpdate, ConfirmBoot, DacExtras, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke, DevUartSend, DevUnlock,
+    DevUnlockRequest, DeviceInfo, Diagnostics, DspExtras, DspSettings, EqBaseSettings, EqProfile, EqSelection, EqSlotUpdate,
+    EventMask, FaultKind, FlashTestReport, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
+    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig,
+    GetKeyboardStatus, GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry,
+    GetToneEq, I2cReply, I2cRequest, ImpedanceReport, KeyAction, KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry,
+    KeymapPage, LAYERS, MacroProgram, MacroSlotUpdate, MeasureImpedance, MediaGestures, MicSettings, OutputSettings,
+    PairHostRequest, PeekRequest, PingEndpoint, PlayTestTone, PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings,
+    RotateSerial, SaveSettings, SelectEq, SetCombo, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey,
+    SetKeyConfig, SetMacro, SetMediaGestures, SetMic, SetOutputSettings, SetToneEq, SettingsScope, SlotTable, SubscribeEvents,
+    SystemTelemetry, TestToneRequest, ToneEqSettings, WordBlock,
 };
 use postcard_rpc::{Endpoint, Key};
 use serde::Serialize;
@@ -156,6 +157,34 @@ impl<T: Transport> Client<T> {
 
     pub fn presence(&mut self) -> Result<PresenceStatus, ClientError<T::Error>> {
         self.call::<GetPresence>(&())
+    }
+
+    pub fn auth_status(&mut self) -> Result<AuthStatus, ClientError<T::Error>> {
+        self.call::<GetAuthStatus>(&())
+    }
+
+    pub fn auth_pair(&mut self, request: PairHostRequest) -> Result<u8, ClientError<T::Error>> {
+        self.call_case::<AuthPair, _>(&request)
+    }
+
+    pub fn auth_challenge(&mut self) -> Result<AuthChallenge, ClientError<T::Error>> {
+        self.call_case::<GetAuthChallenge, _>(&())
+    }
+
+    pub fn auth_verify(&mut self, request: AuthVerifyRequest) -> Result<u8, ClientError<T::Error>> {
+        self.call_case::<AuthVerify, _>(&request)
+    }
+
+    pub fn auth_revoke(&mut self, slot: u8) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<AuthRevoke, _>(&slot)
+    }
+
+    pub fn auth_unpair(&mut self) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<AuthUnpair, _>(&())
+    }
+
+    pub fn rotate_serial(&mut self) -> Result<Option<[u8; 8]>, ClientError<T::Error>> {
+        self.call_case::<RotateSerial, _>(&())
     }
 
     pub fn subscribe(&mut self, events: EventMask) -> Result<EventMask, ClientError<T::Error>> {

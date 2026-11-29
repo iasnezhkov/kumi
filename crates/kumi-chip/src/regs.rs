@@ -64,6 +64,7 @@ pub unsafe fn update(address: usize, clear: u32, set: u32) {
     unsafe { write(address, (read(address) & !clear) | set) }
 }
 
+#[cfg(target_arch = "riscv32")]
 pub fn usb_frame() -> u16 {
     (unsafe { read(USB_FRAME) } & USB_FRAME_MASK) as u16
 }

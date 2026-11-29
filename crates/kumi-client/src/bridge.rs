@@ -115,7 +115,17 @@ pub fn phone_command(serial: &str, remote: &str) -> Command {
     command
 }
 
+fn serial_ok(serial: &str) -> bool {
+    serial == LOCAL
+        || (!serial.is_empty()
+            && !serial.starts_with('-')
+            && serial.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b)))
+}
+
 pub fn adb_command(serial: &str, helper: &str, usb_path: &str, deadline: u32) -> io::Result<Command> {
+    if !serial_ok(serial) {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "the adb serial is invalid"));
+    }
     Ok(phone_command(serial, &helper_command(helper, usb_path, deadline)?))
 }
 

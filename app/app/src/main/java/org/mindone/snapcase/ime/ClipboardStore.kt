@@ -36,6 +36,13 @@ class ClipboardStore(private val file: File) {
     private fun pruneExpired(list: List<ClipboardItem>, nowMs: Long): List<ClipboardItem> =
         list.filter { it.pinned || (nowMs - it.timestampMs) in 0L..UNPINNED_TTL_MS }
 
+    fun currentItems(nowMs: Long = System.currentTimeMillis()): List<ClipboardItem> {
+        val current = _items.value
+        val fresh = pruneExpired(current, nowMs)
+        if (fresh.size != current.size) _items.value = fresh
+        return fresh
+    }
+
     fun record(raw: String, nowMs: Long = System.currentTimeMillis()) {
         val text = raw.trim()
         if (text.isEmpty() || text.length > MAX_ITEM_CHARS) return

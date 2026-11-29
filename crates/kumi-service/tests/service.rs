@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 
 struct TestProvider {
     audio_supported: bool,
+    tier1_ok: bool,
     saves: u32,
     saved: Option<StoredSettings>,
     reboots: Vec<RebootTarget, 4>,
@@ -18,7 +19,7 @@ struct TestProvider {
 
 impl TestProvider {
     fn new() -> Self {
-        Self { audio_supported: true, saves: 0, saved: None, reboots: Vec::new(), events: EventMask::NONE }
+        Self { audio_supported: true, tier1_ok: true, saves: 0, saved: None, reboots: Vec::new(), events: EventMask::NONE }
     }
 }
 
@@ -61,6 +62,10 @@ fn device_info() -> DeviceInfo {
 impl Provider for TestProvider {
     fn audio_supported(&self) -> bool {
         self.audio_supported
+    }
+
+    fn require_tier1(&mut self) -> Ack {
+        if self.tier1_ok { Ok(()) } else { Err(CaseError::PresenceRequired) }
     }
 
     fn device_info(&mut self) -> DeviceInfo {
@@ -359,4 +364,71 @@ fn shortened_keys_are_matched_exactly_and_one_byte_keys_are_refused() {
     let (key, body) = serve(VarKey::Key1(Key1::from_key8(GetMic::REQ_KEY)));
     assert_eq!(key, VarKey::Key8(ERROR_KEY));
     assert_eq!(postcard::from_bytes::<WireError>(&body).unwrap(), WireError::KeyTooSmall);
+}
+
+#[test]
+fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
+    let mut c = Controls::new(StoredSettings::default());
+    let mut p = TestProvider::new();
+    p.tier1_ok = false;
+
+    assert_eq!(call::<SetEq>(&mut c, &mut p, &EqSlotUpdate { slot: 0, profile: profile() }), Ok(Ok(())));
+    assert_eq!(call::<SelectEq>(&mut c, &mut p, &Some(0u8)), Ok(Ok(())));
+    assert_eq!(call::<SetDspSettings>(&mut c, &mut p, &DspSettings { mono: true, ..DspSettings::default() }), Ok(Ok(())));
+    assert_eq!(call::<SetMic>(&mut c, &mut p, &MicSettings { gain_centi_db: 600 }), Ok(Ok(())));
+    assert_eq!(call::<SubscribeEvents>(&mut c, &mut p, &EventMask::LOG), Ok(Ok(EventMask::LOG)));
+
+    let quieter = OutputSettings { volume_limit_centi_db: -600, ..c.output() };
+    assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &quieter), Ok(Ok(())));
+    let louder = OutputSettings { volume_limit_centi_db: -300, ..c.output() };
+    assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &louder), Ok(Err(CaseError::PresenceRequired)));
+    let dsd = OutputSettings { dsd_direct: true, ..c.output() };
+    assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &dsd), Ok(Err(CaseError::PresenceRequired)));
+
+    let cur_extras = c.dac_extras();
+    assert_eq!(call::<SetDacExtras>(&mut c, &mut p, &DacExtras { high_pass_filter: false, ..cur_extras }), Ok(Ok(())));
+    let cur_extras = c.dac_extras();
+    assert_eq!(
+        call::<SetDacExtras>(&mut c, &mut p, &DacExtras { line_out: true, ..cur_extras }),
+        Ok(Err(CaseError::PresenceRequired))
+    );
+    assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Audio), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Keymap), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::All), Ok(Err(CaseError::PresenceRequired)));
+
+    assert_eq!(call::<SubscribeEvents>(&mut c, &mut p, &EventMask::KEYS), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(
+        call::<SetKey>(&mut c, &mut p, &KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) }),
+        Ok(Err(CaseError::PresenceRequired))
+    );
+    assert_eq!(call::<ClearKeymap>(&mut c, &mut p, &()), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(
+        call::<SetMacro>(&mut c, &mut p, &MacroSlotUpdate { slot: 0, program: MacroProgram::default() }),
+        Ok(Err(CaseError::PresenceRequired))
+    );
+    assert_eq!(call::<SetCombo>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: None }), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<SetKeyConfig>(&mut c, &mut p, &KeyConfig::default()), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<SetMediaGestures>(&mut c, &mut p, &MediaGestures::default()), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<AuthRevoke>(&mut c, &mut p, &0u8), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<RotateSerial>(&mut c, &mut p, &()), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(
+        call::<UpdateBegin>(
+            &mut c,
+            &mut p,
+            &UpdateManifest {
+                slot: Slot::B,
+                version: Version { major: 0, minor: 2, patch: 0 },
+                size: 64,
+                sha256: [0; 32],
+                signature: [[0; 32]; 2],
+            },
+        ),
+        Ok(Err(CaseError::PresenceRequired))
+    );
+
+    p.tier1_ok = true;
+    let full_scale = OutputSettings { volume_limit_centi_db: 0, ..c.output() };
+    assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &full_scale), Ok(Ok(())));
+    p.tier1_ok = false;
+    assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Audio), Ok(Ok(())));
 }

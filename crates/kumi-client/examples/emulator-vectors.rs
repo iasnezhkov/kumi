@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+use ed25519_dalek::SigningKey;
 use kumi_icd::*;
 use postcard_rpc::header::{VarHeader, VarKey, VarSeq};
 use postcard_rpc::standard_icd::{ERROR_KEY, WireError};
@@ -164,6 +165,28 @@ fn developer() -> Value {
         );
     }
     let report = FlashTestReport::default();
+    let auth_pair = {
+        let key = SigningKey::from_bytes(&[0x4B; 32]);
+        let pubkey = key.verifying_key().to_bytes();
+        let req = PairHostRequest { pubkey, label: heapless::String::try_from("emu-host").unwrap() };
+        let mut p = pair::<AuthPair>(0x2108, &req, &[("ok", Ok(0u8)), ("presence_required", Err(CaseError::PresenceRequired))]);
+        p["seed"] = json!(hex(&[0x4B; 32]));
+        p["pubkey"] = json!(hex(&pubkey));
+        p
+    };
+    let auth_verify_template = {
+        let sequence = VarSeq::Seq2(0x210B);
+        let mut req_header = [0u8; kumi_icd::frame::MAX_HEADER];
+        let req_used = kumi_icd::frame::write_header(AuthVerify::REQ_KEY, sequence, &mut req_header).unwrap();
+        let mut resp_header = [0u8; kumi_icd::frame::MAX_HEADER];
+        let resp_used = kumi_icd::frame::write_header(AuthVerify::RESP_KEY, sequence, &mut resp_header).unwrap();
+        json!({
+            "request_header": hex(&req_header[..req_used]),
+            "response_header": hex(&resp_header[..resp_used]),
+            "ok": hex(&frame(AuthVerify::RESP_KEY, sequence, &Ok::<u8, CaseError>(0))),
+            "presence_required": hex(&frame(AuthVerify::RESP_KEY, sequence, &Err::<u8, CaseError>(CaseError::PresenceRequired))),
+        })
+    };
     json!({
         "unlock": pair::<DevUnlock>(
             0x2100,
@@ -192,6 +215,36 @@ fn developer() -> Value {
             &RebootTarget::BootRom,
             &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
         ),
+        "auth_status_empty": pair::<GetAuthStatus>(
+            0x2107,
+            &(),
+            &[("empty", AuthStatus::default())],
+        ),
+        "auth_pair": auth_pair,
+        "auth_challenge": pair::<GetAuthChallenge>(0x2109, &(), &[]),
+        "auth_verify_bad": pair::<AuthVerify>(
+            0x210A,
+            &AuthVerifyRequest { signature: [[0x55; 32]; 2] },
+            &[("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "auth_verify_template": auth_verify_template,
+        "auth_revoke": pair::<AuthRevoke>(
+            0x210C,
+            &0u8,
+            &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "auth_unpair": pair::<AuthUnpair>(
+            0x210D,
+            &(),
+            &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "rotate_serial": pair::<RotateSerial>(
+            0x210E,
+            &(),
+            &[("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "presence_header": pair::<GetPresence>(0x210F, &(), &[]),
+        "auth_status_header": pair::<GetAuthStatus>(0x2110, &(), &[]),
         "fault": fault,
         "flash_test": pair::<DevFlashTest>(0x2300, &(), &[
             ("not_unlocked", Err(CaseError::NotUnlocked)),
@@ -323,71 +376,89 @@ fn main() {
     add::<SelectEq>(&mut vectors, "eq_select", None, Ok(()));
     add::<GetEq>(&mut vectors, "eq_after", 0, Ok(Some(empty_eq)));
     add::<GetEq>(&mut vectors, "eq_bad_slot", EQ_SLOTS, Err(CaseError::InvalidArgument));
-    add::<ResetSettings>(&mut vectors, "reset_audio", SettingsScope::Audio, Ok(()));
-    let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) };
-    add::<SetKey>(&mut vectors, "remap_a_to_b", entry, Ok(()));
-    add::<GetKeymap>(
+    let slot_locked = booted_image_size.is_some();
+    add::<ResetSettings>(
         &mut vectors,
-        "keymap_roundtrip",
-        KeymapPage { layer: 0, start: 0 },
-        Ok(KeymapChunk { entries: [entry].into_iter().collect(), more: false }),
+        "reset_audio",
+        SettingsScope::Audio,
+        if slot_locked { Err(CaseError::PresenceRequired) } else { Ok(()) },
     );
-    for source in 5..=16 {
+    let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) };
+    if slot_locked {
+        add::<SetKey>(&mut vectors, "remap_a_to_b_locked", entry, Err(CaseError::PresenceRequired));
+        add::<ClearKeymap>(&mut vectors, "clear_keymap_locked", (), Err(CaseError::PresenceRequired));
+        add::<ResetSettings>(&mut vectors, "reset_keymap_locked", SettingsScope::Keymap, Err(CaseError::PresenceRequired));
+        add::<GetKeymap>(
+            &mut vectors,
+            "keymap_empty",
+            KeymapPage { layer: 0, start: 0 },
+            Ok(KeymapChunk { entries: heapless::Vec::new(), more: false }),
+        );
+    } else {
+        add::<SetKey>(&mut vectors, "remap_a_to_b", entry, Ok(()));
+        add::<GetKeymap>(
+            &mut vectors,
+            "keymap_roundtrip",
+            KeymapPage { layer: 0, start: 0 },
+            Ok(KeymapChunk { entries: [entry].into_iter().collect(), more: false }),
+        );
+        for source in 5..=16 {
+            add::<SetKey>(
+                &mut vectors,
+                &format!("set_key_{source}"),
+                KeymapEntry {
+                    layer: 0,
+                    source,
+                    action: if source == 16 { KeyAction::Disabled } else { KeyAction::Key(source + 30) },
+                },
+                Ok(()),
+            );
+        }
+        let mut entries = heapless::Vec::new();
+        entries.push(entry).unwrap();
+        for source in 5..=16 {
+            entries
+                .push(KeymapEntry {
+                    layer: 0,
+                    source,
+                    action: if source == 16 { KeyAction::Disabled } else { KeyAction::Key(source + 30) },
+                })
+                .unwrap();
+        }
+        let sequence = VarSeq::Seq1(91);
+        let request = frame(GetKeymap::REQ_KEY, sequence, &KeymapPage { layer: 0, start: 0 });
+        let response = frame(GetKeymap::RESP_KEY, sequence, &Ok::<_, CaseError>(KeymapChunk { entries, more: false }));
+        assert_eq!(response.len(), 64);
+        vectors.push(json!({"name": "keymap_many", "request": hex(&request), "response": hex(&response)}));
+        add::<ClearKeymap>(&mut vectors, "clear_keymap", (), Ok(()));
+        add::<GetKeymap>(
+            &mut vectors,
+            "keymap_empty",
+            KeymapPage { layer: 0, start: 0 },
+            Ok(KeymapChunk { entries: heapless::Vec::new(), more: false }),
+        );
         add::<SetKey>(
             &mut vectors,
-            &format!("set_key_{source}"),
-            KeymapEntry {
-                layer: 0,
-                source,
-                action: if source == 16 { KeyAction::Disabled } else { KeyAction::Key(source + 30) },
-            },
-            Ok(()),
+            "bad_layer",
+            KeymapEntry { layer: LAYERS, source: 4, action: KeyAction::Key(5) },
+            Err(CaseError::InvalidArgument),
         );
+        add::<SetKey>(
+            &mut vectors,
+            "bad_base_layer_hold",
+            KeymapEntry { layer: 0, source: 4, action: KeyAction::LayerHold(0) },
+            Err(CaseError::InvalidArgument),
+        );
+        add::<SetKey>(
+            &mut vectors,
+            "bad_consumer_usage",
+            KeymapEntry { layer: 0, source: 4, action: KeyAction::Consumer(0x400) },
+            Err(CaseError::InvalidArgument),
+        );
+        add::<ResetSettings>(&mut vectors, "reset_keymap", SettingsScope::Keymap, Ok(()));
+        add::<SetKey>(&mut vectors, "layer_hold", KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) }, Ok(()));
+        add::<SetKey>(&mut vectors, "layer_one_a_to_c", KeymapEntry { layer: 1, source: 4, action: KeyAction::Key(6) }, Ok(()));
     }
-    let mut entries = heapless::Vec::new();
-    entries.push(entry).unwrap();
-    for source in 5..=16 {
-        entries
-            .push(KeymapEntry {
-                layer: 0,
-                source,
-                action: if source == 16 { KeyAction::Disabled } else { KeyAction::Key(source + 30) },
-            })
-            .unwrap();
-    }
-    let sequence = VarSeq::Seq1(91);
-    let request = frame(GetKeymap::REQ_KEY, sequence, &KeymapPage { layer: 0, start: 0 });
-    let response = frame(GetKeymap::RESP_KEY, sequence, &Ok::<_, CaseError>(KeymapChunk { entries, more: false }));
-    assert_eq!(response.len(), 64);
-    vectors.push(json!({"name": "keymap_many", "request": hex(&request), "response": hex(&response)}));
-    add::<ClearKeymap>(&mut vectors, "clear_keymap", (), Ok(()));
-    add::<GetKeymap>(
-        &mut vectors,
-        "keymap_empty",
-        KeymapPage { layer: 0, start: 0 },
-        Ok(KeymapChunk { entries: heapless::Vec::new(), more: false }),
-    );
-    add::<SetKey>(
-        &mut vectors,
-        "bad_layer",
-        KeymapEntry { layer: LAYERS, source: 4, action: KeyAction::Key(5) },
-        Err(CaseError::InvalidArgument),
-    );
-    add::<SetKey>(
-        &mut vectors,
-        "bad_base_layer_hold",
-        KeymapEntry { layer: 0, source: 4, action: KeyAction::LayerHold(0) },
-        Err(CaseError::InvalidArgument),
-    );
-    add::<SetKey>(
-        &mut vectors,
-        "bad_consumer_usage",
-        KeymapEntry { layer: 0, source: 4, action: KeyAction::Consumer(0x400) },
-        Err(CaseError::InvalidArgument),
-    );
-    add::<ResetSettings>(&mut vectors, "reset_keymap", SettingsScope::Keymap, Ok(()));
-    add::<SetKey>(&mut vectors, "layer_hold", KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) }, Ok(()));
-    add::<SetKey>(&mut vectors, "layer_one_a_to_c", KeymapEntry { layer: 1, source: 4, action: KeyAction::Key(6) }, Ok(()));
     add::<SaveSettings>(
         &mut vectors,
         "save_settings",
@@ -433,7 +504,7 @@ fn main() {
             sha256: [0; 32],
             signature: [[0; 32]; 2],
         },
-        Err(if booted_image_size.is_some() { CaseError::WrongState } else { CaseError::Unsupported }),
+        Err(if booted_image_size.is_some() { CaseError::PresenceRequired } else { CaseError::Unsupported }),
     );
     let data = (0..49).collect();
     let sequence = VarSeq::Seq4(0xabcd_1234);

@@ -7,7 +7,21 @@ pub const RECORDS_PER_SECTOR: u32 = SECTOR / RECORD_SIZE as u32;
 const SCAN_CHUNK: usize = 512;
 const MAGIC: [u8; 2] = *b"KJ";
 const FORMAT: u8 = 1;
+const FLAG_MIN_GEN_SCALED: u8 = 1;
 const FLAG_BOOTROM_PENDING: u8 = 2;
+const MIN_GEN_DIRECT_MAX: u32 = 0x3F_FFFF;
+const MIN_GEN_HUNDRED_LIMIT: u32 = 0x3F_0000;
+const MIN_GEN_HUNDRED_MAX: u32 = MIN_GEN_HUNDRED_LIMIT * 100 - 1;
+
+pub const fn quantize_min_generation(generation: u32) -> u32 {
+    if generation <= MIN_GEN_DIRECT_MAX {
+        generation
+    } else if generation <= MIN_GEN_HUNDRED_MAX {
+        (generation / 100) * 100
+    } else {
+        generation & 0xFFFF_0000
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotStatus {
@@ -36,6 +50,7 @@ pub struct BootState {
     pub slots: [SlotRecord; 2],
     pub unhealthy_starts: u8,
     pub bootrom_pending: bool,
+    pub min_generation: u32,
 }
 
 impl BootState {
@@ -46,6 +61,7 @@ impl BootState {
         slots: [SlotRecord::EMPTY; 2],
         unhealthy_starts: 0,
         bootrom_pending: false,
+        min_generation: 0,
     };
 
     pub fn slot(&self, slot: SlotId) -> &SlotRecord {
@@ -64,7 +80,17 @@ impl BootState {
         out[4..8].copy_from_slice(&self.sequence.to_le_bytes());
         out[8..12].copy_from_slice(&self.boot_count.to_le_bytes());
         out[12] = self.unhealthy_starts;
-        out[13] = if self.bootrom_pending { FLAG_BOOTROM_PENDING } else { 0 };
+        let (scaled, val22) = if self.min_generation <= MIN_GEN_DIRECT_MAX {
+            (false, self.min_generation)
+        } else if self.min_generation <= MIN_GEN_HUNDRED_MAX {
+            (true, self.min_generation / 100)
+        } else {
+            (true, MIN_GEN_HUNDRED_LIMIT | (self.min_generation >> 16))
+        };
+        out[13] = (if self.bootrom_pending { FLAG_BOOTROM_PENDING } else { 0 })
+            | (if scaled { FLAG_MIN_GEN_SCALED } else { 0 })
+            | ((((val22 >> 16) as u8) & 0x3F) << 2);
+        out[14..16].copy_from_slice(&(val22 as u16).to_le_bytes());
         for (i, slot) in self.slots.iter().enumerate() {
             let at = 16 + 6 * i;
             out[at] = match slot.status {
@@ -98,6 +124,15 @@ impl BootState {
             slot.attempts = bytes[at + 1];
             slot.generation = get32(bytes, at + 2);
         }
+        let scaled = bytes[13] & FLAG_MIN_GEN_SCALED != 0;
+        let val22 = (u32::from(bytes[13] >> 2) << 16) | u32::from(u16::from_le_bytes([bytes[14], bytes[15]]));
+        let min_generation = if !scaled {
+            val22
+        } else if val22 < MIN_GEN_HUNDRED_LIMIT {
+            val22 * 100
+        } else {
+            (val22 - MIN_GEN_HUNDRED_LIMIT) << 16
+        };
         Some(Self {
             sequence: get32(bytes, 4),
             boot_count: get32(bytes, 8),
@@ -105,6 +140,7 @@ impl BootState {
             slots,
             unhealthy_starts: bytes[12],
             bootrom_pending: bytes[13] & FLAG_BOOTROM_PENDING != 0,
+            min_generation,
         })
     }
 }
@@ -172,7 +208,7 @@ impl<F: NorFlash> Journal<F> {
                     let index = offset / RECORD_SIZE as u32 + i as u32;
                     scan.last_used[sector] = Some(index);
                     if let Some(state) = BootState::decode(record)
-                        && scan.latest.is_none_or(|(best, _)| state.sequence > best.sequence)
+                        && scan.latest.is_none_or(|(best, _)| (state.sequence.wrapping_sub(best.sequence) as i32) > 0)
                     {
                         scan.latest = Some((state, sector));
                     }

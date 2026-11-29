@@ -5,12 +5,13 @@ use embedded_storage::nor_flash::NorFlash;
 use heapless::Vec;
 use kumi_icd::{
     COMBO_SLOTS, ClassHMode, CrossfeedMode, DacExtras, DacFilter, DspExtras, DspSettings, EQ_SLOTS, EqBaseSettings, EqProfile,
-    KeyCombo, KeyConfig, KeymapEntry, MACRO_SLOTS, MacroProgram, MediaGestures, MicSettings, OutputSettings, ToneEqSettings,
+    HOST_LABEL_LEN, KeyCombo, KeyConfig, KeymapEntry, MACRO_SLOTS, MAX_PAIRED_HOSTS, MacroProgram, MediaGestures, MicSettings,
+    OutputSettings, ToneEqSettings,
 };
 use kumi_layout::{SECTOR, SETTINGS, crc32_update, get32};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT: u8 = 6;
+pub const FORMAT: u8 = 8;
 pub const KEYMAP_MAX: usize = 96;
 pub const MAX_RECORD: usize = 2048;
 
@@ -138,6 +139,30 @@ struct StoredSettingsV5 {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PairedHost {
+    pub pubkey: [u8; 32],
+    pub label: heapless::String<HOST_LABEL_LEN>,
+}
+
+#[derive(Deserialize)]
+struct StoredSettingsV6 {
+    output: OutputSettings,
+    mic: MicSettings,
+    active_eq: Option<u8>,
+    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
+    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
+    dsp: DspSettings,
+    dac_extras: DacExtras,
+    key_config: KeyConfig,
+    macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
+    combos: [Option<KeyCombo>; COMBO_SLOTS as usize],
+    dsp_extras: DspExtras,
+    eq_base: EqBaseSettings,
+    tone_eq: ToneEqSettings,
+    media_gestures: MediaGestures,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct StoredSettings {
     pub output: OutputSettings,
     pub mic: MicSettings,
@@ -153,6 +178,8 @@ pub struct StoredSettings {
     pub eq_base: EqBaseSettings,
     pub tone_eq: ToneEqSettings,
     pub media_gestures: MediaGestures,
+    pub paired_hosts: Vec<PairedHost, MAX_PAIRED_HOSTS>,
+    pub serial_salt: u64,
 }
 
 impl Default for StoredSettings {
@@ -177,6 +204,8 @@ impl Default for StoredSettings {
             eq_base: EqBaseSettings::default(),
             tone_eq: ToneEqSettings::default(),
             media_gestures: MediaGestures::default(),
+            paired_hosts: Vec::new(),
+            serial_salt: 0,
         }
     }
 }
@@ -251,6 +280,25 @@ impl StoredSettings {
             ..Self::default()
         }
     }
+    fn from_v6(v6: StoredSettingsV6) -> Self {
+        Self {
+            output: v6.output,
+            mic: v6.mic,
+            active_eq: v6.active_eq,
+            eq_slots: v6.eq_slots,
+            keymap: v6.keymap,
+            dsp: v6.dsp,
+            dac_extras: v6.dac_extras,
+            key_config: v6.key_config,
+            macros: v6.macros,
+            combos: v6.combos,
+            dsp_extras: v6.dsp_extras,
+            eq_base: v6.eq_base,
+            tone_eq: v6.tone_eq,
+            media_gestures: v6.media_gestures,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -287,13 +335,17 @@ pub fn decode(format: u8, payload: &[u8]) -> Option<StoredSettings> {
         5 => postcard::take_from_bytes::<StoredSettingsV5>(payload)
             .ok()
             .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v5(v))),
-        6 => postcard::take_from_bytes::<StoredSettings>(payload).ok().and_then(|(v, rest)| rest.is_empty().then_some(v)),
+        6 | 7 => postcard::take_from_bytes::<StoredSettingsV6>(payload)
+            .ok()
+            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v6(v))),
+        8 => postcard::take_from_bytes::<StoredSettings>(payload).ok().and_then(|(v, rest)| rest.is_empty().then_some(v)),
         _ => None,
     }
 }
 
-fn record_crc(seq_len: &[u8], payload: &[u8]) -> u32 {
-    crc32_update(crc32_update(0xFFFF_FFFF, seq_len), payload) ^ 0xFFFF_FFFF
+fn record_crc(head: &[u8], payload: &[u8]) -> u32 {
+    let covered = if head[4] >= 7 { &head[4..16] } else { &head[8..16] };
+    crc32_update(crc32_update(0xFFFF_FFFF, covered), payload) ^ 0xFFFF_FFFF
 }
 
 impl<F: NorFlash> Store<F> {
@@ -324,7 +376,7 @@ impl<F: NorFlash> Store<F> {
             return Ok(None);
         }
         self.flash.read(self.half(index) + HEADER as u32, &mut buf[..len])?;
-        if record_crc(&head[8..16], &buf[..len]) != get32(&head, 16) {
+        if record_crc(&head, &buf[..len]) != get32(&head, 16) {
             return Ok(None);
         }
         Ok(decode(head[4], &buf[..len]).map(|settings| (seq, settings)))
@@ -348,7 +400,11 @@ impl<F: NorFlash> Store<F> {
         }
     }
 
-    fn read_half_seq(&mut self, index: usize, record: &mut [u8; HEADER + MAX_RECORD]) -> Result<Option<u32>, F::Error> {
+    fn read_half_meta(
+        &mut self,
+        index: usize,
+        record: &mut [u8; HEADER + MAX_RECORD],
+    ) -> Result<Option<(u32, u8, usize)>, F::Error> {
         self.flash.read(self.half(index), &mut record[..HEADER])?;
         if record[0..4] != MAGIC {
             return Ok(None);
@@ -363,31 +419,40 @@ impl<F: NorFlash> Store<F> {
             return Ok(None);
         }
         self.flash.read(self.half(index) + HEADER as u32, &mut record[HEADER..HEADER + len])?;
-        if record_crc(&record[8..16], &record[HEADER..HEADER + len]) != get32(&record[..HEADER], 16) {
+        if record_crc(&record[..HEADER], &record[HEADER..HEADER + len]) != get32(&record[..HEADER], 16) {
             return Ok(None);
         }
-        Ok(Some(seq))
+        Ok(Some((seq, format, len)))
     }
 
     pub fn save(&mut self, settings: &StoredSettings) -> Result<(), Error<F::Error>> {
         let mut record = [0u8; HEADER + MAX_RECORD];
-        let seq_a = self.read_half_seq(0, &mut record).map_err(Error::Flash)?;
-        let seq_b = self.read_half_seq(1, &mut record).map_err(Error::Flash)?;
-        let (target, seq) = match (seq_a, seq_b) {
-            (Some(sa), Some(sb)) if sb.wrapping_sub(sa) < 0x8000_0000 && sb != sa => (0usize, sb.wrapping_add(1)),
-            (Some(sa), Some(_)) => (1usize, sa.wrapping_add(1)),
-            (Some(sa), None) => (1usize, sa.wrapping_add(1)),
-            (None, Some(sb)) => (0usize, sb.wrapping_add(1)),
-            (None, None) => (0usize, 1u32),
+        let meta_a = self.read_half_meta(0, &mut record).map_err(Error::Flash)?;
+        let meta_b = self.read_half_meta(1, &mut record).map_err(Error::Flash)?;
+        let (active, target, seq) = match (meta_a, meta_b) {
+            (Some((sa, _, _)), Some((sb, fb, lb))) if sb.wrapping_sub(sa) < 0x8000_0000 && sb != sa => {
+                (Some((1usize, fb, lb)), 0usize, sb.wrapping_add(1))
+            }
+            (Some((sa, fa, la)), Some(_)) => (Some((0usize, fa, la)), 1usize, sa.wrapping_add(1)),
+            (Some((sa, fa, la)), None) => (Some((0usize, fa, la)), 1usize, sa.wrapping_add(1)),
+            (None, Some((sb, fb, lb))) => (Some((1usize, fb, lb)), 0usize, sb.wrapping_add(1)),
+            (None, None) => (None, 0usize, 1u32),
         };
 
         let used = encode(settings, &mut record[HEADER..]).ok_or(Error::Encode)?;
+        if let Some((active_idx, active_format, active_len)) = active
+            && active_format == FORMAT
+            && active_len == used
+            && self.matches(self.half(active_idx) + HEADER as u32, &record[HEADER..HEADER + used])?
+        {
+            return Ok(());
+        }
         record[..HEADER].fill(0);
         record[0..4].copy_from_slice(&MAGIC);
         record[4] = FORMAT;
         record[8..12].copy_from_slice(&seq.to_le_bytes());
         record[12..16].copy_from_slice(&(used as u32).to_le_bytes());
-        let crc = record_crc(&record[8..16], &record[HEADER..HEADER + used]);
+        let crc = record_crc(&record[..HEADER], &record[HEADER..HEADER + used]);
         record[16..20].copy_from_slice(&crc.to_le_bytes());
         let total = HEADER + used;
 
@@ -398,6 +463,20 @@ impl<F: NorFlash> Store<F> {
         self.verify(at, &record[..total], body)?;
         self.flash.write(at, &record[..body]).map_err(Error::Flash)?;
         self.verify(at, &record[..body], 0)
+    }
+
+    fn matches(&mut self, at: u32, expected: &[u8]) -> Result<bool, Error<F::Error>> {
+        let mut done = 0;
+        let mut chunk = [0u8; 64];
+        while done < expected.len() {
+            let n = chunk.len().min(expected.len() - done);
+            self.flash.read(at + done as u32, &mut chunk[..n]).map_err(Error::Flash)?;
+            if chunk[..n] != expected[done..done + n] {
+                return Ok(false);
+            }
+            done += n;
+        }
+        Ok(true)
     }
 
     fn verify(&mut self, at: u32, record: &[u8], from: usize) -> Result<(), Error<F::Error>> {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 use kumi_install::GateEvidence;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -117,6 +117,8 @@ fn bridge_replies() -> Value {
         "eq_response": api::eq_response(profile, 48_000, 5, 20.0, 20_000.0),
         "eq_auto_preamp": api::eq_auto_preamp(profile, 48_000),
         "eq_invalid_profile": api::eq_auto_preamp(r#"{"preamp_centi_db":100,"bands":[]}"#, 48_000),
+        "ed25519_public_key": api::ed25519_public_key(&[0x4B; 32]),
+        "ed25519_sign_challenge": api::ed25519_sign_challenge(&[0x4B; 32], &[0xA5; 32]),
     })
 }
 
@@ -189,6 +191,8 @@ fn limits() -> Value {
         "audio_min_tone_hz": AudioStart::MIN_TONE_HZ,
         "audio_max_tone_hz": AudioStart::MAX_TONE_HZ,
         "eq_response_max_points": api::MAX_RESPONSE_POINTS,
+        "max_paired_hosts": MAX_PAIRED_HOSTS,
+        "host_label_len": HOST_LABEL_LEN,
     })
 }
 
@@ -436,6 +440,24 @@ fn build_samples() -> Value {
             uptime_ms: 8_400,
         })),
         "presence_status": v(PresenceStatus { tier: 1, remaining_ms: 90_000, passthrough: false }),
+        "auth_status": v(AuthStatus {
+            session_paired: true,
+            paired_slot: Some(0),
+            hosts: Vec::from_slice(&[PairedHostInfo {
+                slot: 0,
+                fingerprint: [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88],
+                label: String::try_from("MindOne").unwrap(),
+            }])
+            .unwrap(),
+        }),
+        "pair_host_request": v(PairHostRequest {
+            pubkey: sim::demo_key().verifying_key().to_bytes(),
+            label: String::try_from("MindOne").unwrap(),
+        }),
+        "auth_challenge": v(AuthChallengeResult::Ok(AuthChallenge { nonce: [0xA5; 32] })),
+        "auth_verify_request": v(AuthVerifyRequest { signature: [[0x12; 32], [0x34; 32]] }),
+        "slot_index_result": v(SlotIndexResult::Ok(0)),
+        "serial_result": v(SerialResult::Ok(Some(*b"SN000002"))),
         "key_config": v(KeyConfig { tapping_term_ms: 200, one_shot_timeout_ms: 3_000, combo_term_ms: 50 }),
         "macro_slot_update": v(MacroSlotUpdate { slot: 0, program: macro_program.clone() }),
         "macro_result_ok": v(MacroResult::Ok(Some(macro_program))),
@@ -575,9 +597,19 @@ fn the_fixture_json_parses_back_into_the_protocol_types() {
     assert_eq!(serde_json::from_value::<EventMask>(parse("event_mask")).unwrap(), EventMask::KEYS | EventMask::LOG);
     assert_eq!(serde_json::from_value::<std::vec::Vec<Event>>(parse("topic_messages")).unwrap().len(), 3);
     let replies = &fixture["bridge_replies"];
-    for name in
-        ["identify", "backup", "install", "call_ok", "call_with_topics", "poll_topics", "update", "eq_response", "eq_auto_preamp"]
-    {
+    for name in [
+        "identify",
+        "backup",
+        "install",
+        "call_ok",
+        "call_with_topics",
+        "poll_topics",
+        "update",
+        "eq_response",
+        "eq_auto_preamp",
+        "ed25519_public_key",
+        "ed25519_sign_challenge",
+    ] {
         assert!(replies[name].get("ok").is_some(), "{name}: {}", replies[name]);
     }
     for name in ["open_package_failed", "install_failed", "call_failed", "update_refused", "eq_invalid_profile"] {

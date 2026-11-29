@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ from brom_emu import FLASH_SIZE, Emulator, ModelError
 import emulator_server
 from ram_host import RamHost, RuntimeStopped, boot_runtime
 import spv5048
-from test_runtime import keys, rom_abi_fixture
+from test_runtime import keys, rom_abi_fixture, uart_frame
 from testenv import read, requires
 
 RUNTIME = ('KUMI_RUNTIME_ELF', 'KUMI_RPC_VECTORS')
@@ -37,6 +38,56 @@ AUDIO_REGISTERS = ((0x20002060, 0x20002068), (0x20002078, 0x2000207C), (0x200020
                    (0x20020000, 0x20022000), (0x2000801C, 0x20008020), (0x20070000, 0x20071000), (0x20110000, 0x2011000C),
                    (0x20110014, 0x20110020), (0x20110088, 0x2011008C), (0x20110300, 0x20110314), (0x20140000, 0x20141000),
                    (0x21000010, 0x21000014), (0x21001010, 0x21001018))
+
+
+def ed25519_sign(seed, message):
+    p = (1 << 255) - 19
+    order = (1 << 252) + 27742317777372353535851937790883648493
+    d = (-121665 * pow(121666, p - 2, p)) % p
+    gy = (4 * pow(5, p - 2, p)) % p
+    gx2 = ((gy * gy - 1) * pow(d * gy * gy + 1, p - 2, p)) % p
+    gx = pow(gx2, (p + 3) // 8, p)
+    if (gx * gx - gx2) % p != 0:
+        gx = (gx * pow(2, (p - 1) // 4, p)) % p
+    if gx % 2 != 0:
+        gx = p - gx
+    base = (gx, gy, 1, (gx * gy) % p)
+
+    def add(p1, p2):
+        x1, y1, z1, t1 = p1
+        x2, y2, z2, t2 = p2
+        a = ((y1 - x1) * (y2 - x2)) % p
+        b = ((y1 + x1) * (y2 + x2)) % p
+        c = (2 * t1 * t2 * d) % p
+        dd = (2 * z1 * z2) % p
+        e, f, g, h = (b - a) % p, (dd - c) % p, (dd + c) % p, (b + a) % p
+        return ((e * f) % p, (g * h) % p, (f * g) % p, (e * h) % p)
+
+    def mul(pt, scalar):
+        acc = (0, 1, 1, 0)
+        while scalar > 0:
+            if scalar & 1:
+                acc = add(acc, pt)
+            pt = add(pt, pt)
+            scalar >>= 1
+        return acc
+
+    def enc(pt):
+        x, y, z, _ = pt
+        zi = pow(z, p - 2, p)
+        x, y = (x * zi) % p, (y * zi) % p
+        return (y | ((x & 1) << 255)).to_bytes(32, 'little')
+
+    h = hashlib.sha512(seed).digest()
+    a = int.from_bytes(h[:32], 'little')
+    a &= (1 << 254) - 8
+    a |= 1 << 254
+    pub = enc(mul(base, a))
+    r = int.from_bytes(hashlib.sha512(h[32:] + message).digest(), 'little') % order
+    r_enc = enc(mul(base, r))
+    k = int.from_bytes(hashlib.sha512(r_enc + pub + message).digest(), 'little') % order
+    s_enc = ((r + k * a) % order).to_bytes(32, 'little')
+    return r_enc + s_enc
 
 
 def developer(name):
@@ -386,30 +437,18 @@ class SlotDeveloperTests(unittest.TestCase):
 
     def test_flash_test_is_refused_from_a_slot_even_when_unlocked(self):
         self.link.expect(self.dev['flash_test'], 'wrong_state')
-        self.link.expect(self.dev['unlock'], 'ok')
+        self.link.expect(self.dev['unlock'], 'unsupported')
         self.link.expect(self.dev['flash_test'], 'wrong_state')
+        self.link.expect(self.dev['fault']['breakpoint'], 'unsupported')
         self.assertEqual(self.window_writes(), [])
         self.assertFalse(self.session.emu.guest_traps)
 
     def test_the_audio_bench_is_refused_from_a_slot_even_when_unlocked(self):
         self.link.expect(self.dev['audio_status'], 'wrong_state')
-        self.link.expect(self.dev['unlock'], 'ok')
+        self.link.expect(self.dev['unlock'], 'unsupported')
         for name in AUDIO_REQUESTS:
             self.link.expect(self.dev[name], 'wrong_state')
         self.assertFalse(self.session.emu.guest_traps)
-
-    def test_a_fault_in_a_slot_boot_survives_the_restart_as_the_last_crash(self):
-        self.link.expect(self.dev['unlock'], 'ok')
-        self.link.expect(self.dev['fault']['breakpoint'], 'ok')
-        self.session.advance()
-        self.assertEqual(self.session.restarts, 1)
-        self.assertEqual(self.session.mode, 'runtime')
-        self.assertEqual(self.session.resets[-1]['boot_flag'], '0x00000000')
-        _, body, _ = self.link.call(self.dev['diagnostics'])
-        crash = diagnostics(body)['last_crash']
-        self.assertEqual((crash['reason'], crash['mcause'], crash['mtval']), ('trap', 3, 0))
-        self.link.expect(self.dev['fault']['panic'], 'not_unlocked')
-        self.assertEqual(self.window_writes(), [])
 
 
 class SlotGates:
@@ -473,13 +512,88 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         link.expect(slot['poke_gpio'], 'wrong_state')
         link.expect(self.dev['uart_send'], 'unsupported')
         link.expect(self.dev['presence'], 'locked')
-        link.expect(self.dev['set_key_presence'], 'ok')
+        link.expect(self.dev['set_key_presence'], 'presence_required')
         link.expect(self.dev['reboot_bootrom_presence'], 'presence_required')
-        link.expect(self.dev['subscribe_keys_only'], 'ok')
+        link.expect(self.dev['subscribe_keys_only'], 'presence_required')
+        link.expect(self.dev['rotate_serial'], 'presence_required')
+        link.expect(self.dev['auth_pair'], 'presence_required')
+        link.expect(self.dev['auth_unpair'], 'presence_required')
         for table in ('permitted_i2c', 'refused_i2c'):
             for name, entry in slot[table].items():
                 with self.subTest(name):
                     link.expect(entry, 'wrong_state')
+        self.assertFalse(self.emu.guest_traps)
+        self.assertFalse(self.emu.flash.writes)
+
+    def test_release_elf_omits_lab_debug_symbols(self):
+        from brom_emu import elf_symbols
+        rel_syms = elf_symbols(self.release)
+        lab_syms = elf_symbols(self.lab)
+        for symbol in ('KUMI_LINK_LOG', 'KUMI_PROBE_TRACE', 'KUMI_IDLE_STATS'):
+            self.assertNotIn(symbol, rel_syms, f'{symbol} must not be exported in release ELF')
+            self.assertIn(symbol, lab_syms, f'{symbol} should remain exported in lab ELF')
+
+    def test_lab_runtime_logs_first_keyboard_link_frames_for_dev_peek(self):
+        from brom_emu import elf_symbols
+        from kbdlink_log import SYMBOL, decode
+        self.boot(self.lab, from_slot=False)
+        self.host.uart(uart_frame(bytes(5), command=0x11, group=0x80) + keys(4))
+        self.host.drain_in(1)
+        address = elf_symbols(self.lab)[SYMBOL]
+        records = decode(bytes(self.emu.uc.mem_read(address, 64)))
+        self.assertEqual([(r['dir'], r['group'], r['command']) for r in records],
+                         [('from_mcu', '0x80', '0x11'), ('to_mcu', '0x80', '0x11'), ('from_mcu', '0x01', '0x64')])
+        self.assertEqual(bytes.fromhex(records[1]['body']), b'0.0.1')
+        self.assertEqual(records[2]['body'], '040000040000000000')
+        self.assertFalse(self.emu.guest_traps)
+
+    def test_opsp1_tier1_host_pairing_and_challenge_response_on_release_slot(self):
+        link = self.boot(self.release)
+        link.expect(self.dev['auth_status_empty'], 'empty')
+        link.expect(self.dev['set_key_presence'], 'presence_required')
+        link.expect(self.dev['subscribe_keys_only'], 'presence_required')
+        link.expect(self.dev['auth_pair'], 'presence_required')
+
+        self.host.uart(keys(0x2A, modifiers=0x02))
+        self.host.idle(3500)
+        self.host.uart(keys())
+        self.host.drain_in(1)
+        _, pres_body, _ = link.call(self.dev['presence_header'])
+        self.assertEqual(pres_body[0], 2)
+
+        link.expect(self.dev['auth_pair'], 'ok')
+        link.expect(self.dev['set_key_presence'], 'ok')
+        link.expect(self.dev['subscribe_keys_only'], 'ok')
+        link.expect(self.dev['reboot_bootrom_presence'], 'presence_required')
+        link.expect(self.dev['auth_unpair'], 'presence_required')
+
+        self.host.enumerate()
+        self.host.drain_in(1)
+        link.expect(self.dev['set_key_presence'], 'presence_required')
+        link.expect(self.dev['auth_verify_bad'], 'presence_required')
+
+        _, challenge_body, _ = link.call(self.dev['auth_challenge'])
+        err, at = result(challenge_body)
+        self.assertIsNone(err)
+        nonce = challenge_body[at:at + 32]
+        self.assertEqual(len(nonce), 32)
+
+        seed = bytes.fromhex(self.dev['auth_pair']['seed'])
+        sig = ed25519_sign(seed, b'kumi-auth-v1:' + nonce)
+        verify_tpl = self.dev['auth_verify_template']
+        self.host.send_frame(bytes.fromhex(verify_tpl['request_header']) + sig)
+        reply = self.host.receive_frame()
+        self.assertEqual(reply.hex(), verify_tpl['ok'])
+
+        link.expect(self.dev['set_key_presence'], 'ok')
+        link.expect(self.dev['subscribe_keys_only'], 'ok')
+        _, rot_body, _ = link.call(self.dev['rotate_serial'])
+        self.assertIsNone(result(rot_body)[0])
+        link.expect(self.dev['reboot_bootrom_presence'], 'presence_required')
+        link.expect(self.dev['auth_unpair'], 'presence_required')
+
+        link.expect(self.dev['auth_revoke'], 'ok')
+        link.expect(self.dev['set_key_presence'], 'presence_required')
         self.assertFalse(self.emu.guest_traps)
         self.assertFalse(self.emu.flash.writes)
 
@@ -643,6 +757,18 @@ class LabImageDeveloperTests(SlotGates, unittest.TestCase):
         for write in self.emu.flash.writes:
             address = int(write['address'], 16)
             self.assertTrue(any(start <= address < start + size for start, size in allowed), write)
+
+    def test_a_fault_in_a_lab_slot_boot_survives_the_restart_as_the_last_crash(self):
+        self.link.expect(self.dev['unlock'], 'ok')
+        self.link.expect(self.dev['fault']['breakpoint'], 'ok')
+        self.session.advance()
+        self.assertEqual(self.session.restarts, 1)
+        self.assertEqual(self.session.mode, 'runtime')
+        self.assertEqual(self.session.resets[-1]['boot_flag'], '0x00000000')
+        _, body, _ = self.link.call(self.dev['diagnostics'])
+        crash = diagnostics(body)['last_crash']
+        self.assertEqual((crash['reason'], crash['mcause'], crash['mtval']), ('trap', 3, 0))
+        self.link.expect(self.dev['fault']['panic'], 'not_unlocked')
 
 
 if __name__ == '__main__':

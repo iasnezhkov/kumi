@@ -110,6 +110,8 @@ fn sample() -> StoredSettings {
     macros[0] = Some(MacroProgram { steps });
     let mut combos = [None; COMBO_SLOTS as usize];
     combos[0] = Some(KeyCombo { key_a: 0x0d, key_b: 0x0e, action: KeyAction::Key(0x29) });
+    let mut paired_hosts = Vec::new();
+    paired_hosts.push(PairedHost { pubkey: [0x22; 32], label: heapless::String::try_from("MindOne").unwrap() }).unwrap();
     StoredSettings {
         output: OutputSettings {
             filter: DacFilter::SlowPhaseCompensated,
@@ -144,6 +146,8 @@ fn sample() -> StoredSettings {
         eq_base: EqBaseSettings::default(),
         tone_eq: ToneEqSettings::default(),
         media_gestures: MediaGestures::default(),
+        paired_hosts,
+        serial_salt: 0x0102_0304_0506_0708,
     }
 }
 
@@ -288,6 +292,8 @@ fn the_format_one_record_layout_is_pinned() {
         key_config: KeyConfig::default(),
         macros: [const { None }; MACRO_SLOTS as usize],
         combos: [None; COMBO_SLOTS as usize],
+        paired_hosts: Vec::new(),
+        serial_salt: 0,
         ..sample()
     };
     let expected_v2 = StoredSettings {
@@ -296,6 +302,8 @@ fn the_format_one_record_layout_is_pinned() {
         key_config: KeyConfig::default(),
         macros: [const { None }; MACRO_SLOTS as usize],
         combos: [None; COMBO_SLOTS as usize],
+        paired_hosts: Vec::new(),
+        serial_salt: 0,
         ..sample()
     };
     let expected_v3 = StoredSettings {
@@ -303,6 +311,8 @@ fn the_format_one_record_layout_is_pinned() {
         dac_extras: DacExtras { stay_awake_while_active: false, ..sample().dac_extras },
         key_config: KeyConfig { combo_term_ms: KeyConfig::default().combo_term_ms, ..sample().key_config },
         combos: [None; COMBO_SLOTS as usize],
+        paired_hosts: Vec::new(),
+        serial_salt: 0,
         ..sample()
     };
     assert_eq!(decode(1, &v1_sample), Some(expected_v1));
@@ -347,4 +357,76 @@ fn a_record_in_an_unknown_format_is_skipped_and_never_read_as_this_format() {
     third.output.volume_limit_centi_db = -300;
     s.save(&third).unwrap();
     assert_eq!(s.load(), third);
+}
+
+#[test]
+fn saving_identical_settings_does_not_erase_or_write_flash() {
+    let mut s = store(Flash::new());
+    let profile = sample();
+    s.save(&profile).unwrap();
+    let flash_before = s.into_inner();
+    let snapshot = flash_before.data.clone();
+    let mut s = store(flash_before);
+    s.save(&profile).unwrap();
+    let flash_after = s.into_inner();
+    assert_eq!(flash_after.data, snapshot);
+}
+
+#[test]
+fn flipping_format_byte_is_caught_by_crc() {
+    let mut s = store(Flash::new());
+    let mut first = sample();
+    first.output.volume_limit_centi_db = -100;
+    s.save(&first).unwrap();
+    let mut second = sample();
+    second.output.volume_limit_centi_db = -250;
+    s.save(&second).unwrap();
+    let mut flash = s.into_inner();
+    let half1 = (SETTINGS.size / 2) as usize;
+    flash.data[half1 + 4] = 6;
+    assert_eq!(store(flash).load().output.volume_limit_centi_db, -100);
+}
+
+#[test]
+fn v6_and_v7_records_migrate_cleanly_to_v8_with_empty_hosts_and_zero_salt() {
+    let mut out = [0u8; MAX_RECORD];
+    let def = StoredSettings::default();
+    let v8_len = encode(&def, &mut out).unwrap();
+    let v6_default = &out[..v8_len - 2];
+    assert_eq!(decode(6, v6_default), Some(def.clone()));
+    assert_eq!(decode(7, v6_default), Some(def));
+}
+
+#[test]
+fn full_capacity_v8_record_survives_round_trip_and_power_loss_mid_write() {
+    let mut full = sample();
+    full.paired_hosts.clear();
+    for i in 0..4u8 {
+        full.paired_hosts
+            .push(PairedHost { pubkey: [0x10 + i; 32], label: heapless::String::try_from("Host-Device-Max-Label-24").unwrap() })
+            .unwrap();
+    }
+    full.serial_salt = 0xDEAD_BEEF_CAFE_BABE;
+    let mut out = [0u8; MAX_RECORD];
+    let used = encode(&full, &mut out).unwrap();
+    assert!(used <= MAX_RECORD);
+    assert_eq!(decode(FORMAT, &out[..used]), Some(full.clone()));
+
+    let base = sample();
+    for budget in [0usize, 1, 2, 16, 48, used / 2, used + 12, used + 19] {
+        let mut flash = Flash::new();
+        let mut s = store(flash);
+        s.save(&base).unwrap();
+        flash = s.into_inner();
+        flash.budget = Some(budget);
+        let mut s = store(flash);
+        assert!(s.save(&full).is_err(), "expected cut at budget {budget}");
+        flash = s.into_inner();
+        flash.budget = None;
+        assert_eq!(store(flash).load(), base, "cut at budget {budget} corrupted prior record");
+    }
+    let mut s = store(Flash::new());
+    s.save(&base).unwrap();
+    s.save(&full).unwrap();
+    assert_eq!(s.load(), full);
 }

@@ -33,6 +33,7 @@ const MOD_LSHIFT: u8 = 0x02;
 const KEY_ENTER: u8 = 0x28;
 const KEY_BACKSPACE: u8 = 0x2A;
 const KEY_SPACE: u8 = 0x2C;
+const AUDIO_DIAG_COOLDOWN_MS: u32 = 2_000;
 
 pub struct Shared {
     pub controls: RefCell<Controls>,
@@ -64,6 +65,11 @@ pub struct Shared {
     safe_mode: bool,
     unlocked_until: Cell<Option<u32>>,
     tier2_until: Cell<Option<u32>>,
+    auth_slot: Cell<Option<u8>>,
+    auth_challenge: Cell<Option<[u8; 32]>>,
+    entropy_pool: Cell<[u8; 32]>,
+    entropy_counter: Cell<u32>,
+    pub serial_salt: Cell<u64>,
     passthrough: Cell<bool>,
     chord_kind: Cell<u8>,
     chord_since_ms: Cell<u32>,
@@ -74,6 +80,8 @@ pub struct Shared {
     mirror_at: Cell<u32>,
     mirrored: RefCell<Deque<ByteBlock, MIRROR_QUEUE>>,
     uart_tx: RefCell<Deque<u8, 128>>,
+    last_impedance_ms: Cell<Option<u32>>,
+    last_test_tone_ms: Cell<Option<u32>>,
     pub audio: RefCell<audio::Bench>,
     pub uac: RefCell<uac::Function>,
 }
@@ -86,6 +94,7 @@ impl Shared {
         audio: kumi_audio::uac2::Config,
     ) -> Self {
         let initial_eq = settings.active_eq;
+        let initial_salt = settings.serial_salt;
         let mut uac = uac::Function::new(audio);
         uac.set_eq_active(initial_eq);
         Self {
@@ -118,6 +127,11 @@ impl Shared {
             safe_mode,
             unlocked_until: Cell::new(None),
             tier2_until: Cell::new(None),
+            auth_slot: Cell::new(None),
+            auth_challenge: Cell::new(None),
+            entropy_pool: Cell::new([0u8; 32]),
+            entropy_counter: Cell::new(0),
+            serial_salt: Cell::new(initial_salt),
             passthrough: Cell::new(false),
             chord_kind: Cell::new(0),
             chord_since_ms: Cell::new(0),
@@ -128,6 +142,8 @@ impl Shared {
             mirror_at: Cell::new(0),
             mirrored: RefCell::new(Deque::new()),
             uart_tx: RefCell::new(Deque::new()),
+            last_impedance_ms: Cell::new(None),
+            last_test_tone_ms: Cell::new(None),
             audio: RefCell::new(audio::Bench::new()),
             uac: RefCell::new(uac),
         }
@@ -174,6 +190,31 @@ impl Shared {
         self.chord_fired.set(false);
     }
 
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn clear_auth_session(&self) {
+        self.auth_slot.set(None);
+        self.auth_challenge.set(None);
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn next_random_bytes(&self) -> [u8; 32] {
+        let count = self.entropy_counter.get().wrapping_add(1);
+        self.entropy_counter.set(count);
+        let inputs = board::entropy_inputs(count);
+        let mut pool = self.entropy_pool.get();
+        let out = kumi_boot_core::mix_entropy(&mut pool, &inputs);
+        self.entropy_pool.set(pool);
+        out
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn tier1_authorized(&self) -> bool {
+        board::raw_access() || self.auth_slot.get().is_some() || self.tier2_remaining_ms(self.mono_ms()) > 0
+    }
+
     pub fn passthrough(&self) -> bool {
         self.passthrough.get()
     }
@@ -213,6 +254,8 @@ impl Shared {
             (2, t2)
         } else if board::raw_access() {
             (2, PRESENCE_TIER2_WINDOW_MS)
+        } else if self.auth_slot.get().is_some() {
+            (1, 0)
         } else {
             (0, 0)
         };
@@ -494,6 +537,7 @@ impl embassy_usb::Handler for Lifecycle<'_> {
         self.0.flush.set(Some(SaveTrigger::LinkDown));
         self.0.unlocked_until.set(None);
         self.0.clear_presence();
+        self.0.clear_auth_session();
         self.0.stop_mirror();
         self.0.uart_tx.borrow_mut().clear();
         #[cfg(feature = "lab")]
@@ -611,6 +655,22 @@ impl Services<'_> {
     fn storage(&self) -> core::cell::RefMut<'_, Storage<board::Flash>> {
         self.shared.storage.borrow_mut()
     }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn persist_immediate_or_defer(&mut self, controls: &mut Controls) -> Ack {
+        if self.shared.safe_mode() || !self.storage().writable() {
+            return Ok(());
+        }
+        if self.shared.uac.borrow().audio_status().stream.is_some() {
+            self.shared.autosave.borrow_mut().record(self.shared.milliseconds.get());
+            return Ok(());
+        }
+        self.storage().save(controls.settings())?;
+        controls.clear_dirty();
+        self.shared.autosave.borrow_mut().saved();
+        Ok(())
+    }
 }
 
 impl Provider for Services<'_> {
@@ -626,8 +686,156 @@ impl Provider for Services<'_> {
         self.shared.presence_status()
     }
 
+    fn require_tier1(&mut self) -> Ack {
+        if self.shared.tier1_authorized() { Ok(()) } else { Err(CaseError::PresenceRequired) }
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_status(&mut self, controls: &Controls) -> AuthStatus {
+        let mut hosts = heapless::Vec::new();
+        for (idx, host) in controls.paired_hosts().iter().enumerate() {
+            let _ = hosts.push(PairedHostInfo {
+                slot: idx as u8,
+                fingerprint: kumi_boot_core::pubkey_fingerprint(&host.pubkey),
+                label: host.label.clone(),
+            });
+        }
+        let paired_slot = self.shared.auth_slot.get();
+        AuthStatus { session_paired: paired_slot.is_some(), paired_slot, hosts }
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_pair(&mut self, controls: &mut Controls, request: PairHostRequest) -> SlotIndexResult {
+        if !kumi_boot_core::valid_verifying_key(&request.pubkey) {
+            return Err(CaseError::InvalidArgument);
+        }
+        let exists = controls.paired_hosts().iter().any(|h| h.pubkey == request.pubkey);
+        if !exists && controls.paired_hosts().len() >= MAX_PAIRED_HOSTS {
+            return Err(CaseError::StorageFull);
+        }
+        self.shared.consume_tier2()?;
+        let slot = controls.pair_host(request.pubkey, request.label)?;
+        if let Err(err) = self.persist_immediate_or_defer(controls) {
+            if !exists {
+                let _ = controls.revoke_host(slot);
+            }
+            return Err(err);
+        }
+        self.shared.auth_slot.set(Some(slot));
+        self.shared.auth_challenge.set(None);
+        Ok(slot)
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_challenge(&mut self) -> AuthChallengeResult {
+        let nonce = self.shared.next_random_bytes();
+        self.shared.auth_challenge.set(Some(nonce));
+        Ok(AuthChallenge { nonce })
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_verify(&mut self, controls: &Controls, request: AuthVerifyRequest) -> SlotIndexResult {
+        let Some(nonce) = self.shared.auth_challenge.take() else {
+            self.shared.auth_slot.set(None);
+            return Err(CaseError::PresenceRequired);
+        };
+        let sig = request.signature_bytes();
+        let streaming = self.shared.uac.borrow().audio_status().stream.is_some();
+        let previous = board::cpu_profile();
+        if !streaming {
+            board::set_cpu_profile(kumi_chip::power::CpuProfile::Turbo360);
+        }
+        let mut matched = None;
+        for (idx, host) in controls.paired_hosts().iter().enumerate() {
+            board::kick_watchdog();
+            if kumi_boot_core::verify_auth_challenge(&host.pubkey, &nonce, &sig) {
+                matched = Some(idx as u8);
+                break;
+            }
+        }
+        board::kick_watchdog();
+        if !streaming {
+            board::set_cpu_profile(previous);
+        }
+        if let Some(slot) = matched {
+            self.shared.auth_slot.set(Some(slot));
+            return Ok(slot);
+        }
+        self.shared.auth_slot.set(None);
+        Err(CaseError::PresenceRequired)
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_revoke(&mut self, controls: &mut Controls, slot: u8) -> Ack {
+        let removed = controls.paired_hosts().get(usize::from(slot)).cloned().ok_or(CaseError::InvalidArgument)?;
+        controls.revoke_host(slot)?;
+        if let Err(err) = self.persist_immediate_or_defer(controls) {
+            let _ = controls.pair_host(removed.pubkey, removed.label);
+            return Err(err);
+        }
+        if let Some(current) = self.shared.auth_slot.get() {
+            if current == slot {
+                self.shared.auth_slot.set(None);
+            } else if current > slot {
+                self.shared.auth_slot.set(Some(current - 1));
+            }
+        }
+        Ok(())
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_unpair(&mut self, controls: &mut Controls) -> Ack {
+        self.shared.consume_tier2()?;
+        let mut previous = heapless::Vec::<kumi_settings::PairedHost, MAX_PAIRED_HOSTS>::new();
+        for host in controls.paired_hosts() {
+            let _ = previous.push(host.clone());
+        }
+        controls.unpair_all()?;
+        if let Err(err) = self.persist_immediate_or_defer(controls) {
+            for host in previous {
+                let _ = controls.pair_host(host.pubkey, host.label);
+            }
+            return Err(err);
+        }
+        self.shared.clear_auth_session();
+        Ok(())
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn rotate_serial(&mut self, controls: &mut Controls) -> SerialResult {
+        if self.shared.safe_mode() {
+            return Err(CaseError::Unsupported);
+        }
+        let previous = controls.serial_salt();
+        let bytes = self.shared.next_random_bytes();
+        let mut salt = u64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if salt == 0 || salt == previous {
+            salt = salt.wrapping_add(1).max(1);
+        }
+        controls.set_serial_salt(salt);
+        if let Err(err) = self.persist_immediate_or_defer(controls) {
+            controls.set_serial_salt(previous);
+            return Err(err);
+        }
+        self.shared.serial_salt.set(salt);
+        Ok(board::serial_with_salt(salt))
+    }
+
     fn measure_impedance(&mut self) -> ImpedanceResult {
-        self.shared.audio.borrow_mut().measure_impedance()
+        let now_ms = (board::monotonic_us() / 1_000) as u32;
+        if self.shared.last_impedance_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < AUDIO_DIAG_COOLDOWN_MS) {
+            return Err(CaseError::Busy);
+        }
+        let result = self.shared.audio.borrow_mut().measure_impedance();
+        self.shared.last_impedance_ms.set(Some((board::monotonic_us() / 1_000) as u32));
+        result
     }
 
     fn audio_meters(&mut self) -> AudioMeters {
@@ -641,7 +849,14 @@ impl Provider for Services<'_> {
 
     fn play_test_tone(&mut self, request: TestToneRequest) -> Ack {
         let now_ms = (board::monotonic_us() / 1_000) as u32;
-        self.shared.audio.borrow_mut().start_test_tone(request, now_ms)
+        if self.shared.last_test_tone_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < AUDIO_DIAG_COOLDOWN_MS) {
+            return Err(CaseError::Busy);
+        }
+        let result = self.shared.audio.borrow_mut().start_test_tone(request, now_ms);
+        if result.is_ok() {
+            self.shared.last_test_tone_ms.set(Some(now_ms));
+        }
+        result
     }
 
     fn subscribe(&mut self, events: EventMask) -> EventsResult {
@@ -680,7 +895,7 @@ impl Provider for Services<'_> {
             build: build.try_into().unwrap(),
             chip_id: board::read(kumi_chip::regs::CHIP_ID),
             flash_jedec: self.jedec,
-            serial: board::serial(),
+            serial: board::serial_with_salt(self.shared.serial_salt.get()),
             running_from_ram: board::loaded_by_host(),
             capabilities: (Capabilities::KEYMAP | Capabilities::LAYERS)
                 .with(Capabilities::DEVELOPER, board::raw_access())
@@ -923,6 +1138,7 @@ async fn requests<'d>(mut input: usb::Endpoint<'d>, shared: &Shared, jedec: [u8;
         }
         if shared.bus_reset.replace(false) {
             shared.storage.borrow_mut().abort_update();
+            shared.uac.borrow_mut().set_ota_silence(false);
         }
         shared.touch_activity();
         shared.rpc_activity.set(shared.rpc_activity.get().wrapping_add(1));

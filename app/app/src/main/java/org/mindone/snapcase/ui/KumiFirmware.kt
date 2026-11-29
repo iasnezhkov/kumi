@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ import org.mindone.snapcase.data.AppPreferences
 import org.mindone.snapcase.kumi.AppInstallResult
 import org.mindone.snapcase.kumi.AppReleaseAsset
 import org.mindone.snapcase.kumi.AppUpdateInstaller
+import org.mindone.snapcase.kumi.AuthStatus
 import org.mindone.snapcase.kumi.CatalogState
 import org.mindone.snapcase.kumi.FirmwareCatalog
 import org.mindone.snapcase.kumi.FirmwarePackage
@@ -76,6 +79,7 @@ import org.mindone.snapcase.kumi.FlowNotice
 import org.mindone.snapcase.kumi.FlowState
 import org.mindone.snapcase.kumi.FlowStep
 import org.mindone.snapcase.kumi.InstallFlow
+import org.mindone.snapcase.kumi.KumiLimits
 import org.mindone.snapcase.kumi.KumiSession
 import org.mindone.snapcase.kumi.KumiVersion
 import org.mindone.snapcase.kumi.ReleaseAsset
@@ -159,18 +163,26 @@ fun KumiFirmwareScreen(
     val hasUpdateBadge = appUpdate != null || fwUpdate != null
     var confirmInstall by remember { mutableStateOf<FirmwarePackage?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
+    var confirmUnpairAll by remember { mutableStateOf(false) }
     var changelog by remember { mutableStateOf<ChangelogPreview?>(null) }
     var installError by remember { mutableStateOf<String?>(null) }
     var installNotice by remember { mutableStateOf<String?>(null) }
     var pendingApkInstall by remember { mutableStateOf<File?>(null) }
-    val backup = remember(settings.stockBackup) { StoredBackup.parse(settings.stockBackup) }
+    val backup = remember(settings.stockBackups, settings.stockBackup, state.device?.serialText) {
+        StoredBackup.selectForCase(settings.stockBackups, state.device?.serialText)
+            ?: StoredBackup.parse(settings.stockBackup)?.takeIf { it.caseSerial == null || it.caseSerial == state.device?.serialText }
+    }
     val backupDate = remember(backup?.takenAt) { backup?.let { DateFormat.getDateTimeInstance().format(Date(it.takenAt)) } }
     val flow = flowState
     val runningSlot = state.slots?.running
     val stockOnboarding = kind == CaseKind.STOCK || kind == CaseKind.SERVICE || (kind == CaseKind.KUMI && state.ramOnly)
 
     val launchApkInstall: (File) -> Unit = { file ->
-        when (val res = AppUpdateInstaller.install(context, file)) {
+        val latest = catalog.state.value
+        val expectedSha = latest.downloadedApks.entries.firstOrNull { it.value == file }?.key?.let { key ->
+            latest.appReleases.firstOrNull { it.asset == key }?.sha256
+        }
+        when (val res = AppUpdateInstaller.install(context, file, expectedSha)) {
             AppInstallResult.Launched -> {
                 pendingApkInstall = null
                 installError = null
@@ -205,6 +217,7 @@ fun KumiFirmwareScreen(
             }
         }
     }
+    val currentLaunchApkInstall by rememberUpdatedState(launchApkInstall)
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -213,7 +226,7 @@ fun KumiFirmwareScreen(
                 if (pending != null && context.packageManager.canRequestPackageInstalls()) {
                     pendingApkInstall = null
                     installNotice = null
-                    launchApkInstall(pending)
+                    currentLaunchApkInstall(pending)
                 }
             }
         }
@@ -514,6 +527,20 @@ fun KumiFirmwareScreen(
                                 )
                             }
                         }
+                        val auth = state.authStatus
+                        if (state.connected && auth != null) {
+                            item {
+                                CaseSecurityCard(
+                                    auth = auth,
+                                    localFingerprint = state.localHostFingerprint,
+                                    busy = busy,
+                                    onPair = { kumi.pairThisPhone() },
+                                    onRevoke = { kumi.revokeHost(it) },
+                                    onUnpairAll = { confirmUnpairAll = true },
+                                    onRotateSerial = { kumi.rotateSerial() },
+                                )
+                            }
+                        }
                         if (kind == CaseKind.KUMI) {
                             item {
                                 Card(
@@ -597,6 +624,14 @@ fun KumiFirmwareScreen(
             onDismiss = { confirmRestore = false },
         )
     }
+    if (confirmUnpairAll) {
+        ConfirmDialog(
+            title = stringResource(R.string.kumi_security_unpair_title),
+            text = stringResource(R.string.kumi_security_unpair_body),
+            onConfirm = { kumi.unpairAllHosts() },
+            onDismiss = { confirmUnpairAll = false },
+        )
+    }
     changelog?.let { preview ->
         ChangelogDialog(
             title = preview.title,
@@ -607,6 +642,99 @@ fun KumiFirmwareScreen(
             onPrimary = preview.onPrimary,
             onDismiss = { changelog = null },
         )
+    }
+}
+
+@Composable
+private fun CaseSecurityCard(
+    auth: AuthStatus,
+    localFingerprint: String?,
+    busy: Boolean,
+    onPair: () -> Unit,
+    onRevoke: (Int) -> Unit,
+    onUnpairAll: () -> Unit,
+    onRotateSerial: () -> Unit,
+) {
+    SectionCard(
+        title = stringResource(R.string.kumi_security_title),
+        trailing = {
+            StatusPill(
+                text = stringResource(if (auth.sessionPaired) R.string.kumi_security_paired else R.string.kumi_security_unpaired),
+                containerColor = if (auth.sessionPaired) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (auth.sessionPaired) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        },
+    ) {
+        Note(
+            stringResource(
+                if (auth.sessionPaired) R.string.kumi_security_summary_paired else R.string.kumi_security_summary_unpaired,
+            ),
+        )
+        if (auth.hosts.isNotEmpty()) {
+            Text(
+                stringResource(R.string.kumi_security_hosts_count, auth.hosts.size, KumiLimits.MAX_PAIRED_HOSTS),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            auth.hosts.forEach { host ->
+                val isThisPhone = localFingerprint != null && host.fingerprintHex.equals(localFingerprint, ignoreCase = true)
+                val title = buildString {
+                    append(host.label.ifBlank { "Host #${host.slot + 1}" })
+                    if (isThisPhone) {
+                        append(" (")
+                        append(stringResource(R.string.kumi_security_this_phone))
+                        append(")")
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            host.fingerprintHex.chunked(4).joinToString(" "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onRevoke(host.slot) },
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text(stringResource(R.string.kumi_security_revoke)) }
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!auth.sessionPaired && auth.hosts.size < KumiLimits.MAX_PAIRED_HOSTS) {
+                FilledTonalButton(onClick = onPair, enabled = !busy) {
+                    Text(stringResource(R.string.kumi_security_pair_action))
+                }
+            }
+            if (auth.sessionPaired) {
+                OutlinedButton(onClick = onRotateSerial, enabled = !busy) {
+                    Text(stringResource(R.string.kumi_security_rotate_serial))
+                }
+            }
+            if (auth.hosts.isNotEmpty()) {
+                TextButton(onClick = onUnpairAll, enabled = !busy) {
+                    Text(stringResource(R.string.kumi_security_unpair_all))
+                }
+            }
+        }
     }
 }
 
@@ -1049,6 +1177,7 @@ private fun DevAppReleaseRow(
 ) {
     val ctaLabel = stringResource(if (downloaded != null) R.string.kumi_updates_install_now else R.string.kumi_updates_download_install)
     val isCurrent = asset.displayVersion.equals(BuildConfig.VERSION_NAME, ignoreCase = true)
+    val isNewer = remember(asset) { FirmwareCatalog.appUpdateFor(BuildConfig.VERSION_NAME, listOf(asset)) != null }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(asset.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -1072,7 +1201,7 @@ private fun DevAppReleaseRow(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (isCurrent) {
                     Note(stringResource(R.string.kumi_installed_now))
-                } else {
+                } else if (isNewer) {
                     FilledTonalButton(
                         onClick = { if (downloaded != null) onInstall(downloaded) else onDownload() },
                         enabled = !anyDownloading,
@@ -1411,6 +1540,7 @@ private fun flowSteps(flow: FlowState): List<FlowStep> = when (flow.kind) {
 private fun noticeText(notice: FlowNotice): Int = when (notice) {
     FlowNotice.INSTALL_NOT_ENABLED -> R.string.kumi_install_not_enabled
     FlowNotice.BACKUP_STALE -> R.string.kumi_backup_stale
+    FlowNotice.PRESENCE_REQUIRED -> R.string.kumi_presence_tier2_body
 }
 
 private fun flowTitle(kind: FlowKind): Int = when (kind) {

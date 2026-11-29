@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use kumi_layout::SlotId;
 
-use crate::journal::{BootState, SlotRecord, SlotStatus};
+use crate::journal::{BootState, SlotRecord, SlotStatus, quantize_min_generation};
 
 pub const TRIAL_ATTEMPTS: u8 = 3;
 pub const SAFE_MODE_AFTER: u8 = 2;
@@ -26,7 +26,7 @@ pub enum PolicyError {
 }
 
 pub fn min_confirmed_generation(state: &BootState) -> u32 {
-    let mut floor = 0u32;
+    let mut floor = state.min_generation;
     for slot in SlotId::BOTH {
         let record = state.slot(slot);
         if record.status == SlotStatus::Confirmed && record.generation > floor {
@@ -36,10 +36,19 @@ pub fn min_confirmed_generation(state: &BootState) -> u32 {
     floor
 }
 
-pub fn decide(state: &BootState, mut image: impl FnMut(SlotId) -> Option<u32>) -> (Decision, BootState) {
+pub fn decide(state: &BootState, image: impl FnMut(SlotId) -> Option<u32>) -> (Decision, BootState) {
+    decide_with_crash(state, true, image)
+}
+
+pub fn decide_with_crash(
+    state: &BootState,
+    previous_boot_crashed: bool,
+    mut image: impl FnMut(SlotId) -> Option<u32>,
+) -> (Decision, BootState) {
     let mut next = *state;
     next.boot_count = next.boot_count.wrapping_add(1);
     let confirmed_floor = min_confirmed_generation(state);
+    next.min_generation = quantize_min_generation(confirmed_floor);
     for slot in [state.preferred, state.preferred.other()] {
         let record = *next.slot(slot);
         let bootable = match record.status {
@@ -47,10 +56,8 @@ pub fn decide(state: &BootState, mut image: impl FnMut(SlotId) -> Option<u32>) -
             SlotStatus::Trial => record.attempts > 0,
             SlotStatus::Empty | SlotStatus::Invalid => continue,
         };
-        let verified = if bootable { image(slot) } else { None }.filter(|&generation| {
-            let matching_confirmed = record.status == SlotStatus::Confirmed && generation == record.generation;
-            matching_confirmed || (generation >= confirmed_floor && generation >= record.generation)
-        });
+        let verified = if bootable { image(slot) } else { None }
+            .filter(|&generation| generation >= confirmed_floor && generation >= record.generation);
         if let Some(generation) = verified {
             next.preferred = slot;
             if generation != record.generation {
@@ -62,8 +69,12 @@ pub fn decide(state: &BootState, mut image: impl FnMut(SlotId) -> Option<u32>) -
             }
             let unhealthy = next.unhealthy_starts;
             if unhealthy >= BOOTROM_AFTER {
-                next.unhealthy_starts = SAFE_MODE_AFTER;
-                return (Decision::BootRom(Halt::CrashStreak), next);
+                if previous_boot_crashed {
+                    next.unhealthy_starts = SAFE_MODE_AFTER;
+                    return (Decision::BootRom(Halt::CrashStreak), next);
+                }
+                next.unhealthy_starts = BOOTROM_AFTER;
+                return (Decision::Boot { slot, safe_mode: true }, next);
             }
             next.unhealthy_starts = unhealthy + 1;
             return (Decision::Boot { slot, safe_mode: unhealthy >= SAFE_MODE_AFTER }, next);
@@ -81,6 +92,7 @@ pub fn decide(state: &BootState, mut image: impl FnMut(SlotId) -> Option<u32>) -
 pub fn begin_update(state: &BootState, booted: SlotId) -> (SlotId, BootState) {
     let target = booted.other();
     let mut next = *state;
+    next.min_generation = quantize_min_generation(min_confirmed_generation(state));
     next.preferred = booted;
     let record = next.slot_mut(target);
     record.status = SlotStatus::Empty;
@@ -90,6 +102,7 @@ pub fn begin_update(state: &BootState, booted: SlotId) -> (SlotId, BootState) {
 
 pub fn finish_update(state: &BootState, target: SlotId, generation: u32) -> BootState {
     let mut next = *state;
+    next.min_generation = quantize_min_generation(min_confirmed_generation(state));
     let record = next.slot_mut(target);
     record.status = SlotStatus::Trial;
     record.attempts = TRIAL_ATTEMPTS;
@@ -106,6 +119,7 @@ pub fn confirm(state: &BootState, booted: SlotId) -> Result<BootState, PolicyErr
         SlotStatus::Confirmed | SlotStatus::Trial => {
             record.status = SlotStatus::Confirmed;
             record.attempts = 0;
+            next.min_generation = quantize_min_generation(min_confirmed_generation(&next));
             next.preferred = booted;
             next.unhealthy_starts = 0;
             Ok(next)

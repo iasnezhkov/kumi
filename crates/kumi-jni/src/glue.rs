@@ -383,6 +383,32 @@ pub extern "system" fn Java_org_mindone_snapcase_kumi_KumiNative_eqAutoPreamp<'l
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_mindone_snapcase_kumi_KumiNative_ed25519PublicKey<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    seed: JByteArray<'l>,
+) -> jstring {
+    answer(&mut env, |env| {
+        let seed = bytes(env, &seed);
+        api::ed25519_public_key(&seed)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_mindone_snapcase_kumi_KumiNative_ed25519SignChallenge<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    seed: JByteArray<'l>,
+    nonce: JByteArray<'l>,
+) -> jstring {
+    answer(&mut env, |env| {
+        let seed = bytes(env, &seed);
+        let nonce = bytes(env, &nonce);
+        api::ed25519_sign_challenge(&seed, &nonce)
+    })
+}
+
 fn guarded<T>(fallback: T, run: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(run)).unwrap_or(fallback)
 }

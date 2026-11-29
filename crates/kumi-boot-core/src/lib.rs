@@ -10,4 +10,7 @@ pub use journal::{BootState, Journal, JournalError, SlotRecord, SlotStatus};
 pub use policy::{
     Decision, Halt, PolicyError, begin_update, confirm, decide, finish_update, mark_healthy, prefer, request_boot_rom,
 };
-pub use verify::{VerifyError, image_digest, key_id, verify_header, verify_slot, verify_slot_raw};
+pub use verify::{
+    AUTH_DOMAIN, VerifyError, image_digest, key_id, mix_entropy, pubkey_fingerprint, valid_verifying_key, verify_auth_challenge,
+    verify_header, verify_slot, verify_slot_raw,
+};

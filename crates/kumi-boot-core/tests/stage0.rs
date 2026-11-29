@@ -622,3 +622,121 @@ fn stage0_rejects_lab_flagged_images_and_generation_downgrades() {
     assert_eq!(outcome, Outcome::BootRom(BootRomReason::NoBootableSlot));
     assert!(ram.no_boot_info());
 }
+
+#[test]
+fn anti_rollback_min_generation_survives_begin_update_wiping_newer_slot() {
+    let mut case = Case::with_slot(SlotId::A, 10);
+    jumped(case.boot().0);
+    case.confirm(SlotId::A);
+    let state = case.journal();
+    let (target, state) = begin_update(&state, SlotId::A);
+    assert_eq!(target, SlotId::B);
+    case.store(state);
+    put(case.flash(), SlotId::B, &image(25, 25));
+    let state = finish_update(&case.journal(), SlotId::B, 25);
+    case.store(state);
+    assert_eq!(jumped(case.boot().0).slot, SlotId::B);
+    case.confirm(SlotId::B);
+    assert_eq!(case.journal().min_generation, 25);
+
+    let (_, wiped) = begin_update(&case.journal(), SlotId::A);
+    assert_eq!(wiped.slot(SlotId::B).status, SlotStatus::Empty);
+    assert_eq!(wiped.min_generation, 25);
+    assert_eq!(policy::min_confirmed_generation(&wiped), 25);
+    case.store(wiped);
+
+    let (outcome, _, ram) = case.boot();
+    assert_eq!(outcome, Outcome::BootRom(BootRomReason::NoBootableSlot));
+    assert_eq!(ram.writes, 0);
+}
+
+#[test]
+fn clean_vbus_power_cycles_enter_safe_mode_but_never_drop_confirmed_slot_into_bootrom() {
+    let mut case = Case::with_slot(SlotId::A, 1);
+    jumped(case.boot().0);
+    case.confirm(SlotId::A);
+    for boot in 0..10 {
+        case.power_cycle();
+        let (outcome, _, _) = case.boot();
+        let info = jumped(outcome);
+        assert_eq!(info.slot, SlotId::A);
+        assert_eq!(info.safe_mode, boot >= usize::from(policy::SAFE_MODE_AFTER), "boot {boot}");
+    }
+}
+
+#[test]
+fn release_scale_min_generation_blocks_downgrade_after_wipe() {
+    let gen_110 = 100_100_099;
+    let gen_120_rc1 = 100_200_001;
+    let mut case = Case::with_slot(SlotId::A, gen_110);
+    jumped(case.boot().0);
+    case.confirm(SlotId::A);
+    let (_, state) = begin_update(&case.journal(), SlotId::A);
+    case.store(state);
+    put(case.flash(), SlotId::B, &image(gen_120_rc1, 2));
+    let state = finish_update(&case.journal(), SlotId::B, gen_120_rc1);
+    case.store(state);
+    assert_eq!(jumped(case.boot().0).slot, SlotId::B);
+    case.confirm(SlotId::B);
+    assert_eq!(case.journal().min_generation, 100_200_000);
+
+    let (_, wiped) = begin_update(&case.journal(), SlotId::A);
+    case.store(wiped);
+    let reloaded = case.journal();
+    assert_eq!(reloaded.min_generation, 100_200_000);
+    assert_eq!(policy::min_confirmed_generation(&reloaded), 100_200_000);
+
+    let (outcome, _, ram) = case.boot();
+    assert_eq!(outcome, Outcome::BootRom(BootRomReason::NoBootableSlot));
+    assert_eq!(ram.writes, 0);
+}
+
+#[test]
+fn hardware_watchdog_reset_escalates_confirmed_slot_to_bootrom_even_if_ram_lost() {
+    let mut case = Case::with_slot(SlotId::A, 1);
+    jumped(case.boot().0);
+    case.confirm(SlotId::A);
+    for boot in 0..usize::from(policy::BOOTROM_AFTER) {
+        case.power_cycle();
+        let (outcome, _, _) = case.boot();
+        let info = jumped(outcome);
+        assert_eq!(info.safe_mode, boot >= usize::from(policy::SAFE_MODE_AFTER));
+    }
+    case.power_cycle();
+    let mut ram = Ram::default();
+    let key = signer().verifying_key();
+    let (outcome, _, flash) =
+        Stage0 { key: Some(&key), dry_run: false }.run_with_reset(case.flash.take().unwrap(), &mut ram, &mut case.diag, true);
+    case.flash = Some(flash);
+    assert_eq!(outcome, Outcome::BootRom(BootRomReason::CrashStreak));
+}
+
+#[test]
+fn journal_min_generation_encoding_covers_full_u32_range_and_preserves_bootrom_flag() {
+    for &bootrom_pending in &[false, true] {
+        for &(input, expected) in &[
+            (0u32, 0u32),
+            (10, 10),
+            (65_535, 65_535),
+            (65_536, 65_536),
+            (0x3F_FFFF, 0x3F_FFFF),
+            (100_000_099, 100_000_000),
+            (100_000_199, 100_000_100),
+            (100_100_099, 100_100_000),
+            (100_200_001, 100_200_000),
+            (100_200_099, 100_200_000),
+            (100_200_199, 100_200_100),
+            (412_876_799, 412_876_700),
+            (500_000_099, 500_000_099 & 0xFFFF_0000),
+            (u32::MAX, 0xFFFF_0000),
+        ] {
+            let state = BootState { bootrom_pending, min_generation: input, ..BootState::FRESH };
+            let encoded = state.encode();
+            let decoded = BootState::decode(&encoded).expect("valid BootState");
+            assert_eq!(decoded.bootrom_pending, bootrom_pending);
+            assert_eq!(decoded.min_generation, expected, "input={input}");
+            assert_eq!(decoded.min_generation, journal::quantize_min_generation(input));
+            assert!(decoded.min_generation <= input);
+        }
+    }
+}

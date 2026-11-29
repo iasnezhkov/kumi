@@ -24,13 +24,15 @@ enum class FlowStep { PREPARING, ENTERING_SERVICE, BACKING_UP, WRITING, RESTARTI
 
 enum class FlowNotice {
     INSTALL_NOT_ENABLED,
-    BACKUP_STALE;
+    BACKUP_STALE,
+    PRESENCE_REQUIRED;
 
     companion object {
         fun of(failure: BridgeFailure?): FlowNotice? = when {
             failure == null -> null
             failure.kind.startsWith("GateMissing") -> INSTALL_NOT_ENABLED
             failure.kind == "BackupStale" -> BACKUP_STALE
+            failure.kind == "Case" && failure.detail == "PresenceRequired" -> PRESENCE_REQUIRED
             else -> null
         }
     }
@@ -54,7 +56,9 @@ data class FlowState(
 
 interface FlowStore {
     fun stockBackup(): StoredBackup?
+    fun stockBackups(): List<StoredBackup> = listOfNotNull(stockBackup())
     suspend fun saveStockBackup(backup: StoredBackup)
+    suspend fun tagStockBackupSerial(sha256: String, caseSerial: String, path: String? = null) {}
     suspend fun setKumiSeen(seen: Boolean)
 }
 
@@ -62,6 +66,8 @@ interface KumiAccess {
     suspend fun client(): KumiClient?
     fun disconnect()
     suspend fun reload()
+    suspend fun ensureAuthenticated() {}
+    suspend fun awaitPresence(tier: Int): Boolean = false
 }
 
 class BackupStore(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
@@ -267,17 +273,37 @@ class InstallFlow(
         return StoredBackup(path, info.sha256, info.stock, System.currentTimeMillis())
     }
 
-    private suspend fun keepBackup(backup: StoredBackup) {
-        val stored = store.stockBackup()?.takeIf { File(it.path).isFile }
-        val reference = if (port.simulated) null else stored ?: backup.takeIf { it.stock == STOCK_HEAD }
-        if (reference != null && reference != stored) store.saveStockBackup(reference)
-        backups.prune(listOfNotNull(stored?.path, reference?.path, backup.path), demo = port.simulated)
+    private suspend fun keepBackup(backup: StoredBackup, caseSerial: String? = null) {
+        val valid = store.stockBackups().filter { File(it.path).isFile }
+        val tagged = if (!caseSerial.isNullOrBlank() && backup.caseSerial == null) backup.copy(caseSerial = caseSerial) else backup
+        val alreadyStored = valid.any {
+            it.path == tagged.path ||
+                (!tagged.caseSerial.isNullOrBlank() && it.caseSerial == tagged.caseSerial) ||
+                (tagged.caseSerial.isNullOrBlank() && it.caseSerial.isNullOrBlank() && it.sha256 == tagged.sha256)
+        }
+        if (!port.simulated && tagged.stock == STOCK_HEAD && !alreadyStored) {
+            store.saveStockBackup(tagged)
+        }
+        val keepPaths = buildList {
+            valid.forEach { add(it.path) }
+            add(tagged.path)
+        }
+        backups.prune(keepPaths, demo = port.simulated)
+    }
+
+    private suspend fun rebootToBootRom(client: KumiClient) {
+        try {
+            client.reboot(RebootTarget.BootRom)
+        } catch (err: CaseErrorException) {
+            if (err.error != CaseError.PresenceRequired || !kumi.awaitPresence(2)) throw err
+            client.reboot(RebootTarget.BootRom)
+        }
     }
 
     private suspend fun leaveRamKumi() {
         val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
         if (client.slots().booted != null) throw IllegalStateException("Kumi is already installed on this case; update it instead")
-        client.reboot(RebootTarget.BootRom)
+        rebootToBootRom(client)
         kumi.disconnect()
     }
 
@@ -324,9 +350,11 @@ class InstallFlow(
 
     private suspend fun doRestore(exact: Boolean) {
         step(FlowKind.RESTORE, FlowStep.ENTERING_SERVICE)
+        var activeSerial: String? = null
         if (port.kind() == CaseKind.KUMI) {
             val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
-            client.reboot(RebootTarget.BootRom)
+            activeSerial = runCatching { client.deviceInfo().serialText }.getOrNull()
+            rebootToBootRom(client)
             kumi.disconnect()
         }
         val lease = service.enter(SERVICE_WAIT_MS, sendEntry = false)
@@ -334,8 +362,9 @@ class InstallFlow(
         try {
             val session = ServiceSession(bridge, lease)
             checkIdentity(session.identify())
-            stored = if (port.simulated) null else store.stockBackup()?.takeIf { File(it.path).isFile }
-            val first = stored ?: takeBackup(FlowKind.RESTORE, session).also { keepBackup(it) }
+            val valid = if (port.simulated) emptyList() else store.stockBackups().filter { File(it.path).isFile }
+            stored = StoredBackup.selectForCase(valid, activeSerial)
+            val first = stored ?: takeBackup(FlowKind.RESTORE, session).also { keepBackup(it, activeSerial) }
             pending = Pending(FlowKind.RESTORE, lease, session, first, null, exact = exact && first.stock == STOCK_HEAD)
         } catch (error: Throwable) {
             lease.close()
@@ -347,7 +376,7 @@ class InstallFlow(
             val p = pending
             if (stored == null || p == null || p.written || p.from != null || refused.failure.kind !in STORED_BACKUP_REFUSALS) throw refused
             val fresh = takeBackup(FlowKind.RESTORE, p.session)
-            keepBackup(fresh)
+            keepBackup(fresh, activeSerial)
             pending = Pending(FlowKind.RESTORE, p.lease, p.session, fresh, null, exact = exact && fresh.stock == STOCK_HEAD)
             writeAndRestart()
         }
@@ -380,6 +409,10 @@ class InstallFlow(
         }
         if (back != expected) throw IllegalStateException("The case came back with the ${back.name.lowercase()} firmware")
         arrived(back)
+        if (p.kind == FlowKind.INSTALL && !port.simulated) {
+            val serial = runCatching { kumi.client()?.deviceInfo()?.serialText }.getOrNull()
+            if (!serial.isNullOrBlank()) store.tagStockBackupSerial(p.backup.sha256, serial, p.backup.path)
+        }
         step(p.kind, FlowStep.DONE, 1f)
         onFinished(p.kind)
     }
@@ -391,11 +424,20 @@ class InstallFlow(
 
     private suspend fun doUpdate(pkg: FirmwarePackage) {
         step(FlowKind.UPDATE, FlowStep.WRITING, 0f)
+        kumi.ensureAuthenticated()
         val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
         if (client.slots().running?.state != SlotState.Confirmed) {
             throw IllegalStateException("The running firmware is not confirmed yet; confirm or restart it before updating")
         }
-        val written = client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
+        val written = try {
+            client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
+        } catch (err: BridgeException) {
+            if (err.failure.kind == "Case" && err.failure.detail == "PresenceRequired" && kumi.awaitPresence(1)) {
+                client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
+            } else {
+                throw err
+            }
+        }
         step(FlowKind.UPDATE, FlowStep.RESTARTING)
         client.reboot(RebootTarget.Normal)
         kumi.disconnect()

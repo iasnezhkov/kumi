@@ -185,7 +185,7 @@ class RemapAccessibilityService : AccessibilityService() {
         return lastAppWindowPackage
     }
 
-    private fun isKeyguardLocked(): Boolean = keyguardManager?.isKeyguardLocked == true
+    private fun isKeyguardLocked(): Boolean = keyguardManager?.let { it.isKeyguardLocked || it.isDeviceLocked } == true
 
     private fun isEditableInputFocused(): Boolean {
         if (SnapStripImeService.editableInputActive) return true
@@ -260,7 +260,7 @@ class RemapAccessibilityService : AccessibilityService() {
         return launched
     }
 
-    private fun trySpeedKey(event: KeyEvent, onHomeClean: Boolean): Boolean {
+    private fun trySpeedKey(event: KeyEvent, onHomeClean: Boolean, editable: Boolean): Boolean {
         if (event.action == KeyEvent.ACTION_UP) {
             return speedConsumedKeys.remove(event.keyCode)
         }
@@ -270,7 +270,7 @@ class RemapAccessibilityService : AccessibilityService() {
         if (!speedKeysEnabled || speedKeys.isEmpty()) return false
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val binding = QuickLauncher.match(event.keyCode, speedKeys) ?: return false
-        val metaTrigger = event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed
+        val metaTrigger = !editable && event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed
         val homeTrigger = !event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed && onHomeClean
         if (!metaTrigger && !homeTrigger) return false
         val launched = QuickLauncher.launch(this, binding.packageName)
@@ -403,21 +403,19 @@ class RemapAccessibilityService : AccessibilityService() {
                 val handledSpeed = speedConsumedKeys.remove(event.keyCode)
                 val handledQuick = quickSearchConsumedKeys.remove(event.keyCode)
                 if (handledMedia || handledBack || handledSpeed || handledQuick) return true
-            } else {
-                val editable = !locked && isEditableInputFocused()
-                val needWindowCheck = !locked && (mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty()))
+            } else if (!locked) {
+                val editable = isEditableInputFocused()
+                val needWindowCheck = mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
                 val fgPkg = if (needWindowCheck) resolveForegroundAppPackage() else null
-                if (tryMediaDoubleTap(event, editable, fgPkg, locked)) return true
-                if (!locked) {
-                    val needHomeOrBack = homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
-                    if (needHomeOrBack) {
-                        val onHome = isOnHomeLauncher(fgPkg)
-                        val homeHandlesOwnKeys = fgPkg != null && fgPkg in cachedNativeKeyHomes
-                        val onHomeClean = onHome && !editable && !homeHandlesOwnKeys
-                        if (tryBackspaceAsBack(event, fgPkg, onHome, editable)) return true
-                        if (trySpeedKey(event, onHomeClean)) return true
-                        if (tryHomeTypeToSearch(event, onHomeClean)) return true
-                    }
+                if (tryMediaDoubleTap(event, editable, fgPkg, locked = false)) return true
+                val needHomeOrBack = homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
+                if (needHomeOrBack) {
+                    val onHome = isOnHomeLauncher(fgPkg)
+                    val homeHandlesOwnKeys = fgPkg != null && fgPkg in cachedNativeKeyHomes
+                    val onHomeClean = onHome && !editable && !homeHandlesOwnKeys
+                    if (tryBackspaceAsBack(event, fgPkg, onHome, editable)) return true
+                    if (trySpeedKey(event, onHomeClean, editable)) return true
+                    if (tryHomeTypeToSearch(event, onHomeClean)) return true
                 }
             }
         }
@@ -521,6 +519,7 @@ class RemapAccessibilityService : AccessibilityService() {
         }
 
         fun isNodeEditable(node: AccessibilityNodeInfo): Boolean {
+            if (node.isPassword) return true
             if (node.isEditable) return true
             if (node.inputType != InputType.TYPE_NULL) return true
             if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) return true

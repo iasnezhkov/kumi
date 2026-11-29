@@ -15,11 +15,52 @@ pub enum VerifyError<E> {
     Signature,
 }
 
-pub fn key_id(key: &VerifyingKey) -> [u8; 8] {
-    let hash = Sha256::digest(key.as_bytes());
+pub const AUTH_DOMAIN: &[u8] = b"kumi-auth-v1:";
+
+pub fn pubkey_fingerprint(pubkey: &[u8; 32]) -> [u8; 8] {
+    let hash = Sha256::digest(pubkey);
     let mut id = [0u8; 8];
     id.copy_from_slice(&hash[..8]);
     id
+}
+
+pub fn valid_verifying_key(pubkey: &[u8; 32]) -> bool {
+    if pubkey.iter().all(|&b| b == 0) {
+        return false;
+    }
+    VerifyingKey::from_bytes(pubkey).is_ok_and(|k| !k.is_weak())
+}
+
+pub fn verify_auth_challenge(pubkey: &[u8; 32], nonce: &[u8; 32], signature: &[u8; 64]) -> bool {
+    let Ok(key) = VerifyingKey::from_bytes(pubkey) else {
+        return false;
+    };
+    if key.is_weak() {
+        return false;
+    }
+    let mut msg = [0u8; 45];
+    msg[..AUTH_DOMAIN.len()].copy_from_slice(AUTH_DOMAIN);
+    msg[AUTH_DOMAIN.len()..].copy_from_slice(nonce);
+    key.verify_strict(&msg, &Signature::from_bytes(signature)).is_ok()
+}
+
+pub fn mix_entropy(pool: &mut [u8; 32], inputs: &[u32]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"kumi-drbg-v1:");
+    hasher.update(*pool);
+    for &word in inputs {
+        hasher.update(word.to_le_bytes());
+    }
+    let out: [u8; 32] = hasher.finalize().into();
+    let mut next = Sha256::new();
+    next.update(b"kumi-drbg-next:");
+    next.update(out);
+    *pool = next.finalize().into();
+    out
+}
+
+pub fn key_id(key: &VerifyingKey) -> [u8; 8] {
+    pubkey_fingerprint(key.as_bytes())
 }
 
 pub fn image_digest(signed_header: &[u8; SIGNED_HEADER_LEN], payload: &[u8]) -> [u8; 32] {

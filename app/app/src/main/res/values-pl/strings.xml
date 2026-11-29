@@ -954,7 +954,7 @@
     <string name="home_search_try">Wypróbuj szybkie wyszukiwanie</string>
     <string name="home_search_placeholder">Szukaj aplikacji…</string>
     <string name="home_search_empty">Brak pasujących aplikacji</string>
-    <string name="home_search_footer_hint">Enter otwiera · ↑↓ wybór · Esc zamyka</string>
+    <string name="home_search_footer_hint">Enter otwiera · Shift+Enter dalej · ⌫ zamyka</string>
     <string name="ime_tab_snippets">Skróty tekstu</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Krótka przerwa w wyjściu dźwięku. Podłącz słuchawki ponownie lub wznów odtwarzanie, jeśli dźwięk ucichł.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Najpierw potwierdź na klawiaturze etui: przytrzymaj Shift + Backspace przez 2 s.</string>
     <string name="kumi_presence_title">Potwierdź na klawiaturze etui</string>
     <string name="kumi_presence_tier1_body">Przytrzymaj Shift + Backspace na klawiaturze etui przez 2 sekundy, aby zezwolić na tę czynność.</string>
-    <string name="kumi_presence_tier2_body">Przytrzymaj Shift + Backspace na klawiaturze etui przez 2 sekundy, aby wejść do BootROM.</string>
+    <string name="kumi_presence_tier2_body">Przytrzymaj Shift + Backspace na klawiaturze etui przez 2 sekundy, aby potwierdzić tę czynność bezpieczeństwa.</string>
+    <string name="kumi_security_title">Parowanie hosta i bezpieczeństwo</string>
+    <string name="kumi_security_paired">Sparowano</string>
+    <string name="kumi_security_unpaired">Niesparowano</string>
+    <string name="kumi_security_summary_paired">Ten telefon jest kryptograficznie sparowany (OPSP-1). Zmiany układu klawiszy, makr i limitów głośności działają bez dodatkowych kroków.</string>
+    <string name="kumi_security_summary_unpaired">EQ i DSP działają od razu. Sparuj telefon raz, aby edytować układ klawiszy, makra i limity wyjścia bez powtarzania potwierdzenia fizycznego.</string>
+    <string name="kumi_security_pair_action">Sparuj ten telefon</string>
+    <string name="kumi_security_hosts_count">Sparowane urządzenia (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">ten telefon</string>
+    <string name="kumi_security_revoke">Usuń</string>
+    <string name="kumi_security_unpair_all">Rozparuj wszystkie</string>
+    <string name="kumi_security_unpair_title">Rozparować wszystkie urządzenia?</string>
+    <string name="kumi_security_unpair_body">Wszystkie sparowane telefony i komputery zostaną usunięte z etui. Potwierdź skrótem Shift + Backspace na klawiaturze etui.</string>
+    <string name="kumi_security_rotate_serial">Zmień numer USB</string>
 </resources>

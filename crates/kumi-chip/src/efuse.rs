@@ -22,6 +22,10 @@ const fn sip_round(mut v0: u64, mut v1: u64, mut v2: u64, mut v3: u64) -> (u64, 
 }
 
 pub const fn derive_serial(otp: [u32; OTP_WORDS]) -> Option<[u8; 8]> {
+    derive_serial_with_salt(otp, 0)
+}
+
+pub const fn derive_serial_with_salt(otp: [u32; OTP_WORDS], salt: u64) -> Option<[u8; 8]> {
     let mut non_zero = false;
     let mut i = 0;
     while i < OTP_WORDS {
@@ -33,10 +37,12 @@ pub const fn derive_serial(otp: [u32; OTP_WORDS]) -> Option<[u8; 8]> {
     if !non_zero {
         return None;
     }
-    let mut v0 = 0x736f_6d65_7073_6575 ^ SERIAL_KEY_0;
-    let mut v1 = 0x646f_7261_6e64_6f6d ^ SERIAL_KEY_1;
-    let mut v2 = 0x6c79_6765_6e65_7261 ^ SERIAL_KEY_0;
-    let mut v3 = 0x7465_6462_7974_6573 ^ SERIAL_KEY_1;
+    let k0 = SERIAL_KEY_0 ^ salt;
+    let k1 = SERIAL_KEY_1 ^ salt.rotate_left(17);
+    let mut v0 = 0x736f_6d65_7073_6575 ^ k0;
+    let mut v1 = 0x646f_7261_6e64_6f6d ^ k1;
+    let mut v2 = 0x6c79_6765_6e65_7261 ^ k0;
+    let mut v3 = 0x7465_6462_7974_6573 ^ k1;
     let mut pair = 0;
     while pair < OTP_WORDS / 2 {
         let m = (otp[2 * pair] as u64) | ((otp[2 * pair + 1] as u64) << 32);
@@ -82,6 +88,10 @@ pub unsafe fn read_otp() -> [u32; OTP_WORDS] {
 
 pub unsafe fn read_serial() -> Option<[u8; 8]> {
     derive_serial(unsafe { read_otp() })
+}
+
+pub unsafe fn read_serial_with_salt(salt: u64) -> Option<[u8; 8]> {
+    derive_serial_with_salt(unsafe { read_otp() }, salt)
 }
 
 #[cfg(test)]

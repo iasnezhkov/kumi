@@ -21,10 +21,30 @@ import org.mindone.snapcase.transport.ServiceMode
 class InstallFlowTest {
     private class Store : FlowStore {
         var backup: StoredBackup? = null
+        val backups = mutableListOf<StoredBackup>()
         var kumiSeen: Boolean? = null
         override fun stockBackup(): StoredBackup? = backup
+        override fun stockBackups(): List<StoredBackup> = if (backups.isNotEmpty()) backups.toList() else listOfNotNull(backup)
         override suspend fun saveStockBackup(backup: StoredBackup) {
             this.backup = backup
+            backups.removeAll {
+                it.path == backup.path ||
+                    (!backup.caseSerial.isNullOrBlank() && it.caseSerial == backup.caseSerial) ||
+                    (backup.caseSerial.isNullOrBlank() && it.caseSerial.isNullOrBlank() && it.sha256 == backup.sha256)
+            }
+            backups.add(0, backup)
+        }
+        override suspend fun tagStockBackupSerial(sha256: String, caseSerial: String, path: String?) {
+            val idx = (if (!path.isNullOrBlank()) backups.indexOfFirst { it.path == path } else -1)
+                .takeIf { it >= 0 }
+                ?: backups.indexOfFirst { it.sha256 == sha256 && it.caseSerial == null }
+                    .takeIf { it >= 0 }
+                ?: backups.indexOfFirst { it.sha256 == sha256 }
+            if (idx >= 0) {
+                val tagged = backups[idx].copy(caseSerial = caseSerial)
+                backups[idx] = tagged
+                if (backup?.path == tagged.path || backup?.sha256 == sha256) backup = tagged
+            }
         }
         override suspend fun setKumiSeen(seen: Boolean) {
             kumiSeen = seen
@@ -70,7 +90,8 @@ class InstallFlowTest {
         advanceUntilIdle()
         assertEquals(FlowStep.DONE, rig.state.step)
         assertEquals(1, rig.port.entries)
-        assertEquals(listOf("identify", "backup", "install", "rebootFromService"), rig.bridge.calls)
+        assertEquals(listOf("identify", "backup", "install", "rebootFromService", "device/info"), rig.bridge.calls)
+        assertEquals("SN", rig.store.backup?.caseSerial)
         assertEquals(0, rig.bridge.installs.single().second)
         assertEquals(rig.bridge.installs.single().first, rig.store.backup?.path)
         assertEquals(true, rig.store.kumiSeen)
@@ -93,7 +114,7 @@ class InstallFlowTest {
         advanceUntilIdle()
         assertEquals(FlowStep.DONE, rig.state.step)
         assertEquals("the stock 4B 01 FF entry is never sent to Kumi", 0, rig.port.entries)
-        assertEquals(listOf("system/slots", "system/reboot", "identify", "backup", "install", "rebootFromService"), rig.bridge.calls)
+        assertEquals(listOf("system/slots", "system/reboot", "identify", "backup", "install", "rebootFromService", "device/info"), rig.bridge.calls)
         assertEquals(1, rig.access.disconnects)
         assertEquals(CaseKind.KUMI, rig.port.kind)
     }
@@ -258,7 +279,10 @@ class InstallFlowTest {
         assertEquals(FlowStep.DONE, rig.state.step)
         val newest = File(rig.bridge.installs.single().first)
         assertEquals(setOf(reference.name, newest.name, "demo-case-flash-20260104-000000.bin", "notes.txt", "kumi-0.1.0.kumi"), rig.dir.list()!!.toSet())
-        assertEquals(reference.path, rig.store.backup?.path)
+        assertEquals(newest.path, rig.store.backup?.path)
+        assertEquals("SN", rig.store.backup?.caseSerial)
+        assertTrue(rig.store.stockBackups().any { it.path == newest.path })
+        assertTrue(reference.isFile)
     }
 
     @Test
@@ -396,6 +420,25 @@ class InstallFlowTest {
         assertEquals(2, rig.bridge.restores.size)
         assertEquals(stored.path, rig.bridge.restores[0].first)
         assertFalse("a copy-only backup restores the stock copy, not bit for bit", rig.bridge.restores[1].second)
+    }
+
+    @Test
+    fun restoreNeverUsesAnotherCasesBackupWhenSerialsDiffer() = runTest {
+        val rig = Rig(this, CaseKind.KUMI)
+        val otherFile = File(rig.dir, "case-flash-other.bin").apply { writeBytes(byteArrayOf(7)) }
+        rig.store.saveStockBackup(StoredBackup(otherFile.path, sha256(byteArrayOf(7)), "Head", 1, caseSerial = "OTHER-CASE"))
+        rig.bridge.stock = "Copy"
+        rig.bridge.handlers["system/reboot"] = {
+            rig.port.kind = CaseKind.SERVICE
+            """{"ok":{"Ok":null}}"""
+        }
+        rig.bridge.rebootLands = CaseKind.STOCK
+        rig.flow.restoreStock(exact = true)
+        advanceUntilIdle()
+        assertEquals(FlowStep.DONE, rig.state.step)
+        assertTrue(rig.bridge.calls.contains("backup"))
+        assertTrue(rig.bridge.restores.none { it.first == otherFile.path })
+        assertTrue(otherFile.isFile)
     }
 
     @Test

@@ -102,6 +102,17 @@ class ContractTest {
         assertEquals(90_000L, presence.remainingMs)
         assertFalse(presence.passthrough)
 
+        val authStatus = AuthStatus.from(fixture.getJSONObject("auth_status"))
+        assertTrue(authStatus.sessionPaired)
+        assertEquals(0, authStatus.pairedSlot)
+        assertEquals(1, authStatus.hosts.size)
+        assertEquals("MindOne", authStatus.hosts[0].label)
+        assertEquals("1122334455667788", authStatus.hosts[0].fingerprintHex)
+
+        val authChallenge = AuthChallenge.from(Replies.caseResult(fixture.getJSONObject("auth_challenge")) as JSONObject)
+        assertEquals(32, authChallenge.nonce.size)
+        assertEquals(32, authChallenge.nonceBytes.size)
+
         val profile = EqProfile.from(fixture.getJSONObject("eq_profile"))
         assertEquals(2, profile.bands.size)
         assertEquals(BandKind.HighPass, profile.bands[1].kind)
@@ -172,6 +183,21 @@ class ContractTest {
         assertTrue(client.toneEq().enabled)
         assertTrue(client.mediaGestures().enabled)
         assertEquals(1, client.presence().tier)
+        assertTrue(client.authStatus().sessionPaired)
+        val pairReq = fixture.getJSONObject("pair_host_request")
+        assertEquals(0, client.authPair(pairReq.getJSONArray("pubkey").ints(), pairReq.getString("label")))
+        assertTrue(same(bridge.last("auth/pair"), pairReq))
+        assertEquals(32, client.authChallenge().nonce.size)
+        val verifyReq = fixture.getJSONObject("auth_verify_request")
+        val sigArr = verifyReq.getJSONArray("signature")
+        assertEquals(0, client.authVerify(listOf(sigArr.getJSONArray(0).ints(), sigArr.getJSONArray(1).ints())))
+        assertTrue(same(bridge.last("auth/verify"), verifyReq))
+        client.authRevoke(0)
+        assertEquals(0, bridge.last("auth/revoke"))
+        client.authUnpair()
+        assertEquals(JSONObject.NULL, bridge.last("auth/unpair"))
+        assertEquals(8, client.rotateSerial()?.size)
+        assertEquals(JSONObject.NULL, bridge.last("device/rotate-serial"))
         client.setDacExtras(DacExtras.from(fixture.getJSONObject("dac_extras")))
         assertTrue(same(bridge.last("audio/dac-extras/set"), fixture.get("dac_extras")))
         client.playTestTone(TestToneRequest.from(fixture.getJSONObject("test_tone_request")))
@@ -304,6 +330,13 @@ class ContractTest {
         assertEquals("G2bWritePath", InstallFlow.gateOf(ok("install_gates_missing")))
         assertNull(InstallFlow.gateOf(ok("install_gates_complete")))
         assertNull("every gate the installer requires has recorded evidence", InstallFlow.gateOf(ok("install_gates_recorded")))
+        val edPub = ok("ed25519_public_key") as JSONObject
+        assertEquals(32, edPub.getJSONArray("pubkey").length())
+        assertEquals(16, edPub.getString("fingerprint").length)
+        val edSig = ok("ed25519_sign_challenge") as JSONObject
+        assertEquals(2, edSig.getJSONArray("signature").length())
+        assertEquals(32, edSig.getJSONArray("signature").getJSONArray(0).length())
+        assertEquals(32, edSig.getJSONArray("signature").getJSONArray(1).length())
     }
 
     @Test
@@ -410,6 +443,7 @@ class ContractTest {
             "keys/combo/get", "keys/combo/set", "keys/config/get", "keys/config/set",
             "keys/media/get", "keys/media/set", "keys/status", "settings/reset",
             "system/slots", "system/reboot", "system/confirm", "system/diagnostics", "system/telemetry", "system/presence",
+            "auth/status", "auth/pair", "auth/challenge", "auth/verify", "auth/revoke", "auth/unpair", "device/rotate-serial",
             "dev/unlock", "dev/peek", "dev/poke", "dev/i2c", "dev/audio", "events/subscribe",
         )
         assertTrue((used - paths).toString(), paths.containsAll(used))
@@ -465,6 +499,11 @@ class ContractTest {
                 "audio/eq/tone/get" -> """{"ok":${fixture.getJSONObject("tone_eq")}}"""
                 "keys/media/get" -> """{"ok":${fixture.getJSONObject("media_gestures")}}"""
                 "system/presence" -> """{"ok":${fixture.getJSONObject("presence_status")}}"""
+                "auth/status" -> """{"ok":${fixture.getJSONObject("auth_status")}}"""
+                "auth/pair" -> """{"ok":${fixture.getJSONObject("slot_index_result")}}"""
+                "auth/challenge" -> """{"ok":${fixture.getJSONObject("auth_challenge")}}"""
+                "auth/verify" -> """{"ok":${fixture.getJSONObject("slot_index_result")}}"""
+                "device/rotate-serial" -> """{"ok":${fixture.getJSONObject("serial_result")}}"""
                 "keys/macro/get" -> """{"ok":{"Ok":null}}"""
                 "keys/combo/get" -> """{"ok":{"Ok":null}}"""
                 else -> """{"ok":{"Ok":null}}"""
@@ -546,6 +585,8 @@ class ContractTest {
             "audio_min_level_centi_dbfs" to KumiLimits.AUDIO_MIN_LEVEL_CENTI_DBFS.toLong(),
             "audio_min_tone_hz" to KumiLimits.AUDIO_MIN_TONE_HZ.toLong(),
             "audio_max_tone_hz" to KumiLimits.AUDIO_MAX_TONE_HZ.toLong(),
+            "max_paired_hosts" to KumiLimits.MAX_PAIRED_HOSTS.toLong(),
+            "host_label_len" to KumiLimits.HOST_LABEL_LEN.toLong(),
         )
     }
 

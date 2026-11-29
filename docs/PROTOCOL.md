@@ -19,9 +19,10 @@ from the HID keyboard interface, so a client can claim it without disturbing typ
 | ChromeOS, Chrome, Edge | WebUSB | the browser asks the user; a landing-page descriptor points to the configurator |
 | iPhone, iPad | no USB access for apps | standard keyboard and audio still work; settings live in the case |
 
-Today a case is reached through the phone: the Android app over the USB Host API, or a computer
-over adb and the phone helper ([SDK](SDK.md)). The computer and browser rows are the plan: the
-firmware does not yet send MS OS 2.0 or WebUSB descriptors, and no udev rule is shipped.
+The firmware ships MS OS 2.0 (WinUSB) descriptors and a Linux udev rule (`tools/99-kumi.rules`);
+WebUSB BOS descriptors remain opt-in (`--features webusb`) per [OPSP-1](SECURITY-PROFILE.md).
+The Android app connects over the USB Host API, and the `kumi` CLI supports direct desktop USB
+(`libusb`), the Android `adb` bridge (`spv40-usb`), the host emulator, and an in-process virtual case ([SDK](SDK.md)).
 
 Why not a serial port or vendor HID: CDC-ACM needs a separate library on Android and a port choice
 on computers; vendor HID is limited to 64-byte reports and still goes through the USB Host API on
@@ -40,7 +41,7 @@ Android. CDC-ACM remains an optional console in developer mode.
   firmware can do.
 - Types that grow without changing any key: `CaseError` travels as a `u16` code
   (`Unsupported` 0, `InvalidArgument` 1, `Busy` 2, `NotUnlocked` 3, `HardwareFault` 4,
-  `StorageFull` 5, `VerifyFailed` 6, `WrongState` 7); a code a client does not know arrives as
+  `StorageFull` 5, `VerifyFailed` 6, `WrongState` 7, `PresenceRequired` 8); a code a client does not know arrives as
   `CaseError::Unknown(code)`. `Capabilities` and `EventMask` travel as `u32` bit sets; unknown bits
   are kept. Adding an error code or a flag therefore changes no endpoint key.
 - Other enums (`Jack`, `StreamKind`, `FilterKind`, `SlotState`, `KeyAction` and the rest) are
@@ -59,8 +60,9 @@ Android. CDC-ACM remains an optional console in developer mode.
 | Path | Request | Response |
 |---|---|---|
 | `postcard-rpc/ping` | `u32` | the same `u32` |
-| `device/info` | — | firmware version, build, chip id, flash JEDEC id, serial or none, running from RAM, capabilities |
-| `system/diagnostics` | — | boot count, safe mode, start-up stage, uptime, dropped events, watchdog state, last crash |
+| `device/info`, `device/rotate-serial` | — | firmware version, build, chip id, flash JEDEC id, SipHash serial (rotatable via Tier-1 RPC), running from RAM, capabilities |
+| `system/diagnostics`, `system/telemetry`, `system/presence` | — | boot count, safe mode, start-up stage, uptime, dropped events, watchdog state, last crash; CPU/voltage/USB telemetry; physical presence &amp; Tier-1/Tier-2 status |
+| `auth/status`, `auth/pair`, `auth/challenge`, `auth/verify`, `auth/revoke`, `auth/unpair` | pubkey+label / signature / slot | OPSP-1 Tier-1 Ed25519 host pairing (up to 4 paired hosts, 32-byte challenge-response, Tier-2 chord required for `pair` and `unpair`) |
 | `events/subscribe` | event mask | the granted mask; a bus reset clears it |
 | `audio/status` | — | jack, USB audio present, stream format, host volume and mute, active EQ slot, counters |
 | `audio/output/get`, `audio/output/set` | output settings | DAC filter, volume limit, balance, DSD direct |
@@ -86,9 +88,10 @@ consumer usage `0x001`–`0x3FF`, layer targets 1 to 3; peek and poke word-align
 `contract.json` lists the limits under `limits`.
 
 Slot states: `Empty`, `Trial` (a verified update or the first boot after an install; it has a
-limited number of boots to be confirmed), `Confirmed`, `Invalid`. Confirming a trial keeps the
-other confirmed slot as the rollback image; an unconfirmed trial falls back to it after its boots
-run out.
+limited number of boots to be confirmed), `Confirmed`, `Invalid`. Confirming a trial raises the
+persisted monotonic `min_generation` anti-rollback floor; an unconfirmed trial falls back to the
+other confirmed slot after its boots run out or via `OtherSlot`, while downgrading below
+`min_generation` after confirmation is refused (`VerifyFailed`).
 
 `system/diagnostics` reports start-up stages as frozen `u16` codes (`kumi_icd::stage`): 0x0000
 unknown, 0x0001 reset, 0x0010–0x0015 stage0 entry, journal, verified, loaded, jump, boot ROM,

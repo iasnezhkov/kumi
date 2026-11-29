@@ -31,6 +31,12 @@ object Requests {
 
     fun i2c(bus: Int, address: Int, write: List<Int>, read: Int): JSONObject =
         JSONObject().put("bus", bus).put("address", address).put("write", org.json.JSONArray(write)).put("read", read)
+
+    fun pairHost(pubkey: List<Int>, label: String): JSONObject =
+        JSONObject().put("pubkey", org.json.JSONArray(pubkey)).put("label", label)
+
+    fun authVerify(signature: List<List<Int>>): JSONObject =
+        JSONObject().put("signature", org.json.JSONArray(signature.map { org.json.JSONArray(it) }))
 }
 
 class KumiClient(private val bridge: KumiBridge, private val link: KumiLink, private val onTopic: (TopicMessage) -> Unit = {}) {
@@ -54,6 +60,24 @@ class KumiClient(private val bridge: KumiBridge, private val link: KumiLink, pri
     fun telemetry(): SystemTelemetry = SystemTelemetry.from(obj(Replies.caseResult(call("system/telemetry"))))
 
     fun presence(): PresenceStatus = PresenceStatus.from(obj(call("system/presence")))
+
+    fun authStatus(): AuthStatus = AuthStatus.from(obj(call("auth/status")))
+
+    fun authPair(pubkey: List<Int>, label: String): Int =
+        (Replies.caseResult(call("auth/pair", Requests.pairHost(pubkey, label))) as? Number)?.toInt()
+            ?: throw BridgeException(BridgeFailure("Malformed", "auth/pair"))
+
+    fun authChallenge(): AuthChallenge = AuthChallenge.from(obj(Replies.caseResult(call("auth/challenge"))))
+
+    fun authVerify(signature: List<List<Int>>): Int =
+        (Replies.caseResult(call("auth/verify", Requests.authVerify(signature))) as? Number)?.toInt()
+            ?: throw BridgeException(BridgeFailure("Malformed", "auth/verify"))
+
+    fun authRevoke(slot: Int) = ack("auth/revoke", slot)
+
+    fun authUnpair() = ack("auth/unpair")
+
+    fun rotateSerial(): List<Int>? = (Replies.caseResult(call("device/rotate-serial")) as? org.json.JSONArray)?.ints()
 
     fun subscribe(events: EventMask): EventMask = EventMask.from(obj(Replies.caseResult(call("events/subscribe", events.toJson()))))
 
@@ -104,11 +128,15 @@ class KumiClient(private val bridge: KumiBridge, private val link: KumiLink, pri
     fun keymap(layer: Int): List<KeymapEntry> {
         val out = mutableListOf<KeymapEntry>()
         var start = 0
-        while (start <= 0xFF) {
+        var pages = 0
+        while (start <= 0xFF && pages < 64 && out.size < 512) {
+            pages += 1
             val chunk = KeymapChunk.from(obj(Replies.caseResult(call("keys/map/get", Requests.keymapPage(layer, start)))))
-            out += chunk.entries
+            out += chunk.entries.take(512 - out.size)
             if (!chunk.more || chunk.entries.isEmpty()) break
-            start = chunk.entries.last().source + 1
+            val next = chunk.entries.last().source + 1
+            if (next <= start) break
+            start = next
         }
         return out
     }
@@ -197,15 +225,65 @@ class ServiceSession(private val bridge: KumiBridge, private val link: KumiLink)
     private fun obj(value: Any?): JSONObject = value as? JSONObject ?: throw BridgeException(BridgeFailure("Malformed", value.toString()))
 }
 
-data class StoredBackup(val path: String, val sha256: String, val stock: String, val takenAt: Long) {
-    fun serialize(): String = JSONObject().put("path", path).put("sha256", sha256).put("stock", stock).put("takenAt", takenAt).toString()
+data class StoredBackup(
+    val path: String,
+    val sha256: String,
+    val stock: String,
+    val takenAt: Long,
+    val caseSerial: String? = null,
+) {
+    fun serialize(): String = JSONObject()
+        .put("path", path)
+        .put("sha256", sha256)
+        .put("stock", stock)
+        .put("takenAt", takenAt)
+        .apply { if (!caseSerial.isNullOrBlank()) put("caseSerial", caseSerial) }
+        .toString()
 
     companion object {
         fun parse(text: String?): StoredBackup? = text?.let {
             runCatching {
                 val j = JSONObject(it)
-                StoredBackup(j.getString("path"), j.getString("sha256"), j.getString("stock"), j.getLong("takenAt"))
+                StoredBackup(
+                    path = j.getString("path"),
+                    sha256 = j.getString("sha256"),
+                    stock = j.getString("stock"),
+                    takenAt = j.getLong("takenAt"),
+                    caseSerial = j.optString("caseSerial", "").ifBlank { null },
+                )
             }.getOrNull()
+        }
+
+        fun parseList(text: String?): List<StoredBackup> {
+            if (text.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val trimmed = text.trim()
+                if (trimmed.startsWith("[")) {
+                    val arr = org.json.JSONArray(trimmed)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            parse(arr.optJSONObject(i)?.toString())?.let(::add)
+                        }
+                    }
+                } else {
+                    listOfNotNull(parse(trimmed))
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        fun serializeList(backups: List<StoredBackup>): String {
+            val arr = org.json.JSONArray()
+            backups.forEach { arr.put(JSONObject(it.serialize())) }
+            return arr.toString()
+        }
+
+        fun selectForCase(backups: List<StoredBackup>, caseSerial: String?): StoredBackup? {
+            if (backups.isEmpty()) return null
+            if (!caseSerial.isNullOrBlank()) {
+                return backups.firstOrNull { it.caseSerial == caseSerial }
+                    ?: backups.singleOrNull { it.caseSerial == null }
+            }
+            return backups.singleOrNull()
         }
     }
 }

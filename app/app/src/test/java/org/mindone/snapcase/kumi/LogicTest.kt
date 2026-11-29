@@ -90,9 +90,17 @@ class LogicTest {
 
     @Test
     fun storedBackupsRoundTrip() {
-        val backup = StoredBackup("/data/x.bin", "ab".repeat(32), "Head", 1_700_000_000_000)
+        val backup = StoredBackup("/data/x.bin", "ab".repeat(32), "Head", 1_700_000_000_000, caseSerial = "CASE-A")
         assertEquals(backup, StoredBackup.parse(backup.serialize()))
         assertNull(StoredBackup.parse("{broken"))
+        val other = StoredBackup("/data/y.bin", "cd".repeat(32), "Head", 1_700_000_000_001, caseSerial = "CASE-B")
+        val list = listOf(backup, other)
+        assertEquals(list, StoredBackup.parseList(StoredBackup.serializeList(list)))
+        assertEquals(backup, StoredBackup.selectForCase(list, "CASE-A"))
+        assertEquals(other, StoredBackup.selectForCase(list, "CASE-B"))
+        assertNull(StoredBackup.selectForCase(list, "CASE-C"))
+        assertNull(StoredBackup.selectForCase(list, null))
+        assertEquals(backup, StoredBackup.selectForCase(listOf(backup), null))
     }
 
     @Test
@@ -199,5 +207,28 @@ class LogicTest {
         )
         val encoded = CustomEqPreset.serializeList(saved)
         assertEquals(saved, CustomEqPreset.parseList(encoded))
+    }
+
+    @Test
+    fun releaseAssetsParseGithubSha256DigestAndRejectMalformedDigests() {
+        val validSha = "a".repeat(64)
+        val json = """
+            [
+              {"tag_name":"v1.3.0","name":"Release 1.3","body":"notes","draft":false,"prerelease":false,"published_at":"2026-11-29T00:00:00Z",
+               "assets":[
+                 {"name":"kumi-1.3.0.kumi","size":80000,"digest":"sha256:$validSha","browser_download_url":"https://github.com/o/kumi/releases/download/v1.3.0/kumi-1.3.0.kumi"},
+                 {"name":"kumi-app-1.3.0.apk","size":12000000,"digest":"sha256:${validSha.uppercase()}","browser_download_url":"https://github.com/o/kumi/releases/download/v1.3.0/kumi-app-1.3.0.apk"}
+               ]},
+              {"tag_name":"v1.2.9","name":"BadDigest","body":"","draft":false,"prerelease":false,"published_at":"2026-11-28T00:00:00Z",
+               "assets":[
+                 {"name":"kumi-app-1.2.9.apk","size":12000000,"digest":"md5:deadbeef","browser_download_url":"https://github.com/o/kumi/releases/download/v1.2.9/kumi-app-1.2.9.apk"}
+               ]}
+            ]
+        """.trimIndent()
+        val fw = ReleaseAsset.parseReleases(json, includePrereleases = false)
+        assertEquals(validSha, fw.single().sha256)
+        val apps = AppReleaseAsset.parseReleases(json, includePrereleases = false)
+        assertEquals(validSha, apps[0].sha256)
+        assertNull(apps[1].sha256)
     }
 }

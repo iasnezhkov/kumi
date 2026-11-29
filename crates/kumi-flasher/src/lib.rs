@@ -189,12 +189,25 @@ fn stock_of(flash: &[u8]) -> Option<&[u8]> {
 }
 
 fn write_atomically(path: &str, data: &[u8]) -> std::io::Result<()> {
-    let partial = format!("{path}.partial");
-    let mut file = fs::File::create(&partial)?;
-    file.write_all(data)?;
-    file.sync_all()?;
+    let partial = format!("{path}.partial.{}", std::process::id());
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&partial)?;
+    if let Err(err) = file.write_all(data).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&partial);
+        return Err(err);
+    }
     drop(file);
-    fs::rename(&partial, path)?;
+    if let Err(err) = fs::rename(&partial, path) {
+        let _ = fs::remove_file(&partial);
+        return Err(err);
+    }
     if let Some(dir) = std::path::Path::new(path).parent()
         && let Ok(d) = fs::File::open(dir)
     {

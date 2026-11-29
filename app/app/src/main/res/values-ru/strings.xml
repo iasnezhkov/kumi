@@ -954,7 +954,7 @@
     <string name="home_search_try">Попробовать быстрый поиск</string>
     <string name="home_search_placeholder">Поиск приложений…</string>
     <string name="home_search_empty">Подходящих приложений нет</string>
-    <string name="home_search_footer_hint">Enter — открыть · ↑↓ — выбор · Esc — закрыть</string>
+    <string name="home_search_footer_hint">Enter — открыть · Shift+Enter — след. · ⌫ — закрыть</string>
     <string name="ime_tab_snippets">Сниппеты</string>
     <string name="kumi_line_out_badge">Лин. выход</string>
     <string name="kumi_audio_dac_glitch">Краткий сбой вывода звука. Переподключите наушники или перезапустите воспроизведение, если звук пропал.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Сначала подтвердите на клавиатуре кейса: удерживайте Shift + Backspace 2 с.</string>
     <string name="kumi_presence_title">Подтвердите на клавиатуре кейса</string>
     <string name="kumi_presence_tier1_body">Удерживайте Shift + Backspace на клавиатуре кейса 2 секунды, чтобы подтвердить действие.</string>
-    <string name="kumi_presence_tier2_body">Удерживайте Shift + Backspace на клавиатуре кейса 2 секунды для входа в BootROM.</string>
+    <string name="kumi_presence_tier2_body">Удерживайте Shift + Backspace на клавиатуре кейса 2 секунды, чтобы подтвердить это действие безопасности.</string>
+    <string name="kumi_security_title">Привязка хоста и безопасность</string>
+    <string name="kumi_security_paired">Привязан</string>
+    <string name="kumi_security_unpaired">Не привязан</string>
+    <string name="kumi_security_summary_paired">Телефон криптографически привязан (OPSP-1). Настройки раскладки, макросов и лимитов громкости применяются без лишних шагов.</string>
+    <string name="kumi_security_summary_unpaired">Аудио, EQ и DSP работают сразу. Привяжите телефон один раз, чтобы менять раскладки, макросы и лимиты выхода без повторного удержания клавиш.</string>
+    <string name="kumi_security_pair_action">Привязать этот телефон</string>
+    <string name="kumi_security_hosts_count">Привязанные устройства (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">этот телефон</string>
+    <string name="kumi_security_revoke">Отозвать</string>
+    <string name="kumi_security_unpair_all">Отвязать все</string>
+    <string name="kumi_security_unpair_title">Отвязать все устройства?</string>
+    <string name="kumi_security_unpair_body">Все привязанные телефоны и компьютеры будут удалены из кейса. Подтвердите удержанием Shift + Backspace на клавиатуре кейса.</string>
+    <string name="kumi_security_rotate_serial">Сменить USB-серийник</string>
 </resources>

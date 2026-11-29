@@ -954,7 +954,7 @@
     <string name="home_search_try">Schnellsuche testen</string>
     <string name="home_search_placeholder">Apps suchen…</string>
     <string name="home_search_empty">Keine passenden Apps</string>
-    <string name="home_search_footer_hint">Enter öffnet · ↑↓ wählen · Esc schließt</string>
+    <string name="home_search_footer_hint">Enter öffnet · Shift+Enter weiter · ⌫ schließt</string>
     <string name="ime_tab_snippets">Snippets</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Kurze Audiostörung. Kopfhörer neu anstecken oder Wiedergabe neu starten, falls kein Ton zu hören ist.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Bitte zuerst auf der Case-Tastatur bestätigen: Shift + Backspace 2 s gedrückt halten.</string>
     <string name="kumi_presence_title">Auf Case-Tastatur bestätigen</string>
     <string name="kumi_presence_tier1_body">Halte Shift + Backspace auf der Case-Tastatur 2 Sekunden gedrückt, um diese Aktion zu erlauben.</string>
-    <string name="kumi_presence_tier2_body">Halte Shift + Backspace auf der Case-Tastatur 2 Sekunden gedrückt, um BootROM zu starten.</string>
+    <string name="kumi_presence_tier2_body">Halten Sie Shift + Backspace auf der Case-Tastatur 2 Sekunden lang gedrückt, um diese Sicherheitsaktion zu bestätigen.</string>
+    <string name="kumi_security_title">Host-Kopplung &amp; Sicherheit</string>
+    <string name="kumi_security_paired">Gekoppelt</string>
+    <string name="kumi_security_unpaired">Nicht gekoppelt</string>
+    <string name="kumi_security_summary_paired">Dieses Telefon ist kryptografisch gekoppelt (OPSP-1). Tastenbelegung, Makros und Lautstärkelimits funktionieren ohne Extraschritte.</string>
+    <string name="kumi_security_summary_unpaired">Audio-EQ und DSP funktionieren sofort. Koppeln Sie dieses Telefon einmalig, um Tastenbelegung, Makros oder Pegellimits ohne erneute Bestätigung zu ändern.</string>
+    <string name="kumi_security_pair_action">Dieses Telefon koppeln</string>
+    <string name="kumi_security_hosts_count">Gekoppelte Hosts (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">dieses Telefon</string>
+    <string name="kumi_security_revoke">Entfernen</string>
+    <string name="kumi_security_unpair_all">Alle trennen</string>
+    <string name="kumi_security_unpair_title">Alle Hosts trennen?</string>
+    <string name="kumi_security_unpair_body">Alle gekoppelten Telefone und Computer werden vom Case entfernt. Bestätigen Sie mit Shift + Backspace auf der Case-Tastatur.</string>
+    <string name="kumi_security_rotate_serial">USB-Seriennummer rotieren</string>
 </resources>

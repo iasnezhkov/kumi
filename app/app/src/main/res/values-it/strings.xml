@@ -954,7 +954,7 @@
     <string name="home_search_try">Prova ricerca rapida</string>
     <string name="home_search_placeholder">Cerca app…</string>
     <string name="home_search_empty">Nessuna app corrispondente</string>
-    <string name="home_search_footer_hint">Invio apre · ↑↓ seleziona · Esc chiude</string>
+    <string name="home_search_footer_hint">Invio apre · Shift+Invio succ. · ⌫ chiude</string>
     <string name="ime_tab_snippets">Snippet</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Breve disturbo sull\'uscita audio. Ricollega le cuffie o riavvia la riproduzione se l\'audio si è fermato.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Conferma prima sulla tastiera della cover: tieni premuto Shift + Backspace per 2 s.</string>
     <string name="kumi_presence_title">Conferma sulla tastiera della cover</string>
     <string name="kumi_presence_tier1_body">Tieni premuto Shift + Backspace sulla tastiera della cover per 2 secondi per consentire questa azione.</string>
-    <string name="kumi_presence_tier2_body">Tieni premuto Shift + Backspace sulla tastiera della cover per 2 secondi per entrare in BootROM.</string>
+    <string name="kumi_presence_tier2_body">Tieni premuto Shift + Backspace sulla tastiera della cover per 2 secondi per confermare questa azione di sicurezza.</string>
+    <string name="kumi_security_title">Abbinamento host e sicurezza</string>
+    <string name="kumi_security_paired">Abbinato</string>
+    <string name="kumi_security_unpaired">Non abbinato</string>
+    <string name="kumi_security_summary_paired">Questo telefono è abbinato crittograficamente (OPSP-1). Modifiche a tasti, macro e limiti funzionano senza passaggi extra.</string>
+    <string name="kumi_security_summary_unpaired">EQ e DSP funzionano subito. Abbina questo telefono una volta per modificare tasti, macro o limiti di uscita senza ripetere la conferma fisica.</string>
+    <string name="kumi_security_pair_action">Abbina questo telefono</string>
+    <string name="kumi_security_hosts_count">Host abbinati (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">questo telefono</string>
+    <string name="kumi_security_revoke">Revoca</string>
+    <string name="kumi_security_unpair_all">Rimuovi tutti</string>
+    <string name="kumi_security_unpair_title">Rimuovere tutti gli host?</string>
+    <string name="kumi_security_unpair_body">Tutti i telefoni e computer abbinati verranno rimossi dalla cover. Conferma con Shift + Backspace sulla tastiera della cover.</string>
+    <string name="kumi_security_rotate_serial">Ruota seriale USB</string>
 </resources>

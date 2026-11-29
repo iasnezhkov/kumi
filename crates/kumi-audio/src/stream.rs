@@ -173,15 +173,20 @@ pub fn stop_dsd<R: Registers, B: I2cBus>(registers: &mut R, bus: &mut B, dma: &m
     stop_kind(registers, bus, dma, true)
 }
 
+const SOFT_MUTE_RAMP_US: u32 = 12_000;
+
 fn stop_kind<R: Registers, B: I2cBus>(registers: &mut R, bus: &mut B, dma: &mut I2sDma, dsd: bool) -> Result<(), StreamError> {
-    apply_one(registers, board::output(false));
-    let halted = dma.halt(registers).map_err(StreamError::Dma);
     let mute = if dsd { dac::dsd_volume(Volume::MUTED) } else { dac::mute() };
-    let muted = dac::run_blocking(bus, &mute, |ms| registers.delay_us(1_000 * u32::from(ms)))
-        .and_then(|()| {
-            dac::run_blocking(bus, &dac::power_down(dac::Dac::Primary), |ms| registers.delay_us(1_000 * u32::from(ms)))
-        })
-        .map_err(StreamError::Dac);
+    let mut muted = dac::run_blocking(bus, &mute, |ms| registers.delay_us(1_000 * u32::from(ms))).map_err(StreamError::Dac);
+    if muted.is_ok() {
+        registers.delay_us(SOFT_MUTE_RAMP_US);
+    }
+    apply_one(registers, board::output(false));
+    if muted.is_ok() {
+        muted = dac::run_blocking(bus, &dac::power_down(dac::Dac::Primary), |ms| registers.delay_us(1_000 * u32::from(ms)))
+            .map_err(StreamError::Dac);
+    }
+    let halted = dma.halt(registers).map_err(StreamError::Dma);
     apply_one(registers, board::dac_reset(true));
     halted.and(muted)
 }
@@ -303,6 +308,7 @@ mod tests {
         assert_eq!(bus.registers[&(0x33, dac::VOLUME_LEFT)], dac::MUTE);
         assert_eq!(bus.registers[&(0x33, reg::POWER_DOWN)], dac::POWER_DOWN_ALL);
         assert_eq!(bus.registers[&(0x33, reg::DSD_PATH_2)], dac::DSD_PATH_2_OFF);
+        assert!(r.delays().contains(&SOFT_MUTE_RAMP_US));
         assert_eq!(r.writes().first(), Some(&(board::OUTPUT_ENABLE, 0xd0)));
         assert_eq!(r.writes().last(), Some(&(board::DAC_RESET, 0x10)));
         let mut failing = Bus { fail: true, ..Bus::default() };

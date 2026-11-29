@@ -954,7 +954,7 @@
     <string name="home_search_try">Testar busca rápida</string>
     <string name="home_search_placeholder">Buscar apps…</string>
     <string name="home_search_empty">Nenhum app correspondente</string>
-    <string name="home_search_footer_hint">Enter abre · ↑↓ seleciona · Esc fecha</string>
+    <string name="home_search_footer_hint">Enter abre · Shift+Enter próx. · ⌫ fecha</string>
     <string name="ime_tab_snippets">Snippets</string>
     <string name="kumi_line_out_badge">Line-Out</string>
     <string name="kumi_audio_dac_glitch">Breve falha na saída de áudio. Reconecte os fones ou reinicie a reprodução se o som parar.</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">Confirme primeiro no teclado da capa: segure Shift + Backspace por 2 s.</string>
     <string name="kumi_presence_title">Confirmar no teclado da capa</string>
     <string name="kumi_presence_tier1_body">Segure Shift + Backspace no teclado da capa por 2 segundos para permitir esta ação.</string>
-    <string name="kumi_presence_tier2_body">Segure Shift + Backspace no teclado da capa por 2 segundos para entrar no BootROM.</string>
+    <string name="kumi_presence_tier2_body">Segure Shift + Backspace no teclado da capa por 2 segundos para confirmar esta ação de segurança.</string>
+    <string name="kumi_security_title">Pareamento e segurança</string>
+    <string name="kumi_security_paired">Pareado</string>
+    <string name="kumi_security_unpaired">Não pareado</string>
+    <string name="kumi_security_summary_paired">Este telefone está pareado criptograficamente (OPSP-1). Alterações de teclas, macros e limites funcionam sem etapas extras.</string>
+    <string name="kumi_security_summary_unpaired">EQ e DSP funcionam imediatamente. Pareie este telefone uma vez para editar teclas, macros ou limites de saída sem repetir a confirmação física.</string>
+    <string name="kumi_security_pair_action">Parear este telefone</string>
+    <string name="kumi_security_hosts_count">Dispositivos pareados (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">este telefone</string>
+    <string name="kumi_security_revoke">Revogar</string>
+    <string name="kumi_security_unpair_all">Desparear todos</string>
+    <string name="kumi_security_unpair_title">Desparear todos os dispositivos?</string>
+    <string name="kumi_security_unpair_body">Todos os telefones e computadores pareados serão removidos da capa. Confirme com Shift + Backspace no teclado da capa.</string>
+    <string name="kumi_security_rotate_serial">Girar serial USB</string>
 </resources>

@@ -274,7 +274,7 @@ class ImeKeyProcessor(
     fun consumeEffectiveUpper(rawChar: Char, physicalUpper: Boolean): Char {
         val applyUpper = !physicalUpper && rawChar.isLetter() && shiftState != StickyState.OFF
         if (shiftState == StickyState.ONE_SHOT) shiftState = StickyState.OFF
-        return if (applyUpper) rawChar.uppercaseChar() else rawChar
+        return if (applyUpper) PhysicalLayoutTranslator.uppercaseForLang(rawChar, lang) else rawChar
     }
 
     fun onCharTyped(
@@ -313,7 +313,7 @@ class ImeKeyProcessor(
         val applyUpper = !physicalShifted && rawChar.isLetter() && (
             shiftState != StickyState.OFF || (pendingAutoCap && composing.isEmpty())
             )
-        val ch = if (applyUpper) rawChar.uppercaseChar() else rawChar
+        val ch = if (applyUpper) PhysicalLayoutTranslator.uppercaseForLang(rawChar, lang) else rawChar
         if (shiftState == StickyState.ONE_SHOT) shiftState = StickyState.OFF
         if (pendingAutoCap && rawChar.isLetter()) pendingAutoCap = false
 
@@ -416,7 +416,7 @@ class ImeKeyProcessor(
             return false
         }
         val effectiveChar = if (composing.isNotEmpty() && composing.last().isUpperCase() && rawChar.isLetter()) {
-            rawChar.uppercaseChar()
+            PhysicalLayoutTranslator.uppercaseForLang(rawChar, lang)
         } else {
             rawChar
         }
@@ -521,7 +521,7 @@ class ImeKeyProcessor(
             }
             LongPressBehavior.UPPERCASE -> {
                 if (!rawChar.isLetter()) return false
-                val upper = rawChar.uppercaseChar()
+                val upper = PhysicalLayoutTranslator.uppercaseForLang(rawChar, lang)
                 if (lang == StripLang.JA && jaRomaji.isNotEmpty()) {
                     jaRomaji.deleteCharAt(jaRomaji.lastIndex)
                     if (jaRomaji.isNotEmpty()) {

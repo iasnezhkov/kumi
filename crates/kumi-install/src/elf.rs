@@ -56,15 +56,16 @@ pub fn parse(bytes: &[u8]) -> Result<Elf, ElfError> {
     }
     let mut segments = Vec::new();
     for i in 0..count {
-        let at = table.checked_add(i * entry_size).ok_or(ElfError::Truncated)?;
+        let step = i.checked_mul(entry_size).ok_or(ElfError::Truncated)?;
+        let at = table.checked_add(step).ok_or(ElfError::Truncated)?;
         if u32_at(bytes, at)? != PT_LOAD {
             continue;
         }
-        let offset = u32_at(bytes, at + 4)? as usize;
-        let vaddr = u32_at(bytes, at + 8)?;
-        let paddr = u32_at(bytes, at + 12)?;
-        let file_size = u32_at(bytes, at + 16)? as usize;
-        let mem_size = u32_at(bytes, at + 20)?;
+        let offset = u32_at(bytes, at.checked_add(4).ok_or(ElfError::Truncated)?)? as usize;
+        let vaddr = u32_at(bytes, at.checked_add(8).ok_or(ElfError::Truncated)?)?;
+        let paddr = u32_at(bytes, at.checked_add(12).ok_or(ElfError::Truncated)?)?;
+        let file_size = u32_at(bytes, at.checked_add(16).ok_or(ElfError::Truncated)?)? as usize;
+        let mem_size = u32_at(bytes, at.checked_add(20).ok_or(ElfError::Truncated)?)?;
         if (mem_size as usize) < file_size {
             return Err(ElfError::MemoryShorterThanFile);
         }
@@ -91,7 +92,7 @@ pub fn flatten_by_load_address(elf: &Elf, base: u32, limit: u32) -> Result<Vec<u
     let mut image = Vec::new();
     for (paddr, data) in placed {
         let start = paddr.checked_sub(base).ok_or(FlattenError::OutsideRange { paddr })? as usize;
-        let end = start + data.len();
+        let end = start.checked_add(data.len()).ok_or(FlattenError::OutsideRange { paddr })?;
         if end > limit as usize {
             return Err(FlattenError::OutsideRange { paddr });
         }
@@ -119,25 +120,42 @@ pub fn has_symbol(bytes: &[u8], name: &str) -> bool {
     }
     let target = name.as_bytes();
     for i in 0..shnum {
-        let Some(at) = shoff.checked_add(i * shentsize) else { return false };
-        let Ok(sh_type) = u32_at(bytes, at + 4) else { continue };
+        let Some(at) = i.checked_mul(shentsize).and_then(|s| shoff.checked_add(s)) else { return false };
+        let Ok(sh_type) = at.checked_add(4).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)) else { continue };
         if sh_type != SHT_SYMTAB {
             continue;
         }
-        let Ok(sym_off) = u32_at(bytes, at + 16).map(|v| v as usize) else { continue };
-        let Ok(sym_size) = u32_at(bytes, at + 20).map(|v| v as usize) else { continue };
-        let Ok(str_idx) = u32_at(bytes, at + 24).map(|v| v as usize) else { continue };
-        let Ok(entsize) = u32_at(bytes, at + 36).map(|v| v as usize) else { continue };
+        let Ok(sym_off) = at.checked_add(16).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize) else {
+            continue;
+        };
+        let Ok(sym_size) = at.checked_add(20).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize)
+        else {
+            continue;
+        };
+        let Ok(str_idx) = at.checked_add(24).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize) else {
+            continue;
+        };
+        let Ok(entsize) = at.checked_add(36).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize) else {
+            continue;
+        };
         if entsize < SYM_LEN || str_idx >= shnum {
             continue;
         }
-        let Some(str_hdr) = shoff.checked_add(str_idx * shentsize) else { continue };
-        let Ok(str_off) = u32_at(bytes, str_hdr + 16).map(|v| v as usize) else { continue };
-        let Ok(str_size) = u32_at(bytes, str_hdr + 20).map(|v| v as usize) else { continue };
-        let Some(strtab) = bytes.get(str_off..str_off.saturating_add(str_size)) else { continue };
-        let mut cursor = 0;
-        while cursor + SYM_LEN <= sym_size {
-            let Ok(st_name) = u32_at(bytes, sym_off + cursor).map(|v| v as usize) else { break };
+        let Some(str_hdr) = str_idx.checked_mul(shentsize).and_then(|s| shoff.checked_add(s)) else { continue };
+        let Ok(str_off) = str_hdr.checked_add(16).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize)
+        else {
+            continue;
+        };
+        let Ok(str_size) = str_hdr.checked_add(20).ok_or(ElfError::Truncated).and_then(|o| u32_at(bytes, o)).map(|v| v as usize)
+        else {
+            continue;
+        };
+        let Some(str_end) = str_off.checked_add(str_size) else { continue };
+        let Some(strtab) = bytes.get(str_off..str_end) else { continue };
+        let mut cursor = 0usize;
+        while cursor.checked_add(SYM_LEN).is_some_and(|end| end <= sym_size) {
+            let Some(sym_at) = sym_off.checked_add(cursor) else { break };
+            let Ok(st_name) = u32_at(bytes, sym_at).map(|v| v as usize) else { break };
             if st_name < strtab.len() {
                 let tail = &strtab[st_name..];
                 let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
@@ -145,7 +163,8 @@ pub fn has_symbol(bytes: &[u8], name: &str) -> bool {
                     return true;
                 }
             }
-            cursor += entsize;
+            let Some(next) = cursor.checked_add(entsize) else { break };
+            cursor = next;
         }
     }
     false

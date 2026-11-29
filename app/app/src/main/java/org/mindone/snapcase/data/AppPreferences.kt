@@ -14,6 +14,7 @@ import org.mindone.snapcase.ime.SpeedKeyBinding
 import org.mindone.snapcase.ime.TextSnippet
 import org.mindone.snapcase.kumi.CustomEqPreset
 import org.mindone.snapcase.kumi.EqProfile
+import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.EqSetting
 import org.mindone.snapcase.remap.RemapTable
 import org.mindone.snapcase.stock.SoundStore
@@ -99,6 +100,18 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
 
     suspend fun setStockBackup(value: String) {
         repository.setStockBackup(value)
+    }
+
+    suspend fun saveStockBackup(backup: StoredBackup) {
+        repository.saveStockBackup(backup)
+    }
+
+    suspend fun tagStockBackupSerial(sha256: String, caseSerial: String, path: String? = null) {
+        repository.tagStockBackupSerial(sha256, caseSerial, path)
+    }
+
+    suspend fun retagStockBackupSerial(oldSerial: String, newSerial: String) {
+        repository.retagStockBackupSerial(oldSerial, newSerial)
     }
 
     override suspend fun saveEq(value: EqSetting) {

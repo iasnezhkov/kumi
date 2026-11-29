@@ -89,11 +89,11 @@ impl<F: NorFlash> CrashLog<F> {
                 continue;
             }
             let sequence = get32(&hdr, 4);
-            if best.is_some_and(|b| sequence <= b.sequence) {
+            if best.is_some_and(|b| (sequence.wrapping_sub(b.sequence) as i32) <= 0) {
                 continue;
             }
             if let Slot::Valid(seq) = self.slot(index, &mut area)?
-                && best.is_none_or(|b| seq > b.sequence)
+                && best.is_none_or(|b| (seq.wrapping_sub(b.sequence) as i32) > 0)
             {
                 best = Some(Entry { sequence: seq, index, area });
             }

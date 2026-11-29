@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+use ed25519_dalek::{Signer, SigningKey};
+use kumi_boot_core::{AUTH_DOMAIN, pubkey_fingerprint};
 use kumi_buxx::{Brom, EXPECTED_CHIP, Link};
 use kumi_client::update::UpdateError;
 use kumi_client::wire::{FrameError, FrameLink, FrameTransport, WireState};
@@ -239,6 +241,13 @@ routes!(
     GetDiagnostics,
     GetTelemetry,
     GetPresence,
+    GetAuthStatus,
+    AuthPair,
+    GetAuthChallenge,
+    AuthVerify,
+    AuthRevoke,
+    AuthUnpair,
+    RotateSerial,
     SubscribeEvents,
     GetAudioStatus,
     GetOutputSettings,
@@ -387,4 +396,27 @@ pub fn eq_auto_preamp(profile: &str, sample_rate: u32) -> Value {
         (-cut).max(EqProfile::MIN_PREAMP_CENTI_DB as i32) as i16
     };
     ok(json!({ "preamp_centi_db": preamp, "peak_db": f64::from(peak) }))
+}
+
+pub fn ed25519_public_key(seed: &[u8]) -> Value {
+    let Ok(bytes): Result<[u8; 32], _> = seed.try_into() else {
+        return fail("InvalidSeed");
+    };
+    let pubkey = SigningKey::from_bytes(&bytes).verifying_key().to_bytes();
+    let fp = pubkey_fingerprint(&pubkey);
+    ok(json!({ "pubkey": pubkey.to_vec(), "fingerprint": hex(&fp) }))
+}
+
+pub fn ed25519_sign_challenge(seed: &[u8], nonce: &[u8]) -> Value {
+    let Ok(seed_bytes): Result<[u8; 32], _> = seed.try_into() else {
+        return fail("InvalidSeed");
+    };
+    let Ok(nonce_bytes): Result<[u8; 32], _> = nonce.try_into() else {
+        return fail("InvalidNonce");
+    };
+    let mut msg = [0u8; 45];
+    msg[..AUTH_DOMAIN.len()].copy_from_slice(AUTH_DOMAIN);
+    msg[AUTH_DOMAIN.len()..].copy_from_slice(&nonce_bytes);
+    let sig = SigningKey::from_bytes(&seed_bytes).sign(&msg).to_bytes();
+    ok(json!({ "signature": [sig[..32].to_vec(), sig[32..].to_vec()] }))
 }

@@ -218,11 +218,14 @@ class QuickSearchActivity : ComponentActivity() {
         }
     }
 
-    private fun moveSelection(delta: Int) {
+    private fun moveSelection(delta: Int, wrap: Boolean = false) {
         val matches = currentMatches()
         if (matches.isEmpty()) return
-        val next = (selectedIndex + delta).coerceIn(0, matches.lastIndex)
-        selectedIndex = next
+        selectedIndex = if (wrap) {
+            Math.floorMod(selectedIndex + delta, matches.size)
+        } else {
+            (selectedIndex + delta).coerceIn(0, matches.lastIndex)
+        }
     }
 
     private fun launchAt(index: Int): Boolean {
@@ -258,8 +261,10 @@ class QuickSearchActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (code) {
                 KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (event.repeatCount == 0) {
-                        consumedUpKeys.add(code)
+                    consumedUpKeys.add(code)
+                    if (event.isShiftPressed) {
+                        moveSelection(1, wrap = true)
+                    } else if (event.repeatCount == 0) {
                         launchAt(selectedIndex)
                     }
                     return true
@@ -294,18 +299,32 @@ class QuickSearchActivity : ComponentActivity() {
                     return true
                 }
             }
-            if ((event.isAltPressed || event.isCtrlPressed) && !event.isMetaPressed && event.repeatCount == 0) {
-                val quickIdx = when (code) {
-                    KeyEvent.KEYCODE_1 -> 0
-                    KeyEvent.KEYCODE_2 -> 1
-                    KeyEvent.KEYCODE_3 -> 2
-                    KeyEvent.KEYCODE_4 -> 3
-                    KeyEvent.KEYCODE_5 -> 4
-                    else -> -1
+            if ((event.isAltPressed || event.isCtrlPressed) && !event.isMetaPressed) {
+                when (code) {
+                    KeyEvent.KEYCODE_G -> {
+                        consumedUpKeys.add(code)
+                        moveSelection(-1)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_B -> {
+                        consumedUpKeys.add(code)
+                        moveSelection(1)
+                        return true
+                    }
                 }
-                if (quickIdx >= 0 && launchAt(quickIdx)) {
-                    consumedUpKeys.add(code)
-                    return true
+                if (event.repeatCount == 0) {
+                    val quickIdx = when (code) {
+                        KeyEvent.KEYCODE_1 -> 0
+                        KeyEvent.KEYCODE_2 -> 1
+                        KeyEvent.KEYCODE_3 -> 2
+                        KeyEvent.KEYCODE_4 -> 3
+                        KeyEvent.KEYCODE_5 -> 4
+                        else -> -1
+                    }
+                    if (quickIdx >= 0 && launchAt(quickIdx)) {
+                        consumedUpKeys.add(code)
+                        return true
+                    }
                 }
             }
         }

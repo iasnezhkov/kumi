@@ -214,4 +214,34 @@ class LatinLanguagesTest {
             .forEach { assertTrue(it.name, predictor.predict("hola", it).isEmpty()) }
         assertTrue(predictor.predictedSet("hola", StripLang.ES).contains("como"))
     }
+
+    @Test
+    fun turkishShiftIProducesDottedCapitalI() {
+        assertEquals(
+            '\u0130',
+            PhysicalLayoutTranslator.translate(
+                keyCode = android.view.KeyEvent.KEYCODE_I,
+                shifted = true,
+                rawUnicode = 'I'.code,
+                lang = StripLang.TR,
+                compactCaseKeyboard = true,
+            ),
+        )
+        assertEquals(
+            'I',
+            PhysicalLayoutTranslator.translate(
+                keyCode = android.view.KeyEvent.KEYCODE_I,
+                shifted = true,
+                rawUnicode = 'I'.code,
+                lang = StripLang.EN,
+                compactCaseKeyboard = true,
+            ),
+        )
+        val proc = ImeKeyProcessor(SuggestionEngine(), { null })
+        proc.setLanguage(StripLang.TR)
+        proc.startInput(passwordField = false, textBefore = "")
+        val target = FakeTarget()
+        proc.onCharTyped('i', physicalShifted = false, target = target)
+        assertEquals("İ", target.activeComposing)
+    }
 }

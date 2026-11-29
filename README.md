@@ -34,7 +34,8 @@ layer can be tested on the host and reused on other SpaceTouch SPV5048 devices.
 2. **One definition of the protocol.** Types and endpoints live once in `kumi-icd`; firmware, CLI,
    Android JNI bridge, and WebUSB clients share that schema and verify compatibility by endpoint key.
 3. **Standard USB classes first.** Keyboard/consumer/mouse is standard HID and audio is UAC2, so
-   typing and audio work on Android, Linux, macOS, Windows, and iOS without any app. Only control
+   typing and audio work out of the box on the MindOne without keeping any app running (and also work
+   as a class-compliant USB DAC/keyboard if connected to a computer via a USB-C adapter). Only control
    uses a vendor bulk interface (`FF/4B/01`) with MS OS 2.0 (WinUSB) descriptors and opt-in WebUSB
    BOS (`--features webusb`).
 4. **Measured, not assumed.** Hardware statements carry evidence and confidence labels; logic has
@@ -42,16 +43,16 @@ layer can be tested on the host and reused on other SpaceTouch SPV5048 devices.
 5. **No vendor code or firmware images.** This repository contains our own code, hardware notes,
    and checksums — never vendor binaries, flash dumps, or signing keys.
 
-## Status (`1.1.0`)
+## Status (`1.2.0-rc1`)
 
 Prebuilt signed firmware bundles (`kumi-<ver>.kumi`), signed Android APKs (`kumi-app-<ver>.apk`),
 and checksums are published on [GitHub Releases](https://github.com/iasnezhkov/kumi/releases).
 
 | Part | State |
 |---|---|
-| Protocol `kumi-icd` (55 endpoints + ping, 4 topics, frame helper) | done, host-tested; version 1 wire protocol with additive endpoints |
-| Bootloader `firmware/stage0`: 360 MHz DC-DC + 90 MHz Quad-SPI XIP flash read (~30 ms verify+load), single-pass journal scan, Ed25519 A/B slots, monotonic anti-rollback, `FLAG_LAB` release isolation, rollback, crash preservation | hardware-verified (~1.3 s cold start) |
-| Runtime `firmware/runtime`: Embassy USB High Speed (UAC2 async 44.1–384 kHz PCM + DoP64/128 + Native DSD64/128/256, 24-band post-DSP RTA FFT, EBU R128 LUFS / True-Peak + Auto-Level AGC, two-layer PEQ with AutoEQ base + 5-band tone + Subsonic/Mono-Bass, ISO 226 dynamic loudness + crossfeed + limiter, CS43198 soft-ramp 400 kHz I2C + Class-H/LV + true fixed 2 Vrms Line-Out + HPLOAD DC/AC impedance + test tones, HID keyboard + hardware HID Consumer media gestures + QMK 4-layer keymaps/tap-hold/one-shot/combos/macros/mouse keys, stay-awake toggle, OTA auto-mute, hardened release slots (`dev/*` `Unsupported`, `Shift + Backspace` BootROM guard), vendor RPC, settings V4, A/B updates, 4-tier 30–360 MHz DVFS + PLIC WFI idle, watchdog, SipHash-2-4 eFuse serial) | hardware- and emulator-verified |
+| Protocol `kumi-icd` (62 endpoints + ping, 4 topics, frame helper) | done, host-tested; version 1 wire protocol with additive endpoints |
+| Bootloader `firmware/stage0`: 360 MHz DC-DC + 90 MHz Quad-SPI XIP flash read (~30 ms verify+load), single-pass journal scan, Ed25519 A/B slots, persisted monotonic `min_generation` anti-rollback, `FLAG_LAB` release isolation, crash-only recovery escalation, rollback, crash preservation | hardware-verified (~1.3 s cold start) |
+| Runtime `firmware/runtime`: Embassy USB High Speed (UAC2 async 44.1–384 kHz PCM + DoP64/128 + Native DSD64/128/256, 24-band post-DSP RTA FFT, EBU R128 LUFS / True-Peak + Auto-Level AGC, two-layer PEQ with AutoEQ base + 5-band tone + Subsonic/Mono-Bass, ISO 226 dynamic loudness + crossfeed + limiter, CS43198 soft-ramp 400 kHz I2C + Class-H/LV + true fixed 2 Vrms Line-Out + HPLOAD DC/AC impedance + test tones, HID keyboard + hardware HID Consumer media gestures + QMK 4-layer keymaps/tap-hold/one-shot/combos/macros/mouse keys, stay-awake toggle, OTA auto-mute, OPSP-1 Tier-1 Ed25519 host pairing (up to 4 hosts) &amp; hardened release slots (`dev/*` `Unsupported`, `Shift + Backspace` BootROM/unpair guard), vendor RPC, settings v8, A/B updates, 4-tier 30–360 MHz DVFS + PLIC WFI idle, watchdog, rotatable SipHash-2-4 eFuse serial) | hardware- and emulator-verified |
 | Core crates (`kumi-dsp`, `kumi-keymap`, `kumi-kbdlink`, `kumi-audio`, `kumi-layout`, `kumi-chip`, `kumi-boot-core`, `kumi-diag`, `kumi-settings`, `kumi-control`, `kumi-service`, `kumi-install`, `kumi-buxx`, `kumi-flasher`) | done, host-tested (`no_std` where applicable) |
 | SDK `kumi-client` ([SDK](docs/SDK.md)) & CLI `kumi-cli` (`kumi`) | direct desktop USB (`libusb`), Android `adb` bridge, host emulator, and in-process virtual case |
 | Signed firmware bundle `.kumi` (`kumi-pack bundle`) | done, Ed25519 strict verification |
@@ -163,6 +164,7 @@ cargo run --release -p kumi-install --bin kumi-pack -- inspect image.bin <public
 | [Flashing](docs/FLASHING.md) | boot ROM rules, hardware gates, install, A/B update, rollback, return to stock |
 | [Diagnostics](docs/DIAGNOSTICS.md) | crash records, safe mode, stage0 reports, M1 probe |
 | [Protocol](docs/PROTOCOL.md) | open `postcard-rpc` control interface for apps, CLI, and WebUSB |
+| [Security Profile (OPSP-1)](docs/SECURITY-PROFILE.md) | open peripheral security profile, four-tier authorization model, firmware &amp; app invariants |
 | [SDK](docs/SDK.md) | Rust client and flasher crates, transports, errors, events, examples |
 | [Roadmap](docs/ROADMAP.md) | milestones, hardware feature status, comparison with stock firmware |
 | [Android app](app/README.md) | Kumi Android app architecture, Kumi Strip IME, dictionaries, Gradle build |

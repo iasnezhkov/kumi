@@ -16,7 +16,13 @@ use kumi_runtime_core::Storage;
 pub type Flash = RomFlash<BootRom>;
 
 pub fn read(address: usize) -> u32 {
-    unsafe { regs::read(address) }
+    if address == 0 {
+        let value: u32;
+        unsafe { asm!("lw {0}, 0({1})", out(reg) value, in(reg) 0usize, options(nostack, readonly)) };
+        value
+    } else {
+        unsafe { regs::read(address) }
+    }
 }
 
 fn write(address: usize, value: u32) {
@@ -86,7 +92,7 @@ pub struct IdleStats {
     pub wfi_cycles: u32,
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "lab", unsafe(no_mangle))]
 pub static mut KUMI_IDLE_STATS: IdleStats =
     IdleStats { magic: u32::from_le_bytes(*b"KWFI"), wfi_count: 0, timer_ticks: 0, wfi_cycles: 0 };
 
@@ -160,8 +166,32 @@ pub fn is_awake() -> bool {
     read(kumi_audio::board::OUTPUT_ENABLE as usize) & kumi_audio::board::PIN_HIGH == kumi_audio::board::PIN_HIGH
 }
 
-pub fn serial() -> Option<[u8; 8]> {
-    unsafe { kumi_chip::efuse::read_serial() }
+pub fn serial_with_salt(salt: u64) -> Option<[u8; 8]> {
+    unsafe { kumi_chip::efuse::read_serial_with_salt(salt) }
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+pub fn entropy_inputs(counter: u32) -> [u32; 13] {
+    let otp = unsafe { kumi_chip::efuse::read_otp() };
+    let now_us = monotonic_us();
+    let boot_count = boot_info().map_or(0, |i| i.boot_count);
+    let jack_adc = read(0x2101_0050);
+    [
+        otp[0],
+        otp[1],
+        otp[2],
+        otp[3],
+        otp[4],
+        otp[5],
+        otp[6],
+        otp[7],
+        boot_count,
+        counter,
+        cycles(),
+        now_us as u32,
+        (now_us >> 32) as u32 ^ jack_adc,
+    ]
 }
 
 #[unsafe(link_section = ".text.cold")]
@@ -408,12 +438,16 @@ fn overlaps(address: u32, length: u32, holes: &[(u32, u32)]) -> bool {
 }
 
 pub fn peekable(address: u32, words: u8) -> bool {
+    if !address.is_multiple_of(4) || words == 0 || usize::from(words) > kumi_icd::WORD_BLOCK {
+        return false;
+    }
     let length = 4 * u32::from(words);
     inside(address, length, &PEEK_REGIONS) && !overlaps(address, length, &PEEK_HOLES)
 }
 
 pub fn pokeable(address: u32, mask: u32) -> bool {
-    inside(address, 4, &POKE_REGIONS)
+    address.is_multiple_of(4)
+        && inside(address, 4, &POKE_REGIONS)
         && !overlaps(address, 4, &POKE_HOLES)
         && (!LAB || loaded_by_host() || slot_pokeable(address, mask))
 }

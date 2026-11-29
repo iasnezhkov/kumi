@@ -144,6 +144,13 @@ open class CaseBridge(private val port: FakePort) : FakeBridge() {
             "system/diagnostics" -> """{"ok":{"Ok":{"boot_count":3,"safe_mode":true,"stage":512,"uptime_ms":10,"dropped_events":0,"watchdog_armed":true,"last_crash":null}}}"""
             "system/telemetry" -> """{"ok":{"Ok":$TELEMETRY}}"""
             "system/presence" -> """{"ok":$PRESENCE}"""
+            "auth/status" -> """{"ok":$AUTH_STATUS}"""
+            "auth/pair" -> """{"ok":{"Ok":0}}"""
+            "auth/challenge" -> """{"ok":{"Ok":{"nonce":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]}}}"""
+            "auth/verify" -> """{"ok":{"Ok":0}}"""
+            "auth/revoke" -> """{"ok":{"Ok":null}}"""
+            "auth/unpair" -> """{"ok":{"Ok":null}}"""
+            "device/rotate-serial" -> """{"ok":{"Ok":[83,78,50,50,50,50,50,50]}}"""
             "events/subscribe" -> {
                 val req = JSONObject(request)
                 val keys = req.optBoolean("keys", false)
@@ -179,6 +186,7 @@ open class CaseBridge(private val port: FakePort) : FakeBridge() {
         const val IMPEDANCE = """{"left_ohms":49,"right_ohms":49,"left_ac_ohms":53,"right_ac_ohms":53,"left_status":13,"right_status":13,"hp_status":2,"load_stat":0}"""
         const val TELEMETRY = """{"cpu_mhz":90,"dcdc_active":true,"dvdd_mv":1400,"analog_rails_on":false,"audio_pll_enabled":false,"wfi_percent_tenths":998,"wfi_wakeups":50,"jack_adc":202,"uptime_ms":1000}"""
         const val PRESENCE = """{"tier":1,"remaining_ms":120000,"passthrough":false}"""
+        const val AUTH_STATUS = """{"session_paired":false,"paired_slot":null,"hosts":[]}"""
         const val EQ = """{"preamp_centi_db":-300,"bands":[{"kind":"Peak","frequency_hz":1000,"q_milli":1000,"gain_centi_db":300}]}"""
         const val KEYMAP = """{"entries":[{"layer":0,"source":57,"action":{"Key":41}}],"more":false}"""
         const val AUDIO = """{"jack":"Headphones","usb_audio_present":true,"stream":null,"host_volume_centi_db":[0,0],"host_muted":false,

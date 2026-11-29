@@ -334,29 +334,31 @@ mod native {
             if handle.is_null() {
                 return Err(io::Error::new(ErrorKind::NotFound, "libusb-1.0 not found; install libusb or set KUMI_LIBUSB"));
             }
-            let result = unsafe {
-                Ok(Arc::new(Self {
-                    lib: handle,
-                    init: sym(handle, "libusb_init")?,
-                    exit: sym(handle, "libusb_exit")?,
-                    get_device_list: sym(handle, "libusb_get_device_list")?,
-                    free_device_list: sym(handle, "libusb_free_device_list")?,
-                    get_device_descriptor: sym(handle, "libusb_get_device_descriptor")?,
-                    get_bus_number: sym(handle, "libusb_get_bus_number")?,
-                    get_device_address: sym(handle, "libusb_get_device_address")?,
-                    get_device_speed: sym(handle, "libusb_get_device_speed")?,
-                    open: sym(handle, "libusb_open")?,
-                    close: sym(handle, "libusb_close")?,
-                    control_transfer: sym(handle, "libusb_control_transfer")?,
-                    claim_interface: sym(handle, "libusb_claim_interface")?,
-                    release_interface: sym(handle, "libusb_release_interface")?,
-                    bulk_transfer: sym(handle, "libusb_bulk_transfer")?,
-                    #[cfg(not(target_os = "macos"))]
-                    interrupt_transfer: sym(handle, "libusb_interrupt_transfer")?,
-                    error_name: sym(handle, "libusb_error_name")?,
-                    set_auto_detach: sym(handle, "libusb_set_auto_detach_kernel_driver").ok(),
-                }))
-            };
+            let result = (|| -> io::Result<Arc<Self>> {
+                unsafe {
+                    Ok(Arc::new(Self {
+                        lib: handle,
+                        init: sym(handle, "libusb_init")?,
+                        exit: sym(handle, "libusb_exit")?,
+                        get_device_list: sym(handle, "libusb_get_device_list")?,
+                        free_device_list: sym(handle, "libusb_free_device_list")?,
+                        get_device_descriptor: sym(handle, "libusb_get_device_descriptor")?,
+                        get_bus_number: sym(handle, "libusb_get_bus_number")?,
+                        get_device_address: sym(handle, "libusb_get_device_address")?,
+                        get_device_speed: sym(handle, "libusb_get_device_speed")?,
+                        open: sym(handle, "libusb_open")?,
+                        close: sym(handle, "libusb_close")?,
+                        control_transfer: sym(handle, "libusb_control_transfer")?,
+                        claim_interface: sym(handle, "libusb_claim_interface")?,
+                        release_interface: sym(handle, "libusb_release_interface")?,
+                        bulk_transfer: sym(handle, "libusb_bulk_transfer")?,
+                        #[cfg(not(target_os = "macos"))]
+                        interrupt_transfer: sym(handle, "libusb_interrupt_transfer")?,
+                        error_name: sym(handle, "libusb_error_name")?,
+                        set_auto_detach: sym(handle, "libusb_set_auto_detach_kernel_driver").ok(),
+                    }))
+                }
+            })();
             if result.is_err() {
                 unsafe {
                     dlclose(handle);
@@ -767,7 +769,7 @@ mod native {
         type FnHidDeviceClose = unsafe extern "C" fn(IOHIDDeviceRef, u32) -> IOReturn;
         type FnHidDeviceSchedule = unsafe extern "C" fn(IOHIDDeviceRef, CFRunLoopRef, CFStringRef);
         type FnHidDeviceUnschedule = unsafe extern "C" fn(IOHIDDeviceRef, CFRunLoopRef, CFStringRef);
-        type FnHidDeviceRegisterInput = unsafe extern "C" fn(IOHIDDeviceRef, *mut u8, c_long, InputCallback, *mut c_void);
+        type FnHidDeviceRegisterInput = unsafe extern "C" fn(IOHIDDeviceRef, *mut u8, c_long, Option<InputCallback>, *mut c_void);
         type FnHidDeviceSetReport = unsafe extern "C" fn(IOHIDDeviceRef, u32, c_long, *const u8, c_long) -> IOReturn;
 
         struct Api {
@@ -889,17 +891,21 @@ mod native {
                 let pid = i32::from(product);
                 let cf_v_vid = unsafe { (self.cf_number_create)(ptr::null_mut(), K_CF_NUMBER_SINT32, (&raw const vid).cast()) };
                 let cf_v_pid = unsafe { (self.cf_number_create)(ptr::null_mut(), K_CF_NUMBER_SINT32, (&raw const pid).cast()) };
-                let keys = [cf_k_vid, cf_k_pid];
-                let values = [cf_v_vid, cf_v_pid];
-                let dict = unsafe {
-                    (self.cf_dictionary_create)(
-                        ptr::null_mut(),
-                        keys.as_ptr(),
-                        values.as_ptr(),
-                        2,
-                        self.cf_key_callbacks,
-                        self.cf_value_callbacks,
-                    )
+                let dict = if cf_k_vid.is_null() || cf_k_pid.is_null() || cf_v_vid.is_null() || cf_v_pid.is_null() {
+                    ptr::null_mut()
+                } else {
+                    let keys = [cf_k_vid, cf_k_pid];
+                    let values = [cf_v_vid, cf_v_pid];
+                    unsafe {
+                        (self.cf_dictionary_create)(
+                            ptr::null_mut(),
+                            keys.as_ptr(),
+                            values.as_ptr(),
+                            2,
+                            self.cf_key_callbacks,
+                            self.cf_value_callbacks,
+                        )
+                    }
                 };
                 unsafe {
                     if !cf_k_vid.is_null() {
@@ -956,10 +962,13 @@ mod native {
             if context.is_null() || report.is_null() || report_length <= 0 {
                 return;
             }
-            let state = unsafe { &mut *context.cast::<CallbackState>() };
+            let state = context.cast::<CallbackState>();
             let slice = unsafe { std::slice::from_raw_parts(report, report_length as usize) };
-            state.reply = Some(slice.to_vec());
-            unsafe { (state.stop_fn)(state.run_loop) };
+            let (stop_fn, run_loop) = unsafe {
+                (*state).reply = Some(slice.to_vec());
+                ((*state).stop_fn, (*state).run_loop)
+            };
+            unsafe { (stop_fn)(run_loop) };
         }
 
         pub struct HidBrom {
@@ -967,8 +976,8 @@ mod native {
             manager: IOHIDManagerRef,
             device: IOHIDDeviceRef,
             run_loop: CFRunLoopRef,
-            report_buf: Box<[u8; BROM_PACKET]>,
-            state: Box<CallbackState>,
+            report_buf: *mut [u8; BROM_PACKET],
+            state: *mut CallbackState,
         }
 
         impl HidBrom {
@@ -1034,15 +1043,15 @@ mod native {
                     return Err(io::Error::other(format!("IOHIDDeviceOpen failed ({rc:#x})")));
                 }
                 let run_loop = unsafe { (api.cf_run_loop_get_current)() };
-                let mut report_buf = Box::new([0u8; BROM_PACKET]);
-                let mut state = Box::new(CallbackState { reply: None, run_loop, stop_fn: api.cf_run_loop_stop });
+                let report_buf = Box::into_raw(Box::new([0u8; BROM_PACKET]));
+                let state = Box::into_raw(Box::new(CallbackState { reply: None, run_loop, stop_fn: api.cf_run_loop_stop }));
                 unsafe {
                     (api.hid_device_register_input)(
                         matched,
-                        report_buf.as_mut_ptr(),
+                        report_buf.cast::<u8>(),
                         BROM_PACKET as c_long,
-                        on_input_report,
-                        (&raw mut *state).cast(),
+                        Some(on_input_report),
+                        state.cast(),
                     );
                     (api.hid_device_schedule)(matched, run_loop, api.run_loop_default_mode);
                 }
@@ -1055,7 +1064,9 @@ mod native {
                 }
                 let mut request = [0u8; BROM_PACKET];
                 request[..packet.len()].copy_from_slice(packet);
-                self.state.reply = None;
+                unsafe {
+                    (*self.state).reply = None;
+                }
                 let rc = unsafe {
                     (self.api.hid_device_set_report)(
                         self.device,
@@ -1069,7 +1080,10 @@ mod native {
                     return Err(io::Error::other(format!("IOHIDDeviceSetReport failed ({rc:#x})")));
                 }
                 let deadline = Instant::now() + Duration::from_millis(u64::from(brom_reply_timeout_ms(&request)));
-                while self.state.reply.is_none() {
+                loop {
+                    if let Some(reply) = unsafe { (*self.state).reply.take() } {
+                        return Ok(reply);
+                    }
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
                         return Err(io::Error::new(ErrorKind::TimedOut, "no reply from the boot ROM over USB HID"));
@@ -1079,19 +1093,26 @@ mod native {
                         (self.api.cf_run_loop_run_in_mode)(self.api.run_loop_default_mode, slice, 1);
                     }
                 }
-                let _ = self.report_buf.len();
-                Ok(self.state.reply.take().unwrap())
             }
         }
 
         impl Drop for HidBrom {
             fn drop(&mut self) {
                 unsafe {
+                    (self.api.hid_device_register_input)(
+                        self.device,
+                        self.report_buf.cast::<u8>(),
+                        BROM_PACKET as c_long,
+                        None,
+                        ptr::null_mut(),
+                    );
                     (self.api.hid_device_unschedule)(self.device, self.run_loop, self.api.run_loop_default_mode);
                     let _ = (self.api.hid_device_close)(self.device, 0);
                     (self.api.cf_release)(self.device);
                     let _ = (self.api.hid_manager_close)(self.manager, 0);
                     (self.api.cf_release)(self.manager);
+                    drop(Box::from_raw(self.state));
+                    drop(Box::from_raw(self.report_buf));
                 }
             }
         }

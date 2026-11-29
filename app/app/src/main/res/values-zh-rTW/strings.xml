@@ -954,7 +954,7 @@
     <string name="home_search_try">試用快速搜尋</string>
     <string name="home_search_placeholder">搜尋應用程式…</string>
     <string name="home_search_empty">沒有匹配的應用程式</string>
-    <string name="home_search_footer_hint">Enter 開啟 · ↑↓ 選擇 · Esc 關閉</string>
+    <string name="home_search_footer_hint">Enter 開啟 · Shift+Enter 下一個 · ⌫ 關閉</string>
     <string name="ime_tab_snippets">片語</string>
     <string name="kumi_line_out_badge">線路輸出</string>
     <string name="kumi_audio_dac_glitch">音訊輸出出現短暫異常。如果聲音中斷，請重新插拔耳機或重新開始播放。</string>
@@ -1018,5 +1018,18 @@
     <string name="kumi_err_presence_required">請先在保護殼鍵盤上確認：按住 Shift + Backspace 2 秒。</string>
     <string name="kumi_presence_title">請在保護殼鍵盤上確認</string>
     <string name="kumi_presence_tier1_body">請在保護殼鍵盤上按住 Shift + Backspace 2 秒以允許此操作。</string>
-    <string name="kumi_presence_tier2_body">請在保護殼鍵盤上按住 Shift + Backspace 2 秒以進入 BootROM。</string>
+    <string name="kumi_presence_tier2_body">請在保護殼鍵盤上按住 Shift + Backspace 2 秒以確認此安全操作。</string>
+    <string name="kumi_security_title">主機配對與安全</string>
+    <string name="kumi_security_paired">已配對</string>
+    <string name="kumi_security_unpaired">未配對</string>
+    <string name="kumi_security_summary_paired">此手機已加密配對 (OPSP-1)。修改鍵位、巨集與音量限制無需額外步驟。</string>
+    <string name="kumi_security_summary_unpaired">音訊 EQ 與 DSP 可立即使用。配對此手機一次後，即可編輯鍵位、巨集或高輸出限制，無需重複按鍵確認。</string>
+    <string name="kumi_security_pair_action">配對此手機</string>
+    <string name="kumi_security_hosts_count">已配對主機 (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">本機</string>
+    <string name="kumi_security_revoke">撤銷</string>
+    <string name="kumi_security_unpair_all">全部取消配對</string>
+    <string name="kumi_security_unpair_title">取消所有主機配對？</string>
+    <string name="kumi_security_unpair_body">將從保護殼移除所有已配對的手機與電腦。請在保護殼鍵盤上按住 Shift + Backspace 確認。</string>
+    <string name="kumi_security_rotate_serial">輪換 USB 序號</string>
 </resources>

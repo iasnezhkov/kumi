@@ -87,7 +87,10 @@ class KumiBridgeProvider : ContentProvider() {
         }
         val value = extras?.getInt(EXTRA_VALUE, -1) ?: -1
         val liveSession = SnapLiveMirror.activeSession()
-        if (liveSession != null && liveSession.isLiveConnected) {
+        if (liveSession != null) {
+            if (!liveSession.isLiveConnected) {
+                return resultBundle(false, "session_busy")
+            }
             val ok = liveSession.enqueueBridgeCommand(method, value)
             return resultBundle(ok, if (ok) null else "unsupported_command")
         }

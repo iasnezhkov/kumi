@@ -100,8 +100,9 @@ class PinyinDict(
             for (i in MAGIC.indices) require(data[i] == MAGIC[i]) { "invalid pinyin dictionary magic" }
             val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             val count = buf.getInt(8)
-            val tableEnd = 12 + count * 11
-            require(count >= 0 && tableEnd <= data.size) { "corrupt pinyin dictionary" }
+            val tableEndLong = 12L + count.toLong() * 11L
+            require(count >= 0 && tableEndLong <= data.size.toLong()) { "corrupt pinyin dictionary" }
+            val tableEnd = tableEndLong.toInt()
             val kOff = IntArray(count)
             val kLen = ByteArray(count)
             val tOff = IntArray(count)
@@ -115,8 +116,8 @@ class PinyinDict(
                 val to = buf.getInt(base + 5)
                 val tl = data[base + 9]
                 val rk = data[base + 10]
-                require(ko >= 0 && ko + (kl.toInt() and 0xFF) <= poolSize) { "corrupt pinyin key" }
-                require(to >= 0 && to + (tl.toInt() and 0xFF) <= poolSize) { "corrupt pinyin text" }
+                require(ko >= 0 && ko.toLong() + (kl.toInt() and 0xFF).toLong() <= poolSize.toLong()) { "corrupt pinyin key" }
+                require(to >= 0 && to.toLong() + (tl.toInt() and 0xFF).toLong() <= poolSize.toLong()) { "corrupt pinyin text" }
                 kOff[i] = ko
                 kLen[i] = kl
                 tOff[i] = to

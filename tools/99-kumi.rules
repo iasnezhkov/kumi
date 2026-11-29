@@ -3,3 +3,4 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", MODE="0660", 
 SUBSYSTEM=="usb", ATTR{idVendor}=="0666", ATTR{idProduct}=="0888", GROUP="kumi-flash", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0666", ATTRS{idProduct}=="0888", GROUP="kumi-flash", MODE="0660"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0661", ATTRS{idProduct}=="0881", GROUP="kumi-flash", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0661", ATTRS{idProduct}=="0882", GROUP="kumi-flash", MODE="0660"

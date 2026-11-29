@@ -137,6 +137,11 @@ struct Firmware {
     uptime_ms: u32,
     unlocked: bool,
     active_eq: Option<u8>,
+    auth_slot: Option<u8>,
+    auth_challenge: Option<[u8; 32]>,
+    entropy_pool: [u8; 32],
+    entropy_counter: u32,
+    serial_salt: u64,
 }
 
 impl Provider for Firmware {
@@ -152,7 +157,7 @@ impl Provider for Firmware {
             build: String::try_from("simulated").unwrap_or_default(),
             chip_id: kumi_buxx::EXPECTED_CHIP,
             flash_jedec: [0xC8, 0x65, 0x16],
-            serial: Some(*b"SIMCASE1"),
+            serial: Some(if self.serial_salt == 0 { *b"SIMCASE1" } else { self.serial_salt.to_le_bytes() }),
             running_from_ram: self.info.is_none(),
             capabilities: (Capabilities::AUDIO_OUT
                 | Capabilities::DSD
@@ -233,6 +238,83 @@ impl Provider for Firmware {
 
     fn presence(&mut self) -> PresenceStatus {
         PresenceStatus { tier: 1, remaining_ms: 120_000, passthrough: false }
+    }
+
+    fn auth_status(&mut self, controls: &Controls) -> AuthStatus {
+        let mut hosts = heapless::Vec::new();
+        for (idx, host) in controls.paired_hosts().iter().enumerate() {
+            let _ = hosts.push(PairedHostInfo {
+                slot: idx as u8,
+                fingerprint: kumi_boot_core::pubkey_fingerprint(&host.pubkey),
+                label: host.label.clone(),
+            });
+        }
+        AuthStatus { session_paired: self.auth_slot.is_some(), paired_slot: self.auth_slot, hosts }
+    }
+
+    fn auth_pair(&mut self, controls: &mut Controls, request: PairHostRequest) -> SlotIndexResult {
+        if !kumi_boot_core::valid_verifying_key(&request.pubkey) {
+            return Err(CaseError::InvalidArgument);
+        }
+        let slot = controls.pair_host(request.pubkey, request.label)?;
+        self.auth_slot = Some(slot);
+        self.auth_challenge = None;
+        Ok(slot)
+    }
+
+    fn auth_challenge(&mut self) -> AuthChallengeResult {
+        self.entropy_counter = self.entropy_counter.wrapping_add(1);
+        let nonce = kumi_boot_core::mix_entropy(&mut self.entropy_pool, &[self.entropy_counter, self.uptime_ms]);
+        self.auth_challenge = Some(nonce);
+        Ok(AuthChallenge { nonce })
+    }
+
+    fn auth_verify(&mut self, controls: &Controls, request: AuthVerifyRequest) -> SlotIndexResult {
+        let Some(nonce) = self.auth_challenge.take() else {
+            self.auth_slot = None;
+            return Err(CaseError::PresenceRequired);
+        };
+        let sig = request.signature_bytes();
+        for (idx, host) in controls.paired_hosts().iter().enumerate() {
+            if kumi_boot_core::verify_auth_challenge(&host.pubkey, &nonce, &sig) {
+                let slot = idx as u8;
+                self.auth_slot = Some(slot);
+                return Ok(slot);
+            }
+        }
+        self.auth_slot = None;
+        Err(CaseError::PresenceRequired)
+    }
+
+    fn auth_revoke(&mut self, controls: &mut Controls, slot: u8) -> Ack {
+        controls.revoke_host(slot)?;
+        if let Some(current) = self.auth_slot {
+            if current == slot {
+                self.auth_slot = None;
+            } else if current > slot {
+                self.auth_slot = Some(current - 1);
+            }
+        }
+        Ok(())
+    }
+
+    fn auth_unpair(&mut self, controls: &mut Controls) -> Ack {
+        controls.unpair_all()?;
+        self.auth_slot = None;
+        self.auth_challenge = None;
+        Ok(())
+    }
+
+    fn rotate_serial(&mut self, controls: &mut Controls) -> SerialResult {
+        self.entropy_counter = self.entropy_counter.wrapping_add(1);
+        let bytes = kumi_boot_core::mix_entropy(&mut self.entropy_pool, &[self.entropy_counter, self.uptime_ms]);
+        let mut salt = u64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if salt == 0 || salt == controls.serial_salt() {
+            salt = salt.wrapping_add(1).max(1);
+        }
+        controls.set_serial_salt(salt);
+        self.serial_salt = salt;
+        Ok(Some(salt.to_le_bytes()))
     }
 
     fn measure_impedance(&mut self) -> ImpedanceResult {
@@ -379,6 +461,7 @@ impl Sim {
     fn start(&mut self, info: Option<BootInfo>) {
         let mut storage = Storage::open(RamFlash(std::mem::take(&mut self.brom.flash), None), info);
         let settings = storage.load_settings();
+        let serial_salt = settings.serial_salt;
         let firmware = Firmware {
             storage,
             info,
@@ -387,6 +470,11 @@ impl Sim {
             uptime_ms: 0,
             unlocked: false,
             active_eq: settings.active_eq,
+            auth_slot: None,
+            auth_challenge: None,
+            entropy_pool: [0u8; 32],
+            entropy_counter: 0,
+            serial_salt,
         };
         self.running = Some(Box::new(Running { controls: Controls::new(settings), firmware }));
         self.mode = Mode::Kumi;

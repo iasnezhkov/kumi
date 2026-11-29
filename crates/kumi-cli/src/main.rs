@@ -7,17 +7,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ed25519_dalek::{Signer, SigningKey};
 use emulator::ChildLink;
+use kumi_boot_core::{AUTH_DOMAIN, pubkey_fingerprint};
 use kumi_client::bridge::BridgeLink;
 use kumi_client::events::Event;
 use kumi_client::usb::{UsbLink, device_mode, parse_selector, speed_name};
 use kumi_client::wire::{FrameError, FrameLink, FrameTransport};
 use kumi_client::{Client, ClientError};
 use kumi_icd::{
-    COMBO_SLOTS, CaseError, CaseHotkey, ComboSlotUpdate, CrashReason, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke,
-    DevUnlock, DevUnlockRequest, EventMask, FaultKind, I2cRequest, KeyAction, KeyCombo, KeyConfig, KeymapEntry, MACRO_MAX_STEPS,
-    MACRO_SLOTS, MAX_UNLOCK_SECONDS, MacroProgram, MacroSlotUpdate, MacroStep, MouseAction, PeekRequest, PokeRequest,
-    RebootTarget, WORD_BLOCK,
+    AuthVerifyRequest, COMBO_SLOTS, CaseError, CaseHotkey, ComboSlotUpdate, CrashReason, DevFault, DevFlashTest, DevI2c, DevPeek,
+    DevPoke, DevUnlock, DevUnlockRequest, EventMask, FaultKind, HOST_LABEL_LEN, I2cRequest, KeyAction, KeyCombo, KeyConfig,
+    KeymapEntry, MACRO_MAX_STEPS, MACRO_SLOTS, MAX_PAIRED_HOSTS, MAX_UNLOCK_SECONDS, MacroProgram, MacroSlotUpdate, MacroStep,
+    MouseAction, OutputSettings, PairHostRequest, PeekRequest, PokeRequest, RebootTarget, WORD_BLOCK,
 };
 use serde_json::{Value, json};
 
@@ -25,6 +27,9 @@ const USAGE: &str =
     "usage: kumi (--usb [--usb-device BUS:ADDR] | --emulator CONFIG [--server PATH] | --adb SERIAL --helper PATH --usb-path PATH [--deadline SECONDS]) COMMAND
 commands:
   info | ping | status | diagnostics | telemetry | meters | slots | keys [LAYER] | save | confirm
+  auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair
+                      manage OPSP-1 paired hosts (Ed25519 challenge-response; pair/unpair need LShift+Backspace 2 s)
+  serial rotate       rotate the per-case USB iSerialNumber privacy salt (requires paired host)
   list                with --usb: list attached Kumi (1209:0001), boot ROM (0666:0888) and stock (0661:0881) USB devices
   keys set LAYER SOURCE ACTION
                       remap one key: ACTION is key:USAGE, mods:MASK, combo:USAGE+MASK, consumer:CODE,
@@ -164,6 +169,9 @@ fn case_failure(path: &str, error: CallError) -> Failure {
         ClientError::Case(CaseError::NotUnlocked) => {
             refused(format!("{path}: developer mode is locked; run `kumi dev unlock SECONDS` first"))
         }
+        ClientError::Case(CaseError::PresenceRequired) => refused(format!(
+            "{path}: physical confirmation or paired host required; hold LShift+Backspace for 2 s on the case and run `kumi auth pair`"
+        )),
         ClientError::Transport(FrameError::Wire(wire)) if format!("{wire:?}") == "UnknownKey" => {
             refused(format!("{path}: this firmware does not serve the endpoint"))
         }
@@ -204,13 +212,57 @@ fn writes_after_settling(client: &mut Connection, entry: KeymapEntry) -> Result<
     Err("emulated time did not advance past the autosave delay".into())
 }
 
+fn writes_after_settling_output(client: &mut Connection, output: OutputSettings) -> Result<u64, String> {
+    let before = flash_writes(client)?;
+    checked(client.set_output(output))?;
+    let start = checked(client.diagnostics())?.uptime_ms;
+    for _ in 0..8 {
+        emulator_command(client, json!({"op":"idle", "ms": 500}))?;
+        if checked(client.diagnostics())?.uptime_ms.wrapping_sub(start) > 3_000 {
+            return Ok(flash_writes(client)? - before);
+        }
+    }
+    Err("emulated time did not advance past the autosave delay".into())
+}
+
+fn sign_challenge(key: &SigningKey, nonce: &[u8; 32]) -> AuthVerifyRequest {
+    let mut msg = [0u8; 45];
+    msg[..AUTH_DOMAIN.len()].copy_from_slice(AUTH_DOMAIN);
+    msg[AUTH_DOMAIN.len()..].copy_from_slice(nonce);
+    AuthVerifyRequest::from_signature_bytes(key.sign(&msg).to_bytes())
+}
+
+fn authenticate_with_key(client: &mut Connection, key: &SigningKey) -> Result<u8, CallError> {
+    let challenge = client.auth_challenge()?;
+    client.auth_verify(sign_challenge(key, &challenge.nonce))
+}
+
+fn emulate_tier2_chord(client: &mut Connection) -> Result<(), String> {
+    emulator_command(client, json!({"op":"uart", "hex":"4b01640b0402002a00000000003000"}))?;
+    emulator_command(client, json!({"op":"idle", "ms": 3500}))?;
+    emulator_command(client, json!({"op":"uart", "hex":"4b01640b0400000000000000000400"}))?;
+    let presence = checked(client.presence())?;
+    if presence.tier < 2 {
+        return Err(format!("emulated physical presence chord did not grant tier 2: {presence:?}"));
+    }
+    Ok(())
+}
+
 fn exercise(client: &mut Connection, image: &Path) -> Result<Value, String> {
     let before = checked(client.device_info())?;
     checked(client.confirm_boot())?;
+    let host_key = SigningKey::from_bytes(&[0x4B; 32]);
+    emulate_tier2_chord(client)?;
+    let pair_req = PairHostRequest {
+        pubkey: host_key.verifying_key().to_bytes(),
+        label: heapless::String::try_from("exercise").unwrap_or_default(),
+    };
+    checked(client.auth_pair(pair_req))?;
     let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) };
     checked(client.set_key(entry))?;
     checked(client.save_settings())?;
     checked(client.reboot(RebootTarget::Normal))?;
+    checked(authenticate_with_key(client, &host_key))?;
     let saved = checked(client.keymap_all(0))?;
     if !saved.contains(&entry) {
         return Err("settings were lost across reboot".into());
@@ -229,14 +281,17 @@ fn exercise(client: &mut Connection, image: &Path) -> Result<Value, String> {
         return Err("updated slot was not selected".into());
     }
     checked(client.confirm_boot())?;
-    checked(client.reboot(RebootTarget::OtherSlot))?;
-    let restored = checked(client.device_info())?;
-    if restored.firmware != before.firmware {
-        return Err("rollback did not select the previous image".into());
+    match client.reboot(RebootTarget::OtherSlot) {
+        Err(kumi_client::ClientError::Case(CaseError::VerifyFailed)) => {}
+        other => return Err(format!("anti-rollback did not block OtherSlot downgrade: {other:?}")),
+    }
+    let after = checked(client.device_info())?;
+    if after.firmware != updated.firmware {
+        return Err("confirmed firmware changed after refused rollback".into());
     }
     let report = emulator_command(client, json!({"op":"report"}))?;
     Ok(
-        json!({"before":before,"saved":saved,"events":events,"installed":installed,"trial":trial,"updated":updated,"restored":restored,"report":report}),
+        json!({"before":before,"saved":saved,"events":events,"installed":installed,"trial":trial,"updated":updated,"after":after,"report":report}),
     )
 }
 
@@ -282,7 +337,9 @@ fn exercise_recovery(client: &mut Connection) -> Result<Value, String> {
             return Err(format!("invalid recovery state with RAM {}: {diagnostics:?}", model["retention"]));
         }
         if safe_mode && reports.iter().all(|report: &kumi_icd::Diagnostics| !report.safe_mode) {
-            let written = writes_after_settling(client, KeymapEntry { layer: 0, source: 7, action: KeyAction::Key(8) })?;
+            let mut next = checked(client.output())?;
+            next.volume_limit_centi_db = -300;
+            let written = writes_after_settling_output(client, next)?;
             if written != 0 {
                 return Err(format!("safe mode saved settings on its own ({written} flash writes)"));
             }
@@ -290,8 +347,18 @@ fn exercise_recovery(client: &mut Connection) -> Result<Value, String> {
         reports.push(diagnostics);
     }
     let final_state = emulator_command(client, json!({"op":"fault", "kind":"illegal"}))?;
-    if final_state["mode"] != "bootrom" {
-        return Err("five starts without reaching the health point did not enter boot ROM".into());
+    if retained {
+        if final_state["mode"] != "bootrom" {
+            return Err("five crashed starts without reaching the health point did not enter boot ROM".into());
+        }
+    } else {
+        if final_state["mode"] != "runtime" {
+            return Err("clean power-cycles without crash evidence must stay in signed safe mode".into());
+        }
+        let diagnostics = checked(client.diagnostics())?;
+        if !diagnostics.safe_mode {
+            return Err(format!("expected safe mode after repeated clean resets: {diagnostics:?}"));
+        }
     }
     let report = emulator_command(client, json!({"op":"report"}))?;
     Ok(json!({"diagnostics": reports, "report": report}))
@@ -803,6 +870,138 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(Options { transport, command })
 }
 
+fn host_key_path() -> Result<PathBuf, Failure> {
+    if let Ok(path) = std::env::var("KUMI_HOST_KEY")
+        && !path.is_empty()
+    {
+        return Ok(PathBuf::from(path));
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Ok(PathBuf::from(xdg).join("kumi").join("host.key"));
+    }
+    let home = std::env::var("HOME").map_err(|_| Failure::from("HOME is not set; set KUMI_HOST_KEY"))?;
+    Ok(PathBuf::from(home).join(".config").join("kumi").join("host.key"))
+}
+
+fn parse_seed_hex(raw: &str) -> Option<[u8; 32]> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 64 {
+        return None;
+    }
+    let mut seed = [0u8; 32];
+    for (i, slot) in seed.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&trimmed[2 * i..2 * i + 2], 16).ok()?;
+    }
+    if seed.iter().all(|&b| b == 0) { None } else { Some(seed) }
+}
+
+fn load_host_key() -> Option<SigningKey> {
+    let path = host_key_path().ok()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    parse_seed_hex(&raw).map(|seed| SigningKey::from_bytes(&seed))
+}
+
+fn load_or_create_host_key() -> Result<SigningKey, Failure> {
+    let path = host_key_path()?;
+    if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| Failure::from(format!("read {}: {e}", path.display())))?;
+        let seed = parse_seed_hex(&raw).ok_or_else(|| Failure::from(format!("invalid host key in {}", path.display())))?;
+        return Ok(SigningKey::from_bytes(&seed));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| Failure::from(format!("mkdir {}: {e}", parent.display())))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let mut seed = [0u8; 32];
+    {
+        use std::io::Read;
+        let mut urandom = std::fs::File::open("/dev/urandom").map_err(|e| Failure::from(format!("/dev/urandom: {e}")))?;
+        urandom.read_exact(&mut seed).map_err(|e| Failure::from(format!("/dev/urandom: {e}")))?;
+    }
+    let text = format!("{}\n", hex(&seed));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| Failure::from(format!("create {}: {e}", path.display())))?;
+        file.write_all(text.as_bytes()).map_err(|e| Failure::from(format!("write {}: {e}", path.display())))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, text).map_err(|e| Failure::from(format!("write {}: {e}", path.display())))?;
+    }
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+fn maybe_authenticate(client: &mut Connection) {
+    let Some(key) = load_host_key() else {
+        return;
+    };
+    let _ = authenticate_with_key(client, &key);
+}
+
+fn auth_command(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    match args.first().map(String::as_str) {
+        Some("status") => {
+            maybe_authenticate(client);
+            let status = client.auth_status().map_err(|e| case_failure("auth/status", e))?;
+            let local_fp = load_host_key().map(|k| hex(&pubkey_fingerprint(&k.verifying_key().to_bytes())));
+            let hosts: Vec<Value> = status
+                .hosts
+                .iter()
+                .map(|h| json!({ "slot": h.slot, "fingerprint": hex(&h.fingerprint), "label": h.label.as_str() }))
+                .collect();
+            Ok(json!({
+                "session_paired": status.session_paired,
+                "paired_slot": status.paired_slot,
+                "local_fingerprint": local_fp,
+                "hosts": hosts,
+            }))
+        }
+        Some("pair") => {
+            let key = load_or_create_host_key()?;
+            let pubkey = key.verifying_key().to_bytes();
+            let raw_label = args.get(1).map(String::as_str).unwrap_or("kumi-cli");
+            if raw_label.len() > HOST_LABEL_LEN {
+                return Err(Failure { code: 2, message: format!("label must be at most {HOST_LABEL_LEN} ASCII bytes") });
+            }
+            let label = heapless::String::try_from(raw_label)
+                .map_err(|_| Failure { code: 2, message: format!("label must be at most {HOST_LABEL_LEN} bytes") })?;
+            let req = PairHostRequest { pubkey, label };
+            if !req.is_valid() {
+                return Err(Failure { code: 2, message: "label contains invalid control characters".into() });
+            }
+            let slot = client.auth_pair(req).map_err(|e| case_failure("auth/pair", e))?;
+            Ok(json!({ "slot": slot, "fingerprint": hex(&pubkey_fingerprint(&pubkey)), "label": raw_label }))
+        }
+        Some("revoke") => {
+            maybe_authenticate(client);
+            let slot = small(args.get(1).map(String::as_str), "paired host slot")?;
+            if usize::from(slot) >= MAX_PAIRED_HOSTS {
+                return Err(Failure { code: 2, message: format!("slot must be 0..{}", MAX_PAIRED_HOSTS - 1) });
+            }
+            client.auth_revoke(slot).map_err(|e| case_failure("auth/revoke", e))?;
+            Ok(json!({ "revoked": slot }))
+        }
+        Some("unpair") => {
+            client.auth_unpair().map_err(|e| case_failure("auth/unpair", e))?;
+            Ok(json!({ "unpaired": true }))
+        }
+        _ => Err(Failure { code: 2, message: "auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair".into() }),
+    }
+}
+
 fn connect(transport: &Transport) -> Result<Link, String> {
     match transport {
         Transport::Emulator { config, server } => Ok(Link::Emulator(checked(ChildLink::spawn(config, server.as_deref()))?)),
@@ -850,8 +1049,20 @@ fn run(args: &[String]) -> Result<Value, Failure> {
         };
     }
     let mut client = Client::new(FrameTransport::new(connect(&options.transport)?));
+    let cmd = options.command[0].as_str();
+    if !matches!(cmd, "auth" | "exercise" | "exercise-recovery" | "ping" | "info") {
+        maybe_authenticate(&mut client);
+    }
     let argument = |index: usize| options.command.get(index).cloned();
-    match options.command[0].as_str() {
+    match cmd {
+        "auth" => auth_command(&mut client, &options.command[1..]),
+        "serial" => match argument(1).as_deref() {
+            Some("rotate") => {
+                let serial = client.rotate_serial().map_err(|e| case_failure("device/rotate-serial", e))?;
+                Ok(json!({ "serial": serial.map(|b| hex(&b)) }))
+            }
+            _ => Err(Failure { code: 2, message: "serial rotate".into() }),
+        },
         "info" => Ok(json!(checked(client.device_info())?)),
         "ping" => Ok(json!(checked(client.ping(0x4b55_4d49))?)),
         "status" => Ok(json!({

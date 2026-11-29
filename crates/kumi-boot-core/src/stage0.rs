@@ -226,6 +226,16 @@ fn disarm<F: NorFlash>(flash: &mut F) -> bool {
 
 impl Stage0<'_> {
     pub fn run<F: NorFlash, M: Memory, D: DiagRam>(&self, flash: F, memory: &mut M, diag: &mut D) -> (Outcome, Report, F) {
+        self.run_with_reset(flash, memory, diag, false)
+    }
+
+    pub fn run_with_reset<F: NorFlash, M: Memory, D: DiagRam>(
+        &self,
+        flash: F,
+        memory: &mut M,
+        diag: &mut D,
+        watchdog_reset: bool,
+    ) -> (Outcome, Report, F) {
         let entry_area = diag.current();
         let previous = kumi_diag::read(&entry_area);
         let ram_crashes = kumi_diag::consecutive_crashes(&entry_area);
@@ -269,22 +279,28 @@ impl Stage0<'_> {
             }
             Some(key) => {
                 let dry_run = self.dry_run;
-                let (decision, after) = policy::decide(&before, |slot| {
-                    let checked = verify_header(&mut flash, slot, key)
-                        .ok()
-                        .filter(|(header, _)| Self::image_allowed(header))
-                        .filter(|(header, raw)| load(&mut flash, (!dry_run).then_some(&mut *memory), slot, header, raw));
-                    match checked {
-                        Some((header, raw)) => {
-                            checks[slot.index()] = SlotCheck::Valid { generation: header.generation };
-                            raws[slot.index()] = Some((header, raw));
-                            loaded = (!dry_run).then_some(slot);
-                            Some(header.generation)
-                        }
-                        None => {
-                            checks[slot.index()] = SlotCheck::Invalid;
-                            None
-                        }
+                let crashed = report.previous_boot_crashed || ram_crashes > 0 || watchdog_reset;
+                let confirmed_floor = policy::min_confirmed_generation(&before);
+                let (decision, after) = policy::decide_with_crash(&before, crashed, |slot| {
+                    let record = before.slot(slot);
+                    let crash_halt = slot == before.preferred
+                        && record.status == SlotStatus::Confirmed
+                        && before.unhealthy_starts >= policy::BOOTROM_AFTER
+                        && crashed;
+                    let load_ram = !(dry_run || crash_halt);
+                    let min_gen = confirmed_floor.max(record.generation);
+                    if let Ok((header, raw)) = verify_header(&mut flash, slot, key)
+                        && Self::image_allowed(&header)
+                        && header.generation >= min_gen
+                        && load(&mut flash, load_ram.then_some(&mut *memory), slot, &header, &raw)
+                    {
+                        checks[slot.index()] = SlotCheck::Valid { generation: header.generation };
+                        raws[slot.index()] = Some((header, raw));
+                        loaded = load_ram.then_some(slot);
+                        Some(header.generation)
+                    } else {
+                        checks[slot.index()] = SlotCheck::Invalid;
+                        None
                     }
                 });
                 let target = match decision {

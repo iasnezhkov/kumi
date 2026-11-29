@@ -144,7 +144,11 @@ class QuickSearchOverlayController(
                 return true
             }
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                if (event.repeatCount == 0) launchAt(selectedIndex)
+                if (event.isShiftPressed) {
+                    moveSelection(1, wrap = true)
+                } else if (event.repeatCount == 0) {
+                    launchAt(selectedIndex)
+                }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -178,18 +182,30 @@ class QuickSearchOverlayController(
                 return true
             }
         }
-        if ((event.isAltPressed || event.isCtrlPressed) && !event.isMetaPressed && event.repeatCount == 0) {
-            val quickIdx = when (code) {
-                KeyEvent.KEYCODE_1 -> 0
-                KeyEvent.KEYCODE_2 -> 1
-                KeyEvent.KEYCODE_3 -> 2
-                KeyEvent.KEYCODE_4 -> 3
-                KeyEvent.KEYCODE_5 -> 4
-                else -> -1
+        if ((event.isAltPressed || event.isCtrlPressed) && !event.isMetaPressed) {
+            when (code) {
+                KeyEvent.KEYCODE_G -> {
+                    moveSelection(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_B -> {
+                    moveSelection(1)
+                    return true
+                }
             }
-            if (quickIdx >= 0) {
-                launchAt(quickIdx)
-                return true
+            if (event.repeatCount == 0) {
+                val quickIdx = when (code) {
+                    KeyEvent.KEYCODE_1 -> 0
+                    KeyEvent.KEYCODE_2 -> 1
+                    KeyEvent.KEYCODE_3 -> 2
+                    KeyEvent.KEYCODE_4 -> 3
+                    KeyEvent.KEYCODE_5 -> 4
+                    else -> -1
+                }
+                if (quickIdx >= 0) {
+                    launchAt(quickIdx)
+                    return true
+                }
             }
         }
         if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return true
@@ -205,10 +221,14 @@ class QuickSearchOverlayController(
     private fun currentMatches(): List<LaunchableApp> =
         QuickLauncher.searchApps(allApps, queryValue.text, recentPackages)
 
-    private fun moveSelection(delta: Int) {
+    private fun moveSelection(delta: Int, wrap: Boolean = false) {
         val matches = currentMatches()
         if (matches.isEmpty()) return
-        selectedIndex = (selectedIndex + delta).coerceIn(0, matches.lastIndex)
+        selectedIndex = if (wrap) {
+            Math.floorMod(selectedIndex + delta, matches.size)
+        } else {
+            (selectedIndex + delta).coerceIn(0, matches.lastIndex)
+        }
     }
 
     private fun launchAt(index: Int): Boolean {

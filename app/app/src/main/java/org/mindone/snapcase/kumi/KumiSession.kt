@@ -54,6 +54,8 @@ data class KumiState(
     val errorBridgeKind: String? = null,
     val permissionDenied: Boolean = false,
     val presencePrompt: PresencePrompt? = null,
+    val authStatus: AuthStatus? = null,
+    val localHostFingerprint: String? = null,
     val unlockedUntil: Long = 0,
     val peek: WordBlock? = null,
     val developer: DeveloperResult? = null,
@@ -79,6 +81,9 @@ class KumiSession(
     private val flowBusy: () -> Boolean,
     private val onConnected: suspend () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
+    private val hostKey: HostKeyProvider? = null,
+    private val hostLabel: String = DEFAULT_HOST_LABEL,
+    private val onSerialRotated: suspend (String, String) -> Unit = { _, _ -> },
 ) : KumiAccess {
     private val _kind = MutableStateFlow(CaseKind.NONE)
     val kind: StateFlow<CaseKind> = _kind.asStateFlow()
@@ -138,14 +143,22 @@ class KumiSession(
         }
     }
 
-    fun setKeyEventsSubscribed(enabled: Boolean): Job = scope.launch(dispatcher) {
+    fun setKeyEventsSubscribed(enabled: Boolean, allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
+        if (!enabled) {
+            dismissPresencePrompt()
+            _state.update { it.copy(keyEvents = emptyList()) }
+        }
         val c = client ?: return@launch
         val mask = EventMask(keys = enabled, log = true, audio = false, uart = false)
         val result = runCatching { c.subscribe(mask) }
         result.onSuccess { granted -> _state.update { it.copy(events = granted) } }
         result.onFailure { error ->
             if (enabled && error is CaseErrorException && error.error == CaseError.PresenceRequired) {
-                requestPresence(1) { setKeyEventsSubscribed(true) }
+                if (allowReauth && trySilentReauth(c)) {
+                    setKeyEventsSubscribed(true, allowReauth = false)
+                } else {
+                    requestPresence(1) { setKeyEventsSubscribed(true, allowReauth = false) }
+                }
             }
         }
     }
@@ -213,6 +226,135 @@ class KumiSession(
         client()?.let { loadAll(it) }
     }
 
+    override suspend fun ensureAuthenticated() {
+        val c = client() ?: return
+        val status = authenticateSession(c)
+        if (status != null) {
+            _state.update { it.copy(authStatus = status, localHostFingerprint = hostKey?.identity()?.fingerprint) }
+        }
+    }
+
+    override suspend fun awaitPresence(tier: Int): Boolean {
+        presenceJob?.cancel()
+        presenceJob = null
+        _state.update { it.copy(loading = false, error = null, errorKind = null, errorBridgeKind = null, presencePrompt = PresencePrompt(tier)) }
+        try {
+            repeat(PRESENCE_POLL_ATTEMPTS) {
+                delay(PRESENCE_POLL_MS)
+                if (_state.value.presencePrompt == null) return false
+                val c = client ?: return false
+                val status = runCatching { c.presence() }.getOrNull()
+                if (status != null && status.tier >= tier) {
+                    return true
+                }
+            }
+            return false
+        } finally {
+            _state.update { it.copy(presencePrompt = null) }
+        }
+    }
+
+    private fun authenticateSession(c: KumiClient): AuthStatus? {
+        val initial = runCatching { c.authStatus() }.getOrNull() ?: return null
+        if (initial.sessionPaired || initial.hosts.isEmpty() || hostKey == null) return initial
+        val challenge = runCatching { c.authChallenge() }.getOrNull() ?: return initial
+        val signature = hostKey.signChallenge(challenge.nonceBytes) ?: return initial
+        if (runCatching { c.authVerify(signature) }.isFailure) return initial
+        return runCatching { c.authStatus() }.getOrNull() ?: initial
+    }
+
+    private fun trySilentReauth(c: KumiClient): Boolean {
+        val status = authenticateSession(c) ?: return false
+        _state.update { it.copy(authStatus = status, localHostFingerprint = hostKey?.identity()?.fingerprint) }
+        return status.sessionPaired
+    }
+
+    fun pairThisPhone(): Job = scope.launch(dispatcher) {
+        val c = client ?: return@launch
+        val provider = hostKey ?: run {
+            fail(IllegalStateException("Host key store is unavailable"))
+            return@launch
+        }
+        val identity = provider.identity() ?: run {
+            fail(IllegalStateException("Unable to derive host pairing key"))
+            return@launch
+        }
+        val label = hostLabel.filter { it.code in 0x20..0x7E }.take(KumiLimits.HOST_LABEL_LEN).ifBlank { DEFAULT_HOST_LABEL }
+        _state.update { it.copy(error = null, errorKind = null, errorBridgeKind = null) }
+        runCatching {
+            c.authPair(identity.pubkey, label)
+            val status = c.authStatus()
+            _state.update { it.copy(authStatus = status, localHostFingerprint = identity.fingerprint) }
+        }.onFailure { error ->
+            if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
+                requestPresence(2) { pairThisPhone() }
+            } else {
+                fail(error)
+            }
+        }
+    }
+
+    fun revokeHost(slot: Int, allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
+        val c = client ?: return@launch
+        _state.update { it.copy(error = null, errorKind = null, errorBridgeKind = null) }
+        runCatching {
+            c.authRevoke(slot)
+            val status = c.authStatus()
+            _state.update { it.copy(authStatus = status) }
+        }.onFailure { error ->
+            if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
+                if (allowReauth && trySilentReauth(c)) {
+                    revokeHost(slot, allowReauth = false)
+                } else {
+                    requestPresence(1) { revokeHost(slot, allowReauth = false) }
+                }
+            } else {
+                fail(error)
+            }
+        }
+    }
+
+    fun unpairAllHosts(): Job = scope.launch(dispatcher) {
+        val c = client ?: return@launch
+        _state.update { it.copy(error = null, errorKind = null, errorBridgeKind = null) }
+        runCatching {
+            c.authUnpair()
+            val status = c.authStatus()
+            _state.update { it.copy(authStatus = status) }
+        }.onFailure { error ->
+            if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
+                requestPresence(2) { unpairAllHosts() }
+            } else {
+                fail(error)
+            }
+        }
+    }
+
+    fun rotateSerial(allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
+        val c = client ?: return@launch
+        val oldSerial = _state.value.device?.serialText
+        _state.update { it.copy(error = null, errorKind = null, errorBridgeKind = null) }
+        runCatching {
+            c.rotateSerial()
+            val device = c.deviceInfo()
+            _state.update { it.copy(device = device) }
+            val newSerial = device.serialText
+            if (!oldSerial.isNullOrBlank() && !newSerial.isNullOrBlank() && oldSerial != newSerial) {
+                onSerialRotated(oldSerial, newSerial)
+            }
+        }.onFailure { error ->
+            if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
+                if (allowReauth && trySilentReauth(c)) {
+                    rotateSerial(allowReauth = false)
+                } else {
+                    requestPresence(1) { rotateSerial(allowReauth = false) }
+                }
+            } else {
+                fail(error)
+            }
+        }
+    }
+
     override fun disconnect() {
         eqJobs.values.forEach { it.cancel() }
         eqJobs.clear()
@@ -277,6 +419,8 @@ class KumiSession(
             if (!KumiClient.speaks(device.protocol)) {
                 throw IllegalStateException("The case speaks protocol ${device.protocol}; this app needs protocol ${KumiClient.PROTOCOL} or newer")
             }
+            val authStatus = authenticateSession(c)
+            val localFingerprint = hostKey?.identity()?.fingerprint
             val caps = device.capabilities
             val readAudio = caps.audioOut || caps.persistentSettings
             val readEq = caps.parametricEq || caps.persistentSettings
@@ -310,6 +454,7 @@ class KumiSession(
                     dacExtras = dacExtras, meters = meters, mic = mic, eqSlots = eq, eqBase = eqBase, toneEq = toneEq,
                     keymap = keymap, keyConfig = keyConfig, mediaGestures = mediaGestures, macros = macros, combos = combos,
                     audio = audio, keyboard = keyboard, diagnostics = diagnostics, telemetry = telemetry, events = events,
+                    authStatus = authStatus, localHostFingerprint = localFingerprint,
                     loading = false,
                 )
             }
@@ -398,7 +543,10 @@ class KumiSession(
         recover: (KumiClient?) -> (KumiState) -> KumiState,
     ) {
         val c = client
-        val error = if (c == null) IllegalStateException("The case is not connected") else runCatching { send(c) }.exceptionOrNull()
+        var error = if (c == null) IllegalStateException("The case is not connected") else runCatching { send(c) }.exceptionOrNull()
+        if (c != null && error is CaseErrorException && error.error == CaseError.PresenceRequired && trySilentReauth(c)) {
+            error = runCatching { send(c) }.exceptionOrNull()
+        }
         if (error != null) {
             _state.update(recover(c))
             SnapLiveMirror.update(_state.value, _kind.value)
@@ -634,7 +782,7 @@ class KumiSession(
         }
     }
 
-    fun applyKeymapPreset(preset: KumiKeymapPreset, replaceExisting: Boolean): Job = scope.launch(dispatcher) {
+    fun applyKeymapPreset(preset: KumiKeymapPreset, replaceExisting: Boolean, allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
         val c = client ?: return@launch
         if (!preset.valid) return@launch
         _state.update { it.copy(loading = true, error = null, errorKind = null) }
@@ -674,7 +822,11 @@ class KumiSession(
             }
         }.onFailure { error ->
             if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
-                requestPresence(1) { applyKeymapPreset(preset, replaceExisting) }
+                if (allowReauth && trySilentReauth(c)) {
+                    applyKeymapPreset(preset, replaceExisting, allowReauth = false)
+                } else {
+                    requestPresence(1) { applyKeymapPreset(preset, replaceExisting, allowReauth = false) }
+                }
             } else {
                 fail(error)
             }
@@ -686,14 +838,18 @@ class KumiSession(
         runCatching { action(c) }.onFailure(::fail)
     }
 
-    fun resetSettings(settingsScope: SettingsScope): Job = scope.launch(dispatcher) {
+    fun resetSettings(settingsScope: SettingsScope, allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
         val c = client ?: return@launch
         runCatching {
             c.resetSettings(settingsScope)
             loadAll(c)
         }.onFailure { error ->
             if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
-                requestPresence(1) { resetSettings(settingsScope) }
+                if (allowReauth && trySilentReauth(c)) {
+                    resetSettings(settingsScope, allowReauth = false)
+                } else {
+                    requestPresence(1) { resetSettings(settingsScope, allowReauth = false) }
+                }
             } else {
                 fail(error)
             }
@@ -751,6 +907,7 @@ class KumiSession(
         private const val PRESENCE_POLL_ATTEMPTS = 180
         private const val KEY_EVENTS = 32
         private const val LOG_LINES = 200
+        private const val DEFAULT_HOST_LABEL = "MindOne"
         private val KEY_ORDER = compareBy<KeymapEntry>({ it.layer }, { it.source })
 
         private fun List<EqProfile?>.replaced(slot: Int, profile: EqProfile?): List<EqProfile?> =

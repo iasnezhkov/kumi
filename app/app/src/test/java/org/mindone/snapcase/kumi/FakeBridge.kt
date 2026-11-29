@@ -21,6 +21,8 @@ open class FakeBridge : KumiBridge {
     override fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String = unexpected("update")
     override fun eqResponse(profile: String, sampleRate: Int, points: Int, lowHz: Double, highHz: Double): String = unexpected("eqResponse")
     override fun eqAutoPreamp(profile: String, sampleRate: Int): String = unexpected("eqAutoPreamp")
+    override fun ed25519PublicKey(seed: ByteArray): String = unexpected("ed25519PublicKey")
+    override fun ed25519SignChallenge(seed: ByteArray, nonce: ByteArray): String = unexpected("ed25519SignChallenge")
 
     private fun unexpected(what: String): Nothing = throw AssertionError("unexpected bridge call: $what")
 }

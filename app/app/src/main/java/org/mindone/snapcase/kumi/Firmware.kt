@@ -104,6 +104,7 @@ data class ReleaseAsset(
     val url: String,
     val size: Long,
     val htmlUrl: String = "",
+    val sha256: String? = null,
 ) {
     val version: KumiVersion? get() = KumiVersion.extractFromFilename(asset) ?: KumiVersion.parse(tag)
     val releaseVersion: ReleaseVersion? get() = ReleaseVersion.fromRelease(version, tag, asset, prerelease)
@@ -135,6 +136,7 @@ data class ReleaseAsset(
                         url = asset.optString("browser_download_url"),
                         size = size,
                         htmlUrl = release.optString("html_url").takeIf { ReleaseHosts.webUrl(it) }.orEmpty(),
+                        sha256 = asset.optString("digest").removePrefix("sha256:").takeIf { Regex("^[0-9a-fA-F]{64}$").matches(it) }?.lowercase(),
                     )
                 }
             }
@@ -154,6 +156,7 @@ data class AppReleaseAsset(
     val url: String,
     val size: Long,
     val htmlUrl: String = "",
+    val sha256: String? = null,
 ) {
     val version: KumiVersion?
         get() = KumiVersion.extractFromFilename(asset)
@@ -188,6 +191,7 @@ data class AppReleaseAsset(
                         url = asset.optString("browser_download_url"),
                         size = size,
                         htmlUrl = release.optString("html_url").takeIf { ReleaseHosts.webUrl(it) }.orEmpty(),
+                        sha256 = asset.optString("digest").removePrefix("sha256:").takeIf { Regex("^[0-9a-fA-F]{64}$").matches(it) }?.lowercase(),
                     )
                 }
             }
@@ -269,8 +273,7 @@ class FirmwareCatalog(
     fun downloadApp(asset: AppReleaseAsset, onProgress: (Float) -> Unit): File {
         val dir = File(cacheDir, APP_UPDATES_DIR).apply { mkdirs() }
         val safe = asset.asset.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val target = File(dir, safe)
-        val partial = File(dir, "$safe.part")
+        val partial = File(dir, "$safe.${System.nanoTime()}.part")
         try {
             fetchToFile(URL(asset.url), AppReleaseAsset.MAX_SIZE, asset.size, partial, onProgress)
             val header = ByteArray(4)
@@ -278,8 +281,24 @@ class FirmwareCatalog(
             if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte() || header[2] != 0x03.toByte() || header[3] != 0x04.toByte()) {
                 throw IllegalStateException("Downloaded file is not a valid APK")
             }
-            if (target.exists()) target.delete()
+            val actualSha = AppUpdateInstaller.sha256Hex(partial)
+            if (!asset.sha256.isNullOrBlank() && !actualSha.equals(asset.sha256, ignoreCase = true)) {
+                throw IllegalStateException("Downloaded APK SHA-256 mismatch")
+            }
+            val stem = safe.removeSuffix(".${AppReleaseAsset.EXTENSION}")
+            val target = File(dir, "$stem-${actualSha.take(12)}.${AppReleaseAsset.EXTENSION}")
+            if (target.exists()) {
+                target.setWritable(true)
+                target.delete()
+            }
             if (!partial.renameTo(target)) throw IllegalStateException("Cannot store ${asset.asset}")
+            target.setReadOnly()
+            dir.listFiles()?.forEach { stale ->
+                if (stale.canonicalFile != target.canonicalFile && (stale.name.endsWith(".apk") || stale.name.endsWith(".part"))) {
+                    stale.setWritable(true)
+                    stale.delete()
+                }
+            }
             return target
         } catch (error: Exception) {
             partial.delete()
@@ -398,7 +417,8 @@ class FirmwareCatalog(
         private const val MAX_REDIRECTS = 5
         private val REPOSITORY = Regex("""^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$""")
 
-        fun isValidRepository(repository: String): Boolean = REPOSITORY.matches(repository)
+        fun isValidRepository(repository: String): Boolean =
+            REPOSITORY.matches(repository) && !repository.endsWith("/.") && !repository.endsWith("/..")
 
         fun newest(packages: List<FirmwarePackage>): FirmwarePackage? =
             packages.maxWithOrNull(

@@ -141,8 +141,9 @@ class SnapDictBinary(
             }
             val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             val count = buf.getInt(8)
-            val tableEnd = 12 + count * 6
-            require(count >= 0 && tableEnd <= data.size) { "corrupt dictionary table" }
+            val tableEndLong = 12L + count.toLong() * 6L
+            require(count >= 0 && tableEndLong <= data.size.toLong()) { "corrupt dictionary table" }
+            val tableEnd = tableEndLong.toInt()
             val offsets = IntArray(count)
             val lengths = ByteArray(count)
             val ranks = ByteArray(count)
@@ -152,7 +153,7 @@ class SnapDictBinary(
                 val off = buf.getInt(base)
                 val len = data[base + 4]
                 val rank = data[base + 5]
-                require(off >= 0 && off + (len.toInt() and 0xFF) <= poolSize) { "corrupt dictionary entry" }
+                require(off >= 0 && off.toLong() + (len.toInt() and 0xFF).toLong() <= poolSize.toLong()) { "corrupt dictionary entry" }
                 offsets[i] = off
                 lengths[i] = len
                 ranks[i] = rank

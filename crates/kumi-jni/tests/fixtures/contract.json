@@ -245,6 +245,136 @@
     "stream": null,
     "usb_audio_present": false
   },
+  "auth_challenge": {
+    "Ok": {
+      "nonce": [
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165,
+        165
+      ]
+    }
+  },
+  "auth_status": {
+    "hosts": [
+      {
+        "fingerprint": [
+          17,
+          34,
+          51,
+          68,
+          85,
+          102,
+          119,
+          136
+        ],
+        "label": "MindOne",
+        "slot": 0
+      }
+    ],
+    "paired_slot": 0,
+    "session_paired": true
+  },
+  "auth_verify_request": {
+    "signature": [
+      [
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18,
+        18
+      ],
+      [
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52,
+        52
+      ]
+    ]
+  },
   "bridge": {
     "bridge": 1,
     "crate": "0.1.0",
@@ -298,6 +428,119 @@
           "path": "log"
         }
       ]
+    },
+    "ed25519_public_key": {
+      "ok": {
+        "fingerprint": "5b41b304dfd6052c",
+        "pubkey": [
+          126,
+          160,
+          227,
+          189,
+          82,
+          226,
+          7,
+          201,
+          211,
+          176,
+          235,
+          166,
+          92,
+          7,
+          4,
+          230,
+          111,
+          202,
+          45,
+          142,
+          22,
+          90,
+          23,
+          82,
+          24,
+          177,
+          116,
+          252,
+          65,
+          96,
+          228,
+          19
+        ]
+      }
+    },
+    "ed25519_sign_challenge": {
+      "ok": {
+        "signature": [
+          [
+            30,
+            38,
+            163,
+            51,
+            241,
+            204,
+            112,
+            176,
+            247,
+            231,
+            249,
+            178,
+            152,
+            125,
+            201,
+            251,
+            191,
+            246,
+            176,
+            79,
+            197,
+            123,
+            31,
+            41,
+            104,
+            152,
+            50,
+            135,
+            26,
+            114,
+            7,
+            241
+          ],
+          [
+            37,
+            85,
+            254,
+            139,
+            138,
+            172,
+            3,
+            215,
+            168,
+            173,
+            207,
+            132,
+            58,
+            235,
+            120,
+            213,
+            146,
+            103,
+            10,
+            178,
+            178,
+            119,
+            135,
+            229,
+            180,
+            28,
+            73,
+            222,
+            252,
+            254,
+            194,
+            15
+          ]
+        ]
+      }
     },
     "eq_auto_preamp": {
       "ok": {
@@ -637,6 +880,13 @@
     "system/diagnostics",
     "system/telemetry",
     "system/presence",
+    "auth/status",
+    "auth/pair",
+    "auth/challenge",
+    "auth/verify",
+    "auth/revoke",
+    "auth/unpair",
+    "device/rotate-serial",
     "events/subscribe",
     "audio/status",
     "audio/output/get",
@@ -1067,6 +1317,30 @@
         "request": "49a572077d992f62",
         "response": "cc60d7caa8664e8c"
       },
+      "auth/challenge": {
+        "request": "5afa2f30dc09b12f",
+        "response": "8c8037ee35b8b283"
+      },
+      "auth/pair": {
+        "request": "c98f92d46a6675ee",
+        "response": "e5ead413a0441037"
+      },
+      "auth/revoke": {
+        "request": "b1c575465d82dac6",
+        "response": "15f9958575992736"
+      },
+      "auth/status": {
+        "request": "df6f7b7204fee8ec",
+        "response": "8697dcd23320d991"
+      },
+      "auth/unpair": {
+        "request": "9c1adb042d2003ac",
+        "response": "aaf5da583cbe323c"
+      },
+      "auth/verify": {
+        "request": "3f41a1c9f3d19d61",
+        "response": "fe349f818fb99a02"
+      },
       "dev/audio": {
         "request": "4e6163d6329b0903",
         "response": "a7447b748e4b79ac"
@@ -1102,6 +1376,10 @@
       "device/info": {
         "request": "3d5a1266f1947c1a",
         "response": "09a94c8e0adea019"
+      },
+      "device/rotate-serial": {
+        "request": "eb597c92ea80394c",
+        "response": "94c200d44979058d"
       },
       "events/subscribe": {
         "request": "b7f6e7c4b648df40",
@@ -1241,6 +1519,7 @@
     "eq_min_q_milli": 100,
     "eq_response_max_points": 2048,
     "eq_slots": 4,
+    "host_label_len": 24,
     "i2c_max_address": 127,
     "key_max_combo_term_ms": 200,
     "key_max_one_shot_ms": 10000,
@@ -1256,6 +1535,7 @@
     "lufs_floor_centi": -7000,
     "macro_max_steps": 16,
     "macro_slots": 8,
+    "max_paired_hosts": 4,
     "max_payload": 512,
     "max_unlock_seconds": 600,
     "media_max_idle_guard_ms": 5000,
@@ -1348,6 +1628,43 @@
     "filter": "SlowPhaseCompensated",
     "volume_limit_centi_db": -300
   },
+  "pair_host_request": {
+    "label": "MindOne",
+    "pubkey": [
+      126,
+      160,
+      227,
+      189,
+      82,
+      226,
+      7,
+      201,
+      211,
+      176,
+      235,
+      166,
+      92,
+      7,
+      4,
+      230,
+      111,
+      202,
+      45,
+      142,
+      22,
+      90,
+      23,
+      82,
+      24,
+      177,
+      116,
+      252,
+      65,
+      96,
+      228,
+      19
+    ]
+  },
   "peek": {
     "address": 1056768,
     "words": 4
@@ -1367,11 +1684,26 @@
     "OtherSlot",
     "BootRom"
   ],
+  "serial_result": {
+    "Ok": [
+      83,
+      78,
+      48,
+      48,
+      48,
+      48,
+      48,
+      50
+    ]
+  },
   "settings_scopes": [
     "All",
     "Audio",
     "Keymap"
   ],
+  "slot_index_result": {
+    "Ok": 0
+  },
   "slot_names": [
     "A",
     "B"

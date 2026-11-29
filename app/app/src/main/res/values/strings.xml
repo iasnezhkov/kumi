@@ -967,7 +967,7 @@
     <string name="home_search_try">Try quick search</string>
     <string name="home_search_placeholder">Search apps…</string>
     <string name="home_search_empty">No matching apps</string>
-    <string name="home_search_footer_hint">Enter opens · ↑↓ select · Esc closes</string>
+    <string name="home_search_footer_hint">Enter opens · Shift+Enter next · ⌫ closes</string>
     <string name="ime_subtype_ko" translatable="false">한국어 (Kumi Strip)</string>
     <string name="ime_subtype_zh_cn" translatable="false">简体中文 (Kumi Strip)</string>
     <string name="ime_subtype_zh_tw" translatable="false">繁體中文 (Kumi Strip)</string>
@@ -1034,5 +1034,18 @@
     <string name="kumi_err_presence_required">Confirm on the case keyboard first: hold Shift + Backspace for 2 s.</string>
     <string name="kumi_presence_title">Confirm on case keyboard</string>
     <string name="kumi_presence_tier1_body">Hold Shift + Backspace on the case keyboard for 2 seconds to allow this action.</string>
-    <string name="kumi_presence_tier2_body">Hold Shift + Backspace on the case keyboard for 2 seconds to enter BootROM.</string>
+    <string name="kumi_presence_tier2_body">Hold Shift + Backspace on the case keyboard for 2 seconds to confirm this security action.</string>
+    <string name="kumi_security_title">Host pairing &amp; security</string>
+    <string name="kumi_security_paired">Paired</string>
+    <string name="kumi_security_unpaired">Unpaired</string>
+    <string name="kumi_security_summary_paired">This phone is cryptographically paired (OPSP-1). Keymap, macro, and hearing-limit changes work with zero extra steps.</string>
+    <string name="kumi_security_summary_unpaired">Audio EQ and DSP work immediately. Pair this phone once to edit keymaps, macros, or high-output limits without repeating physical confirmation.</string>
+    <string name="kumi_security_pair_action">Pair this phone</string>
+    <string name="kumi_security_hosts_count">Paired hosts (%1$d/%2$d)</string>
+    <string name="kumi_security_this_phone">this phone</string>
+    <string name="kumi_security_revoke">Revoke</string>
+    <string name="kumi_security_unpair_all">Unpair all</string>
+    <string name="kumi_security_unpair_title">Unpair all hosts?</string>
+    <string name="kumi_security_unpair_body">All paired phones and computers will be removed from the case. Confirm with Shift + Backspace on the case keyboard.</string>
+    <string name="kumi_security_rotate_serial">Rotate USB serial</string>
 </resources>
