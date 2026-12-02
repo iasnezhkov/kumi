@@ -25,6 +25,12 @@ pub enum CaseHotkey {
     CycleHold,
 }
 
+impl CaseHotkey {
+    pub const fn is_v1(self) -> bool {
+        !matches!(self, Self::HwVolumeUp | Self::HwVolumeDown | Self::CycleHold)
+    }
+}
+
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HoldMode {
     #[default]
@@ -118,6 +124,10 @@ impl KeyCombo {
             && self.action != KeyAction::Transparent
             && self.action.is_valid()
     }
+
+    pub const fn is_v1(&self) -> bool {
+        self.action.is_v1()
+    }
 }
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +139,10 @@ pub struct ComboSlotUpdate {
 impl ComboSlotUpdate {
     pub fn is_valid(&self) -> bool {
         self.slot < COMBO_SLOTS && self.combo.is_none_or(|combo| combo.is_valid())
+    }
+
+    pub fn is_v1(&self) -> bool {
+        self.combo.as_ref().is_none_or(KeyCombo::is_v1)
     }
 }
 
@@ -293,11 +307,25 @@ impl KeyAction {
             KeyAction::Macro(slot) => *slot < MACRO_SLOTS,
         }
     }
+
+    pub const fn is_v1(self) -> bool {
+        !matches!(self, Self::CaseControl(hotkey) if !hotkey.is_v1())
+    }
 }
 
 impl KeymapEntry {
     pub fn is_valid(&self) -> bool {
         self.layer < LAYERS && self.action.is_valid()
+    }
+
+    pub const fn is_v1(&self) -> bool {
+        self.action.is_v1()
+    }
+}
+
+impl KeyEvent {
+    pub const fn is_v1(&self) -> bool {
+        self.action.is_v1()
     }
 }
 

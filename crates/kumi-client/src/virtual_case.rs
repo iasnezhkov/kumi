@@ -7,7 +7,8 @@ use kumi_control::Controls;
 use kumi_icd::{
     Ack, AudioCounters, AudioStatus, BYTE_BLOCK, Capabilities, CaseError, CountResult, CrashReason, CrashReport,
     DevUnlockRequest, DeviceInfo, Diagnostics, DiagnosticsResult, EventMask, EventsResult, FaultKind, I2cReply, I2cRequest,
-    I2cResult, Jack, KeyEvent, KeyEventTopic, KeyboardStatus, LogLevel, LogLine, LogTopic, MAX_PAYLOAD, PROTOCOL_VERSION,
+    I2cResult, Jack, KeyEventTopic, KeyEventV2Topic, KeyboardStatus, LogLevel, LogLine, LogTopic, MAX_PAYLOAD,
+    PROTOCOL_VERSION,
     PeekRequest, PokeRequest, RebootTarget, Slot, SlotInfo, SlotState, SlotTable, SystemTelemetry, TelemetryResult, Version,
     WordBlock, WordsResult, frame, stage,
 };
@@ -339,16 +340,21 @@ impl VirtualCase {
         status.caps_word = self.engine.caps_word();
         if self.firmware.keys {
             for event in output.events.iter() {
-                self.topic::<KeyEventTopic, KeyEvent>(event);
+                let key = if event.is_v1() { KeyEventTopic::TOPIC_KEY } else { KeyEventV2Topic::TOPIC_KEY };
+                self.topic_key(key, event);
             }
         }
     }
 
-    fn topic<T: Topic<Message = M>, M: Serialize>(&mut self, message: &M) {
+    fn topic_key<M: Serialize>(&mut self, key: postcard_rpc::Key, message: &M) {
         let mut out = [0u8; frame::MAX_FRAME];
-        if let Some(used) = frame::encode(T::TOPIC_KEY, frame::TOPIC_SEQUENCE, message, &mut out) {
+        if let Some(used) = frame::encode(key, frame::TOPIC_SEQUENCE, message, &mut out) {
             self.outgoing.push_back(out[..used].to_vec());
         }
+    }
+
+    fn topic<T: Topic<Message = M>, M: Serialize>(&mut self, message: &M) {
+        self.topic_key(T::TOPIC_KEY, message);
     }
 
     fn rebuild_keymap(&mut self) {

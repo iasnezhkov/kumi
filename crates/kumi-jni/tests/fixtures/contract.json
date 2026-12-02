@@ -887,6 +887,14 @@
     "subsonic_hz": 20
   },
   "endpoints": [
+    "audio/eq/base/get",
+    "audio/eq/base/set",
+    "audio/eq/get",
+    "audio/eq/set",
+    "keys/map/get",
+    "keys/map/set",
+    "keys/combo/get",
+    "keys/combo/set",
     "postcard-rpc/ping",
     "device/info",
     "system/diagnostics",
@@ -913,13 +921,13 @@
     "audio/spectrum",
     "audio/dsp-extras/get",
     "audio/dsp-extras/set",
-    "audio/eq/base/get",
-    "audio/eq/base/set",
+    "audio/eq/base/v2/get",
+    "audio/eq/base/v2/set",
     "audio/eq/tone/get",
     "audio/eq/tone/set",
     "audio/test-tone",
-    "audio/eq/get",
-    "audio/eq/set",
+    "audio/eq/v2/get",
+    "audio/eq/v2/set",
     "audio/eq/select",
     "audio/mic/get",
     "audio/mic/set",
@@ -930,13 +938,13 @@
     "audio/volume/set",
     "audio/engine/get",
     "audio/engine/set",
-    "keys/map/get",
-    "keys/map/set",
+    "keys/map/v2/get",
+    "keys/map/v2/set",
     "keys/map/clear",
     "keys/macro/get",
     "keys/macro/set",
-    "keys/combo/get",
-    "keys/combo/set",
+    "keys/combo/v2/get",
+    "keys/combo/v2/set",
     "keys/config/get",
     "keys/config/set",
     "keys/media/get",
@@ -1362,22 +1370,30 @@
       },
       "audio/eq/base/get": {
         "request": "7c0b2bbb9ed7777f",
-        "response": "b65da25d4b50f88e"
+        "response": "f90b9e33263622bc"
       },
       "audio/eq/base/set": {
-        "request": "ea1ed645f5000a54",
+        "request": "b531226c96423808",
         "response": "56effc4796a6cdbe"
+      },
+      "audio/eq/base/v2/get": {
+        "request": "b799a1e2fe2f1097",
+        "response": "b14406f8f93ceb14"
+      },
+      "audio/eq/base/v2/set": {
+        "request": "dde3e2359fa61b7a",
+        "response": "a564926a2399fb96"
       },
       "audio/eq/get": {
         "request": "22d9eded2f7a0e5d",
-        "response": "016448384a888ead"
+        "response": "a6a0e63c993b4edb"
       },
       "audio/eq/select": {
         "request": "0b200becceb06458",
         "response": "f41f9be0c6974207"
       },
       "audio/eq/set": {
-        "request": "ddc0c19a248f0664",
+        "request": "fe650bd30068dbee",
         "response": "3ef645f1333fc182"
       },
       "audio/eq/tone/get": {
@@ -1387,6 +1403,14 @@
       "audio/eq/tone/set": {
         "request": "0d5b0df032e1979a",
         "response": "05b660ae1ec444cf"
+      },
+      "audio/eq/v2/get": {
+        "request": "6da8780d36cbaf2b",
+        "response": "aca13ebd7c90df64"
+      },
+      "audio/eq/v2/set": {
+        "request": "c0fc96d0aa9179ba",
+        "response": "6d138b9ee3456841"
       },
       "audio/impedance": {
         "request": "e35293b8ac1c609a",
@@ -1518,11 +1542,19 @@
       },
       "keys/combo/get": {
         "request": "f62e9dd1620d76db",
-        "response": "a1638a4a8e6521b7"
+        "response": "5aa240174ea7804f"
       },
       "keys/combo/set": {
-        "request": "333bd30f47a672b9",
+        "request": "f0e4033b4abb4b70",
         "response": "c2f8ca6bfa8c71ad"
+      },
+      "keys/combo/v2/get": {
+        "request": "198a81c8a95af0af",
+        "response": "8adf97ac2ca2a916"
+      },
+      "keys/combo/v2/set": {
+        "request": "bafd9e70b9c8495f",
+        "response": "f91ba8c5d59c0905"
       },
       "keys/config/get": {
         "request": "0807cc4f5e11c4ff",
@@ -1562,11 +1594,19 @@
       },
       "keys/map/get": {
         "request": "2b9e53fabeb3175f",
-        "response": "b5ef65b3aea69bc6"
+        "response": "546706eed071415d"
       },
       "keys/map/set": {
-        "request": "4350bd5b2206f14f",
+        "request": "a03ca4c46487c421",
         "response": "f29a18f3eac3f765"
+      },
+      "keys/map/v2/get": {
+        "request": "e476dbeae3c41c34",
+        "response": "6ac450af2a2a4629"
+      },
+      "keys/map/v2/set": {
+        "request": "007f928fe3c2ca7d",
+        "response": "898ce006959c1c03"
       },
       "keys/media/get": {
         "request": "76d7de0f751e6718",
@@ -1637,7 +1677,8 @@
     "topics": {
       "audio/status/changed": "0b7c0347e271b7f1",
       "dev/uart/mirror": "4d0d3621b288b0a0",
-      "keys/events": "008618523a86d175",
+      "keys/events": "2b1a766bab313ee4",
+      "keys/events/v2": "adeff0c224cae833",
       "log": "b74a1b4ef5d4dc2b",
       "postcard-rpc/logging": "14c77a72f04987a3",
       "postcard-rpc/schema/data": "c6752c27435c6be7"

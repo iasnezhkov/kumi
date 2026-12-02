@@ -1474,13 +1474,17 @@ async fn requests<'d>(mut input: usb::Endpoint<'d>, shared: &Shared, jedec: [u8;
     }
 }
 
+fn topic_key<M: serde::Serialize + ?Sized>(key: postcard_rpc::Key, value: &M) -> Option<Reply> {
+    let mut bytes = [0; MAX_PAYLOAD + 16];
+    let length = frame::encode(key, frame::TOPIC_SEQUENCE, value, &mut bytes)?;
+    Some(Reply { bytes: heapless::Vec::from_slice(&bytes[..length]).ok()?, reboot: None, fault: None })
+}
+
 fn topic<T: Topic>(value: &T::Message) -> Option<Reply>
 where
     T::Message: serde::Serialize,
 {
-    let mut bytes = [0; MAX_PAYLOAD + 16];
-    let length = frame::encode(T::TOPIC_KEY, frame::TOPIC_SEQUENCE, value, &mut bytes)?;
-    Some(Reply { bytes: heapless::Vec::from_slice(&bytes[..length]).ok()?, reboot: None, fault: None })
+    topic_key(T::TOPIC_KEY, value)
 }
 
 async fn responses<'d>(mut output: usb::Endpoint<'d>, shared: &Shared, queue: &RefCell<Deque<Reply, 4>>) -> ! {
@@ -1503,7 +1507,8 @@ async fn responses<'d>(mut output: usb::Endpoint<'d>, shared: &Shared, queue: &R
                 .map_or(Poll::Pending, Poll::Ready);
             }
             if let Some(event) = shared.events.borrow_mut().pop_front() {
-                return topic::<KeyEventTopic>(&event).map_or(Poll::Pending, Poll::Ready);
+                let key = if event.is_v1() { KeyEventTopic::TOPIC_KEY } else { kumi_icd::KeyEventV2Topic::TOPIC_KEY };
+                return topic_key(key, &event).map_or(Poll::Pending, Poll::Ready);
             }
             if let Some(block) = shared.mirrored.borrow_mut().pop_front() {
                 return topic::<UartMirrorTopic>(&block).map_or(Poll::Pending, Poll::Ready);

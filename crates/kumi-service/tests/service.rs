@@ -160,10 +160,10 @@ fn control_endpoints_round_trip_through_the_dispatcher() {
     assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &out), Ok(Ok(())));
     assert_eq!(call::<GetOutputSettings>(&mut c, &mut p, &()), Ok(out));
 
-    assert_eq!(call::<SetEq>(&mut c, &mut p, &EqSlotUpdate { slot: 0, profile: profile() }), Ok(Ok(())));
-    assert_eq!(call::<GetEq>(&mut c, &mut p, &0u8), Ok(Ok(Some(profile()))));
-    assert_eq!(call::<GetEq>(&mut c, &mut p, &1u8), Ok(Ok(None)));
-    assert_eq!(call::<GetEq>(&mut c, &mut p, &EQ_SLOTS), Ok(Err(CaseError::InvalidArgument)));
+    assert_eq!(call::<SetEqV2>(&mut c, &mut p, &EqSlotUpdate { slot: 0, profile: profile() }), Ok(Ok(())));
+    assert_eq!(call::<GetEqV2>(&mut c, &mut p, &0u8), Ok(Ok(Some(profile()))));
+    assert_eq!(call::<GetEqV2>(&mut c, &mut p, &1u8), Ok(Ok(None)));
+    assert_eq!(call::<GetEqV2>(&mut c, &mut p, &EQ_SLOTS), Ok(Err(CaseError::InvalidArgument)));
     assert_eq!(call::<SelectEq>(&mut c, &mut p, &Some(0u8)), Ok(Ok(())));
     assert_eq!(call::<SelectEq>(&mut c, &mut p, &Some(3u8)), Ok(Err(CaseError::WrongState)));
     assert_eq!(call::<SetMic>(&mut c, &mut p, &MicSettings { gain_centi_db: -5 }), Ok(Err(CaseError::InvalidArgument)));
@@ -173,8 +173,8 @@ fn control_endpoints_round_trip_through_the_dispatcher() {
     );
 
     let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::Consumer(0xE9) };
-    assert_eq!(call::<SetKey>(&mut c, &mut p, &entry), Ok(Ok(())));
-    let page = call::<GetKeymap>(&mut c, &mut p, &KeymapPage { layer: 0, start: 0 }).unwrap().unwrap();
+    assert_eq!(call::<SetKeyV2>(&mut c, &mut p, &entry), Ok(Ok(())));
+    let page = call::<GetKeymapV2>(&mut c, &mut p, &KeymapPage { layer: 0, start: 0 }).unwrap().unwrap();
     assert_eq!(page.entries.len(), 1);
     assert_eq!(page.entries[0], entry);
 }
@@ -192,7 +192,7 @@ fn unsupported_audio_does_not_change_settings_or_report_success() {
         Ok(Err(CaseError::Unsupported))
     );
     assert_eq!(
-        call::<SetEq>(&mut controls, &mut provider, &EqSlotUpdate { slot: 0, profile: profile() }),
+        call::<SetEqV2>(&mut controls, &mut provider, &EqSlotUpdate { slot: 0, profile: profile() }),
         Ok(Err(CaseError::Unsupported))
     );
     assert_eq!(call::<SelectEq>(&mut controls, &mut provider, &None), Ok(Err(CaseError::Unsupported)));
@@ -209,7 +209,7 @@ fn provider_endpoints_are_routed() {
     assert_eq!(call::<GetKeyboardStatus>(&mut c, &mut p, &()).unwrap().active_layer, 0);
     assert_eq!(call::<GetSlots>(&mut c, &mut p, &()).unwrap().booted, Some(Slot::A));
     let entry = KeymapEntry { layer: 1, source: 9, action: KeyAction::Key(0x10) };
-    assert_eq!(call::<SetKey>(&mut c, &mut p, &entry), Ok(Ok(())));
+    assert_eq!(call::<SetKeyV2>(&mut c, &mut p, &entry), Ok(Ok(())));
     assert_eq!(call::<SaveSettings>(&mut c, &mut p, &()), Ok(Ok(())));
     assert_eq!(call::<Reboot>(&mut c, &mut p, &RebootTarget::OtherSlot), Ok(Ok(())));
     assert_eq!(p.saves, 1);
@@ -372,7 +372,7 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
     let mut p = TestProvider::new();
     p.tier1_ok = false;
 
-    assert_eq!(call::<SetEq>(&mut c, &mut p, &EqSlotUpdate { slot: 0, profile: profile() }), Ok(Ok(())));
+    assert_eq!(call::<SetEqV2>(&mut c, &mut p, &EqSlotUpdate { slot: 0, profile: profile() }), Ok(Ok(())));
     assert_eq!(call::<SelectEq>(&mut c, &mut p, &Some(0u8)), Ok(Ok(())));
     assert_eq!(call::<SetDspSettings>(&mut c, &mut p, &DspSettings { mono: true, ..DspSettings::default() }), Ok(Ok(())));
     assert_eq!(call::<SetMic>(&mut c, &mut p, &MicSettings { gain_centi_db: 600 }), Ok(Ok(())));
@@ -398,7 +398,7 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
 
     assert_eq!(call::<SubscribeEvents>(&mut c, &mut p, &EventMask::KEYS), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(
-        call::<SetKey>(&mut c, &mut p, &KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) }),
+        call::<SetKeyV2>(&mut c, &mut p, &KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) }),
         Ok(Err(CaseError::PresenceRequired))
     );
     assert_eq!(call::<ClearKeymap>(&mut c, &mut p, &()), Ok(Err(CaseError::PresenceRequired)));
@@ -406,7 +406,7 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
         call::<SetMacro>(&mut c, &mut p, &MacroSlotUpdate { slot: 0, program: MacroProgram::default() }),
         Ok(Err(CaseError::PresenceRequired))
     );
-    assert_eq!(call::<SetCombo>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: None }), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<SetComboV2>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: None }), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<SetKeyConfig>(&mut c, &mut p, &KeyConfig::default()), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<SetMediaGestures>(&mut c, &mut p, &MediaGestures::default()), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<AuthRevoke>(&mut c, &mut p, &0u8), Ok(Err(CaseError::PresenceRequired)));
@@ -455,4 +455,68 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
     assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Audio), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<SetHoldSettings>(&mut c, &mut p, &HoldSettings::default()), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<SetHoldMode>(&mut c, &mut p, &HoldMode::TransportOnly), Ok(Err(CaseError::PresenceRequired)));
+}
+
+#[test]
+fn v1_2_client_keys_work_against_v1_3_service_and_degrade_v2_only_items() {
+    use postcard_rpc::Key;
+    use postcard_rpc::header::{VarKey, VarSeq};
+    let mut c = Controls::new(StoredSettings::default());
+    let mut p = TestProvider::new();
+    let roundtrip = |c: &mut Controls, p: &mut TestProvider, req_key: Key, payload: &[u8]| -> (Key, std::vec::Vec<u8>) {
+        let mut req = [0u8; 512];
+        let used = kumi_icd::frame::write_header(req_key, VarSeq::Seq4(7), &mut req).unwrap();
+        req[used..used + payload.len()].copy_from_slice(payload);
+        let mut out = [0u8; 1024];
+        let n = serve_frame(c, p, &req[..used + payload.len()], &mut out).unwrap();
+        let (hdr, body) = kumi_icd::frame::decode(&out[..n]).unwrap();
+        let VarKey::Key8(k) = hdr.key else { panic!("expected Key8") };
+        (k, body.to_vec())
+    };
+
+    let eq_v1 = EqSlotUpdate { slot: 0, profile: profile() };
+    let (k, body) = roundtrip(&mut c, &mut p, SetEq::REQ_KEY, &postcard::to_stdvec(&eq_v1).unwrap());
+    assert_eq!(k, SetEq::RESP_KEY);
+    assert_eq!(postcard::from_bytes::<Ack>(&body).unwrap(), Ok(()));
+
+    let (k, body) = roundtrip(&mut c, &mut p, GetEq::REQ_KEY, &postcard::to_stdvec(&0u8).unwrap());
+    assert_eq!(k, GetEq::RESP_KEY);
+    assert_eq!(postcard::from_bytes::<EqResult>(&body).unwrap(), Ok(Some(profile())));
+
+    let mut allpass_bands = Vec::new();
+    allpass_bands.push(EqBand { kind: FilterKind::AllPass, frequency_hz: 1_000, q_milli: 707, gain_centi_db: 0 }).unwrap();
+    let v2_prof = EqProfile { preamp_centi_db: 0, bands: allpass_bands };
+    assert_eq!(call::<SetEqV2>(&mut c, &mut p, &EqSlotUpdate { slot: 1, profile: v2_prof.clone() }), Ok(Ok(())));
+    let (k, body) = roundtrip(&mut c, &mut p, GetEq::REQ_KEY, &postcard::to_stdvec(&1u8).unwrap());
+    assert_eq!(k, GetEq::RESP_KEY);
+    assert_eq!(postcard::from_bytes::<EqResult>(&body).unwrap(), Err(CaseError::Unsupported));
+
+    let mut mixed_bands = Vec::new();
+    mixed_bands.push(EqBand { kind: FilterKind::Peak, frequency_hz: 200, q_milli: 1_000, gain_centi_db: 100 }).unwrap();
+    mixed_bands.push(EqBand { kind: FilterKind::AllPass, frequency_hz: 800, q_milli: 707, gain_centi_db: 0 }).unwrap();
+    assert_eq!(
+        call::<SetEqBaseV2>(&mut c, &mut p, &EqBaseSettings { enabled: true, profile: EqProfile { preamp_centi_db: 0, bands: mixed_bands } }),
+        Ok(Ok(()))
+    );
+    let (k, body) = roundtrip(&mut c, &mut p, GetEqBase::REQ_KEY, &[]);
+    assert_eq!(k, GetEqBase::RESP_KEY);
+    let base_v1: EqBaseSettings = postcard::from_bytes(&body).unwrap();
+    assert_eq!(base_v1.profile.bands.len(), 1);
+    assert_eq!(base_v1.profile.bands[0].kind, FilterKind::Peak);
+
+    assert_eq!(
+        call::<SetKeyV2>(&mut c, &mut p, &KeymapEntry { layer: 0, source: 4, action: KeyAction::CaseControl(CaseHotkey::CycleHold) }),
+        Ok(Ok(()))
+    );
+    let (k, body) = roundtrip(&mut c, &mut p, GetKeymap::REQ_KEY, &postcard::to_stdvec(&KeymapPage { layer: 0, start: 0 }).unwrap());
+    assert_eq!(k, GetKeymap::RESP_KEY);
+    let chunk: KeymapChunk = postcard::from_bytes::<KeymapResult>(&body).unwrap().unwrap();
+    assert_eq!(chunk.entries.len(), 1);
+    assert_eq!(chunk.entries[0].action, KeyAction::Disabled);
+
+    let v2_combo = KeyCombo { key_a: 4, key_b: 5, action: KeyAction::CaseControl(CaseHotkey::HwVolumeUp) };
+    assert_eq!(call::<SetComboV2>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: Some(v2_combo) }), Ok(Ok(())));
+    let (k, body) = roundtrip(&mut c, &mut p, GetCombo::REQ_KEY, &postcard::to_stdvec(&0u8).unwrap());
+    assert_eq!(k, GetCombo::RESP_KEY);
+    assert_eq!(postcard::from_bytes::<ComboResult>(&body).unwrap(), Err(CaseError::Unsupported));
 }

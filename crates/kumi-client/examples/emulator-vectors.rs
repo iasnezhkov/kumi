@@ -207,7 +207,7 @@ fn developer() -> Value {
         "presence": pair::<GetPresence>(0x2104, &(), &[
             ("locked", PresenceStatus { tier: 0, remaining_ms: 0, passthrough: false }),
         ]),
-        "set_key_presence": pair::<SetKey>(
+        "set_key_presence": pair::<SetKeyV2>(
             0x2105,
             &KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) },
             &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
@@ -385,10 +385,10 @@ fn main() {
     add::<SetMic>(&mut vectors, "mic_set", mic, Ok(()));
     add::<GetMic>(&mut vectors, "mic_after", (), Ok(mic));
     let empty_eq = EqProfile { preamp_centi_db: 0, bands: heapless::Vec::new() };
-    add::<SetEq>(&mut vectors, "eq_set", EqSlotUpdate { slot: 0, profile: empty_eq.clone() }, Ok(()));
+    add::<SetEqV2>(&mut vectors, "eq_set", EqSlotUpdate { slot: 0, profile: empty_eq.clone() }, Ok(()));
     add::<SelectEq>(&mut vectors, "eq_select", None, Ok(()));
-    add::<GetEq>(&mut vectors, "eq_after", 0, Ok(Some(empty_eq)));
-    add::<GetEq>(&mut vectors, "eq_bad_slot", EQ_SLOTS, Err(CaseError::InvalidArgument));
+    add::<GetEqV2>(&mut vectors, "eq_after", 0, Ok(Some(empty_eq)));
+    add::<GetEqV2>(&mut vectors, "eq_bad_slot", EQ_SLOTS, Err(CaseError::InvalidArgument));
     let slot_locked = booted_image_size.is_some();
     add::<GetJackSettings>(&mut vectors, "jack_default", (), defaults.jack_settings);
     let jack_updated = JackSettings {
@@ -441,25 +441,25 @@ fn main() {
     );
     let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::Key(5) };
     if slot_locked {
-        add::<SetKey>(&mut vectors, "remap_a_to_b_locked", entry, Err(CaseError::PresenceRequired));
+        add::<SetKeyV2>(&mut vectors, "remap_a_to_b_locked", entry, Err(CaseError::PresenceRequired));
         add::<ClearKeymap>(&mut vectors, "clear_keymap_locked", (), Err(CaseError::PresenceRequired));
         add::<ResetSettings>(&mut vectors, "reset_keymap_locked", SettingsScope::Keymap, Err(CaseError::PresenceRequired));
-        add::<GetKeymap>(
+        add::<GetKeymapV2>(
             &mut vectors,
             "keymap_empty",
             KeymapPage { layer: 0, start: 0 },
             Ok(KeymapChunk { entries: heapless::Vec::new(), more: false }),
         );
     } else {
-        add::<SetKey>(&mut vectors, "remap_a_to_b", entry, Ok(()));
-        add::<GetKeymap>(
+        add::<SetKeyV2>(&mut vectors, "remap_a_to_b", entry, Ok(()));
+        add::<GetKeymapV2>(
             &mut vectors,
             "keymap_roundtrip",
             KeymapPage { layer: 0, start: 0 },
             Ok(KeymapChunk { entries: [entry].into_iter().collect(), more: false }),
         );
         for source in 5..=16 {
-            add::<SetKey>(
+            add::<SetKeyV2>(
                 &mut vectors,
                 &format!("set_key_{source}"),
                 KeymapEntry {
@@ -487,33 +487,33 @@ fn main() {
         assert_eq!(response.len(), 64);
         vectors.push(json!({"name": "keymap_many", "request": hex(&request), "response": hex(&response)}));
         add::<ClearKeymap>(&mut vectors, "clear_keymap", (), Ok(()));
-        add::<GetKeymap>(
+        add::<GetKeymapV2>(
             &mut vectors,
             "keymap_empty",
             KeymapPage { layer: 0, start: 0 },
             Ok(KeymapChunk { entries: heapless::Vec::new(), more: false }),
         );
-        add::<SetKey>(
+        add::<SetKeyV2>(
             &mut vectors,
             "bad_layer",
             KeymapEntry { layer: LAYERS, source: 4, action: KeyAction::Key(5) },
             Err(CaseError::InvalidArgument),
         );
-        add::<SetKey>(
+        add::<SetKeyV2>(
             &mut vectors,
             "bad_base_layer_hold",
             KeymapEntry { layer: 0, source: 4, action: KeyAction::LayerHold(0) },
             Err(CaseError::InvalidArgument),
         );
-        add::<SetKey>(
+        add::<SetKeyV2>(
             &mut vectors,
             "bad_consumer_usage",
             KeymapEntry { layer: 0, source: 4, action: KeyAction::Consumer(0x400) },
             Err(CaseError::InvalidArgument),
         );
         add::<ResetSettings>(&mut vectors, "reset_keymap", SettingsScope::Keymap, Ok(()));
-        add::<SetKey>(&mut vectors, "layer_hold", KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) }, Ok(()));
-        add::<SetKey>(&mut vectors, "layer_one_a_to_c", KeymapEntry { layer: 1, source: 4, action: KeyAction::Key(6) }, Ok(()));
+        add::<SetKeyV2>(&mut vectors, "layer_hold", KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) }, Ok(()));
+        add::<SetKeyV2>(&mut vectors, "layer_one_a_to_c", KeymapEntry { layer: 1, source: 4, action: KeyAction::Key(6) }, Ok(()));
     }
     add::<SaveSettings>(
         &mut vectors,

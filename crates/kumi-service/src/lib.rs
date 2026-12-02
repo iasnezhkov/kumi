@@ -5,22 +5,24 @@ use kumi_control::Controls;
 use kumi_icd::frame;
 use kumi_icd::{
     Ack, AudioBenchRequest, AudioBenchResult, AudioMeters, AudioSpectrum, AudioStatus, AuthChallengeResult, AuthStatus,
-    AuthVerifyRequest, ByteBlock, CaseError, CountResult, DacExtras, DevUnlockRequest, DeviceInfo, DiagnosticsResult,
-    EqSelection, EventMask, EventsResult, FaultKind, FlashTestResult, HoldMode, HoldStatus, HwVolumeSettings, I2cRequest,
-    I2cResult, ImpedanceResult, JackAutoStatus, KeyboardStatus, PairHostRequest, PeekRequest, PokeRequest, PresenceStatus,
-    RebootTarget, SerialResult, SettingsScope, SlotIndexResult, SlotResult, SlotTable, TelemetryResult, TestToneRequest,
-    UpdateBlock, UpdateManifest, WordsResult,
+    AuthVerifyRequest, ByteBlock, CaseError, ComboSlotUpdate, CountResult, DacExtras, DevUnlockRequest, DeviceInfo,
+    DiagnosticsResult, EqBaseSettings, EqSelection, EqSlotUpdate, EventMask, EventsResult, FaultKind, FlashTestResult, HoldMode,
+    HoldStatus, HwVolumeSettings, I2cRequest, I2cResult, ImpedanceResult, JackAutoStatus, KeyAction, KeyboardStatus,
+    KeymapEntry, KeymapPage, PairHostRequest, PeekRequest, PokeRequest, PresenceStatus, RebootTarget, SerialResult,
+    SettingsScope, SlotIndexResult, SlotResult, SlotTable, TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest,
+    WordsResult,
 };
 use kumi_icd::{
     AuthLock, AuthPair, AuthRevoke, AuthUnpair, AuthVerify, ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c,
     DevPeek, DevPoke, DevUartSend, DevUnlock, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
-    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetHoldSettings,
-    GetHoldStatus, GetHwVolume, GetJackAutoStatus, GetJackSettings, GetKeyConfig, GetKeyboardStatus, GetKeymap, GetMacro,
-    GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetSoundEngine, GetTelemetry, GetToneEq,
-    MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, RotateSerial, SaveSettings, SelectEq, SetCombo,
-    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetHoldMode, SetHoldSettings, SetHwVolume, SetJackSettings,
-    SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic, SetOutputSettings, SetSoundEngine, SetToneEq, SubscribeEvents,
-    UpdateBegin, UpdateChunk, UpdateFinish,
+    GetCombo, GetComboV2, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase,
+    GetEqBaseV2, GetEqV2, GetHoldSettings, GetHoldStatus, GetHwVolume, GetJackAutoStatus, GetJackSettings, GetKeyConfig,
+    GetKeyboardStatus, GetKeymap, GetKeymapV2, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots,
+    GetSoundEngine, GetTelemetry, GetToneEq, MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, RotateSerial,
+    SaveSettings, SelectEq, SetCombo, SetComboV2, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetEqBaseV2,
+    SetEqV2, SetHoldMode, SetHoldSettings, SetHwVolume, SetJackSettings, SetKey, SetKeyConfig, SetKeyV2, SetMacro,
+    SetMediaGestures, SetMic, SetOutputSettings, SetSoundEngine, SetToneEq, SubscribeEvents, UpdateBegin, UpdateChunk,
+    UpdateFinish,
 };
 use kumi_settings::StoredSettings;
 use postcard_rpc::header::VarKey;
@@ -189,6 +191,18 @@ pub trait Provider {
     }
 }
 
+fn reply_key<Req, Resp, F>(resp_key: Key, payload: &[u8], out: &mut [u8], handler: F) -> Result<(Key, usize), DispatchError>
+where
+    Req: DeserializeOwned,
+    Resp: Serialize,
+    F: FnOnce(Req) -> Resp,
+{
+    let request = postcard::from_bytes::<Req>(payload).map_err(|_| DispatchError::Decode)?;
+    let response = handler(request);
+    let used = postcard::to_slice(&response, out).map_err(|_| DispatchError::Encode)?.len();
+    Ok((resp_key, used))
+}
+
 fn reply<E, F>(payload: &[u8], out: &mut [u8], handler: F) -> Result<(Key, usize), DispatchError>
 where
     E: Endpoint,
@@ -196,13 +210,10 @@ where
     E::Response: Serialize,
     F: FnOnce(E::Request) -> E::Response,
 {
-    let request = postcard::from_bytes::<E::Request>(payload).map_err(|_| DispatchError::Decode)?;
-    let response = handler(request);
-    let used = postcard::to_slice(&response, out).map_err(|_| DispatchError::Encode)?.len();
-    Ok((E::RESP_KEY, used))
+    reply_key::<E::Request, E::Response, F>(E::RESP_KEY, payload, out, handler)
 }
 
-const ENDPOINT_KEYS: [Key; 75] = [
+const ENDPOINT_KEYS: [Key; 83] = [
     PingEndpoint::REQ_KEY,
     GetDeviceInfo::REQ_KEY,
     GetDiagnostics::REQ_KEY,
@@ -278,6 +289,14 @@ const ENDPOINT_KEYS: [Key; 75] = [
     SetHoldSettings::REQ_KEY,
     GetHoldStatus::REQ_KEY,
     SetHoldMode::REQ_KEY,
+    GetEqBaseV2::REQ_KEY,
+    SetEqBaseV2::REQ_KEY,
+    GetEqV2::REQ_KEY,
+    SetEqV2::REQ_KEY,
+    GetKeymapV2::REQ_KEY,
+    SetKeyV2::REQ_KEY,
+    GetComboV2::REQ_KEY,
+    SetComboV2::REQ_KEY,
 ];
 
 fn lookup_endpoint(key: &VarKey) -> Result<usize, DispatchError> {
@@ -376,8 +395,15 @@ fn route<P: Provider>(
         23 => reply::<GetAudioSpectrum, _>(payload, out, |()| provider.audio_spectrum()),
         24 => reply::<GetDspExtras, _>(payload, out, |()| controls.dsp_extras()),
         25 => reply::<SetDspExtras, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_dsp_extras(value))),
-        26 => reply::<GetEqBase, _>(payload, out, |()| controls.eq_base()),
-        27 => reply::<SetEqBase, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_eq_base(value))),
+        26 => reply_key::<(), EqBaseSettings, _>(GetEqBase::RESP_KEY, payload, out, |()| {
+            let mut base = controls.eq_base();
+            base.profile.bands.retain(|band| band.kind.is_v1());
+            base
+        }),
+        27 => reply_key::<EqBaseSettings, Ack, _>(SetEqBase::RESP_KEY, payload, out, |value| {
+            valid(value.is_v1())?;
+            audio(provider).and_then(|()| controls.set_eq_base(value))
+        }),
         28 => reply::<GetToneEq, _>(payload, out, |()| controls.tone_eq()),
         29 => reply::<SetToneEq, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_tone_eq(value))),
         30 => reply::<PlayTestTone, _>(payload, out, |request: TestToneRequest| {
@@ -385,8 +411,14 @@ fn route<P: Provider>(
             valid(request.is_valid())?;
             provider.play_test_tone(request)
         }),
-        31 => reply::<GetEq, _>(payload, out, |slot| controls.eq(slot)),
-        32 => reply::<SetEq, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_eq(value))),
+        31 => reply_key::<u8, _, _>(GetEq::RESP_KEY, payload, out, |slot| match controls.eq(slot) {
+            Ok(Some(profile)) if !profile.is_v1() => Err(CaseError::Unsupported),
+            other => other,
+        }),
+        32 => reply_key::<EqSlotUpdate, Ack, _>(SetEq::RESP_KEY, payload, out, |value| {
+            valid(value.is_v1())?;
+            audio(provider).and_then(|()| controls.set_eq(value))
+        }),
         33 => reply::<SelectEq, _>(payload, out, |value| {
             audio(provider)?;
             controls.select_eq(value)?;
@@ -395,8 +427,18 @@ fn route<P: Provider>(
         }),
         34 => reply::<GetMic, _>(payload, out, |()| Ok(controls.mic())),
         35 => reply::<SetMic, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_mic(value))),
-        36 => reply::<GetKeymap, _>(payload, out, |page| controls.keymap(page)),
-        37 => reply::<SetKey, _>(payload, out, |entry| {
+        36 => reply_key::<KeymapPage, _, _>(GetKeymap::RESP_KEY, payload, out, |page| {
+            controls.keymap(page).map(|mut chunk| {
+                for entry in &mut chunk.entries {
+                    if !entry.action.is_v1() {
+                        entry.action = KeyAction::Disabled;
+                    }
+                }
+                chunk
+            })
+        }),
+        37 => reply_key::<KeymapEntry, Ack, _>(SetKey::RESP_KEY, payload, out, |entry| {
+            valid(entry.is_v1())?;
             provider.require_tier1()?;
             controls.set_key(entry)
         }),
@@ -409,8 +451,12 @@ fn route<P: Provider>(
             provider.require_tier1()?;
             controls.set_macro(update)
         }),
-        41 => reply::<GetCombo, _>(payload, out, |slot| controls.combo_slot(slot)),
-        42 => reply::<SetCombo, _>(payload, out, |update| {
+        41 => reply_key::<u8, _, _>(GetCombo::RESP_KEY, payload, out, |slot| match controls.combo_slot(slot) {
+            Ok(Some(combo)) if !combo.is_v1() => Err(CaseError::Unsupported),
+            other => other,
+        }),
+        42 => reply_key::<ComboSlotUpdate, Ack, _>(SetCombo::RESP_KEY, payload, out, |update| {
+            valid(update.is_v1())?;
             provider.require_tier1()?;
             controls.set_combo(update)
         }),
@@ -513,6 +559,20 @@ fn route<P: Provider>(
         74 => reply::<SetHoldMode, _>(payload, out, |mode| {
             provider.require_tier1()?;
             provider.set_hold_mode(mode)
+        }),
+        75 => reply::<GetEqBaseV2, _>(payload, out, |()| controls.eq_base()),
+        76 => reply::<SetEqBaseV2, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_eq_base(value))),
+        77 => reply::<GetEqV2, _>(payload, out, |slot| controls.eq(slot)),
+        78 => reply::<SetEqV2, _>(payload, out, |value| audio(provider).and_then(|()| controls.set_eq(value))),
+        79 => reply::<GetKeymapV2, _>(payload, out, |page| controls.keymap(page)),
+        80 => reply::<SetKeyV2, _>(payload, out, |entry| {
+            provider.require_tier1()?;
+            controls.set_key(entry)
+        }),
+        81 => reply::<GetComboV2, _>(payload, out, |slot| controls.combo_slot(slot)),
+        82 => reply::<SetComboV2, _>(payload, out, |update| {
+            provider.require_tier1()?;
+            controls.set_combo(update)
         }),
         _ => Err(DispatchError::UnknownKey),
     }

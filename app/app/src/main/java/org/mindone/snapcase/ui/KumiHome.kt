@@ -251,7 +251,7 @@ fun KumiHomeScreen(
                     .background(if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
             )
             Text(
-                if (good) stringResource(R.string.kumi_name_version, ReleaseVersion.fromBuild(device.firmware, device.build).toString()) else stringResource(caseTitle(kind)),
+                if (good) stringResource(R.string.kumi_name_version, ReleaseVersion.fromBuild(device.firmware, device.build).toString()) else stringResource(caseTitle(kind, state.permissionDenied)),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -310,7 +310,7 @@ fun KumiHomeScreen(
                     ) {
                         MindOneCaseIllustration(animated = kind == CaseKind.NONE)
                         Text(
-                            stringResource(caseTitle(kind)),
+                            stringResource(caseTitle(kind, state.permissionDenied)),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -972,10 +972,11 @@ private fun CompactShortcutButton(
     }
 }
 
-private fun caseTitle(kind: CaseKind): Int = when (kind) {
+private fun caseTitle(kind: CaseKind, permissionDenied: Boolean = false): Int = when (kind) {
     CaseKind.SERVICE -> R.string.case_service
     CaseKind.STOCK -> R.string.kumi_case_stock
-    else -> R.string.kumi_case_absent
+    CaseKind.KUMI -> if (permissionDenied) R.string.kumi_case_absent else R.string.case_checking
+    CaseKind.NONE -> R.string.kumi_case_absent
 }
 
 private fun caseText(kind: CaseKind): Int = when (kind) {

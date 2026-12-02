@@ -479,3 +479,98 @@ fn validation_rules() {
         [[true, false], [false, true], [true, true]]
     );
 }
+
+#[test]
+fn v1_2_0_endpoint_and_topic_keys_are_frozen() {
+    let hex = |key: postcard_rpc::Key| key.to_bytes().iter().map(|b| format!("{b:02x}")).collect::<std::string::String>();
+    let endpoints: std::collections::HashMap<&str, (std::string::String, std::string::String)> = ENDPOINT_LIST
+        .endpoints
+        .iter()
+        .map(|(path, req, resp)| (*path, (hex(*req), hex(*resp))))
+        .collect();
+    let topics: std::collections::HashMap<&str, std::string::String> =
+        TOPICS_OUT_LIST.topics.iter().map(|(path, key)| (*path, hex(*key))).collect();
+
+    let v1_2_endpoints = [
+        ("audio/dac-extras/get", "a249624d753f427d", "d824a5129d703e5d"),
+        ("audio/dac-extras/set", "3c177c41b9c166c9", "387090264b76a2b8"),
+        ("audio/dsp-extras/get", "edc18576b4c12907", "45171be6b7b7af22"),
+        ("audio/dsp-extras/set", "59c576a3bcc3705a", "87620ca67ce31dbe"),
+        ("audio/dsp/get", "ab56ef1f0467efee", "891b5e4d1e12f8ef"),
+        ("audio/dsp/set", "9580d87bb96bbd5b", "c9788cb60c09f753"),
+        ("audio/eq/base/get", "7c0b2bbb9ed7777f", "f90b9e33263622bc"),
+        ("audio/eq/base/set", "b531226c96423808", "56effc4796a6cdbe"),
+        ("audio/eq/get", "22d9eded2f7a0e5d", "a6a0e63c993b4edb"),
+        ("audio/eq/select", "0b200becceb06458", "f41f9be0c6974207"),
+        ("audio/eq/set", "fe650bd30068dbee", "3ef645f1333fc182"),
+        ("audio/eq/tone/get", "97f55bd44c0a0b46", "d99f872a5111564f"),
+        ("audio/eq/tone/set", "0d5b0df032e1979a", "05b660ae1ec444cf"),
+        ("audio/impedance", "e35293b8ac1c609a", "961e67fbc42db50e"),
+        ("audio/meters", "150e3b78ec9f7bb1", "dee6bd05080d0f4a"),
+        ("audio/mic/get", "ff766f64e31e156a", "0eb943c11d136d68"),
+        ("audio/mic/set", "6019033a4f4ee489", "8da98b07ae414510"),
+        ("audio/output/get", "052208f02b08bb01", "7db407db886c9d01"),
+        ("audio/output/set", "0153be669b921984", "7f8acf6a070050b8"),
+        ("audio/spectrum", "8e8ee1cdce2511a8", "7c674f448ccfcd42"),
+        ("audio/status", "31d7818016195545", "56748b5b0c198131"),
+        ("audio/test-tone", "49a572077d992f62", "cc60d7caa8664e8c"),
+        ("auth/challenge", "5afa2f30dc09b12f", "8c8037ee35b8b283"),
+        ("auth/pair", "c98f92d46a6675ee", "e5ead413a0441037"),
+        ("auth/revoke", "b1c575465d82dac6", "15f9958575992736"),
+        ("auth/status", "df6f7b7204fee8ec", "8697dcd23320d991"),
+        ("auth/unpair", "9c1adb042d2003ac", "aaf5da583cbe323c"),
+        ("auth/verify", "3f41a1c9f3d19d61", "fe349f818fb99a02"),
+        ("dev/audio", "4e6163d6329b0903", "a7447b748e4b79ac"),
+        ("dev/fault", "a161750cf2ec2be0", "a225f4f741f4f5d4"),
+        ("dev/flash/test", "534c62ec72cc389f", "49c162f0c9ec9d41"),
+        ("dev/i2c", "8c366ba7513b7bca", "15d86f209c951533"),
+        ("dev/peek", "06483c0a3add8d24", "cb2a787d2cdb3cf8"),
+        ("dev/poke", "b7ea9d1a95b77985", "8fcb816f986a1436"),
+        ("dev/uart/send", "40abc8d3b12fe292", "6b2b06e643e27fc3"),
+        ("dev/unlock", "ac3e51b28ca35d12", "1c6732994790ffc7"),
+        ("device/info", "3d5a1266f1947c1a", "09a94c8e0adea019"),
+        ("device/rotate-serial", "eb597c92ea80394c", "94c200d44979058d"),
+        ("events/subscribe", "b7f6e7c4b648df40", "9579dd7fc494abf3"),
+        ("keys/combo/get", "f62e9dd1620d76db", "5aa240174ea7804f"),
+        ("keys/combo/set", "f0e4033b4abb4b70", "c2f8ca6bfa8c71ad"),
+        ("keys/config/get", "0807cc4f5e11c4ff", "967e8b24b863d2b9"),
+        ("keys/config/set", "7ab9fdb5c535832e", "32846dc0d4c1adbd"),
+        ("keys/macro/get", "aca7641819b487b3", "3f1152ddbbd0a9e3"),
+        ("keys/macro/set", "5a42082862868d07", "70d0122d8d30409b"),
+        ("keys/map/clear", "e733799aa31bdb6d", "e15cf7b6cf4da1e4"),
+        ("keys/map/get", "2b9e53fabeb3175f", "546706eed071415d"),
+        ("keys/map/set", "a03ca4c46487c421", "f29a18f3eac3f765"),
+        ("keys/media/get", "76d7de0f751e6718", "52e43c5f2d25d379"),
+        ("keys/media/set", "06286eaffc6c6a94", "dcad5618a4b3dfe6"),
+        ("keys/status", "bda21bca79c00feb", "42a8ca33e16b509f"),
+        ("postcard-rpc/ping", "917c6cf224efede8", "917c6cf224efede8"),
+        ("postcard-rpc/schemas/get", "20e82b18595f297a", "468f4e6d3ad19c23"),
+        ("settings/reset", "ee564b7361deb0d0", "0b479e310691cd25"),
+        ("settings/save", "9dc24a627f08fced", "434b354935abb807"),
+        ("system/confirm", "a46df0824ee18aea", "f2a759bdb01a9634"),
+        ("system/diagnostics", "a4596e12f2d6f74b", "7e6c1e8f6c74fac6"),
+        ("system/presence", "4d65265aa760a6f9", "871da084f8260a2f"),
+        ("system/reboot", "a709888021f171cc", "1f7ab377c087d9cb"),
+        ("system/slots", "a7d9a1e33cbf5fcf", "f94fad241e4dd305"),
+        ("system/telemetry", "992348f60bdfac89", "b1d82c38ee5173f7"),
+        ("update/begin", "8668f79a0c34af3e", "d1eb7b4e482bd191"),
+        ("update/chunk", "1117db5b992969b6", "f14a22d2de4858f7"),
+        ("update/finish", "6b0f68a1716c0e5a", "2fbdd4922443076c"),
+    ];
+    for (path, req, resp) in v1_2_endpoints {
+        let actual = endpoints.get(path).unwrap_or_else(|| panic!("missing v1.2.0 endpoint {path}"));
+        assert_eq!(actual.0, req, "REQ_KEY drifted on {path}");
+        assert_eq!(actual.1, resp, "RESP_KEY drifted on {path}");
+    }
+
+    let v1_2_topics = [
+        ("audio/status/changed", "0b7c0347e271b7f1"),
+        ("dev/uart/mirror", "4d0d3621b288b0a0"),
+        ("keys/events", "2b1a766bab313ee4"),
+        ("log", "b74a1b4ef5d4dc2b"),
+    ];
+    for (path, key) in v1_2_topics {
+        let actual = topics.get(path).unwrap_or_else(|| panic!("missing v1.2.0 topic {path}"));
+        assert_eq!(actual, key, "TOPIC_KEY drifted on {path}");
+    }
+}

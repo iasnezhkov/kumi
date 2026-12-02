@@ -72,10 +72,10 @@ Android. CDC-ACM remains an optional console in developer mode.
 | `audio/volume/get`, `audio/volume/set` | HW volume | 120-step CS43198 hardware attenuation (`-60..0 dB`, `0.5 dB` steps), per-tier remembered volume, optional Consumer Volume intercept |
 | `audio/engine/get`, `audio/engine/set` | Sound Engine | DC Phase Linearizer (6 Class A/B profiles), Vinyl Processor + Arm Resonance, Classic DSEE, and `2×`/`4×` linear-phase PCM oversampling |
 | `audio/impedance`, `audio/test-tone` | — / channel+Hz+ms | unprivileged HPLOAD DC + 1 kHz AC impedance measurement; safe `-20 dBFS` L/R/Phase test tone (clamped to effective volume limit) |
-| `audio/eq/get`, `audio/eq/set`, `audio/eq/select`, `audio/eq/base/get`, `audio/eq/base/set`, `audio/eq/tone/get`, `audio/eq/tone/set` | slot / profile / base / tone | 4 persistent 10-band parametric EQ slots, fixed Layer-1 Headphone Base (AutoEQ) EQ, and Layer-2 5-band Tone tilt EQ |
+| `audio/eq/get`, `audio/eq/set`, `audio/eq/select`, `audio/eq/base/get`, `audio/eq/base/set`, `audio/eq/tone/get`, `audio/eq/tone/set` (+ `audio/eq/v2/*`, `audio/eq/base/v2/*`) | slot / profile / base / tone | 4 persistent 10-band parametric EQ slots, fixed Layer-1 Headphone Base (AutoEQ) EQ, and Layer-2 5-band Tone tilt EQ (`v1` paths keep frozen `1.2.0` keys; `v2` adds `AllPass`) |
 | `audio/mic/get`, `audio/mic/set` | microphone gain | |
-| `keys/map/get`, `keys/map/set`, `keys/map/clear` | page / entry / — | layer, source usage, action (including tap-hold, one-shot, Caps Word, macros, mouse, case hotkeys) |
-| `keys/macro/get`, `keys/macro/set`, `keys/combo/get`, `keys/combo/set` | slot / update | 8 hardware macros (up to 16 steps each) and 8 two-key combos |
+| `keys/map/get`, `keys/map/set`, `keys/map/clear` (+ `keys/map/v2/*`) | page / entry / — | layer, source usage, action (`v1` paths keep frozen `1.2.0` keys; `v2` adds `HwVolumeUp`/`HwVolumeDown`/`CycleHold`) |
+| `keys/macro/get`, `keys/macro/set`, `keys/combo/get`, `keys/combo/set` (+ `keys/combo/v2/*`) | slot / update | 8 hardware macros (up to 16 steps each) and 8 two-key combos (`v2` adds `1.3.0` case hotkeys) |
 | `keys/config/get`, `keys/config/set`, `keys/media/get`, `keys/media/set` | timing / gestures | Tap-Hold, One-Shot and Combo timing; hardware double-tap media gestures (`2x Shift`/`Backspace`/`Space`) |
 | `keys/hold/get`, `keys/hold/set`, `keys/hold/status`, `keys/hold/mode` | HOLD settings / mode | hardware HOLD / Pocket Lock (`Off` / `TransportOnly` / `FullLock`), chord (`LAlt + Enter` etc.), hold time (`600..3000 ms`), blocked counter |
 | `keys/status` | — | link state, frame counters, active layer, Caps Word, host LEDs |

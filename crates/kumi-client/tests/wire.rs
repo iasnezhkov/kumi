@@ -284,3 +284,111 @@ fn an_update_streams_the_image_into_the_inactive_slot() {
     c.transport_mut().link_mut().case.booted = None;
     assert_eq!(c.install_update(&image, |_, _| {}), Err(UpdateError::NoFreeSlot));
 }
+
+#[test]
+fn mismatched_response_key_for_pending_seq_fails_immediately_without_timeout() {
+    struct WrongKeyLink {
+        inbox: VecDeque<Vec<u8>>,
+        receives: usize,
+    }
+    impl FrameLink for WrongKeyLink {
+        type Error = &'static str;
+        fn send(&mut self, request: &[u8]) -> Result<(), &'static str> {
+            let (header, _) = frame::decode(request).unwrap();
+            self.inbox.push_back(encoded(Key::for_path::<()>("wrong/resp"), header.seq_no, &()));
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, &'static str> {
+            self.receives += 1;
+            self.inbox.pop_front().ok_or("timeout")
+        }
+    }
+    let mut c = Client::over(WrongKeyLink { inbox: VecDeque::new(), receives: 0 });
+    assert_eq!(c.ping(7), Err(ClientError::Transport(FrameError::Wire(WireError::UnknownKey))));
+    assert_eq!(c.link_mut().receives, 1);
+}
+
+#[test]
+fn v1_3_client_talks_seamlessly_to_v1_2_only_firmware() {
+    struct V12OnlyUsb {
+        controls: Controls,
+        case: Case,
+        inbox: VecDeque<Vec<u8>>,
+    }
+    impl FrameLink for V12OnlyUsb {
+        type Error = &'static str;
+        fn send(&mut self, request: &[u8]) -> Result<(), &'static str> {
+            let (header, _) = frame::decode(request).unwrap();
+            let v2_keys = [
+                GetEqBaseV2::REQ_KEY,
+                SetEqBaseV2::REQ_KEY,
+                GetEqV2::REQ_KEY,
+                SetEqV2::REQ_KEY,
+                GetKeymapV2::REQ_KEY,
+                SetKeyV2::REQ_KEY,
+                GetComboV2::REQ_KEY,
+                SetComboV2::REQ_KEY,
+            ];
+            let is_v2 = v2_keys.iter().any(|k| header.key == VarKey::Key8(*k));
+            if is_v2 {
+                self.inbox.push_back(encoded(ERROR_KEY, header.seq_no, &WireError::UnknownKey));
+                return Ok(());
+            }
+            let mut out = [0u8; 1024];
+            if let Some(used) = serve_frame(&mut self.controls, &mut self.case, request, &mut out) {
+                self.inbox.push_back(out[..used].to_vec());
+            }
+            Ok(())
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, &'static str> {
+            self.inbox.pop_front().ok_or("timeout")
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+            Ok(self.inbox.pop_front())
+        }
+    }
+    let mut c = Client::over(V12OnlyUsb {
+        controls: Controls::new(StoredSettings::default()),
+        case: Case { booted: Some(Slot::A), ..Case::default() },
+        inbox: VecDeque::new(),
+    });
+    let mut bands = heapless::Vec::new();
+    bands.push(EqBand { kind: FilterKind::Peak, frequency_hz: 1_000, q_milli: 1_000, gain_centi_db: 250 }).unwrap();
+    let profile = EqProfile { preamp_centi_db: -250, bands };
+    c.set_eq(EqSlotUpdate { slot: 0, profile: profile.clone() }).unwrap();
+    assert_eq!(c.eq(0).unwrap(), Some(profile.clone()));
+    c.set_eq_base(EqBaseSettings { enabled: true, profile: profile.clone() }).unwrap();
+    assert_eq!(c.eq_base().unwrap().profile, profile);
+
+    let entry = KeymapEntry { layer: 0, source: 4, action: KeyAction::CaseControl(CaseHotkey::CycleEq) };
+    c.set_key(entry).unwrap();
+    assert_eq!(c.keymap(KeymapPage { layer: 0, start: 0 }).unwrap().entries.as_slice(), &[entry]);
+
+    let combo = KeyCombo { key_a: 4, key_b: 5, action: KeyAction::CaseControl(CaseHotkey::ToggleMute) };
+    c.set_combo(ComboSlotUpdate { slot: 0, combo: Some(combo) }).unwrap();
+    assert_eq!(c.combo_slot(0).unwrap(), Some(combo));
+
+    let mut v2_bands = heapless::Vec::new();
+    v2_bands.push(EqBand { kind: FilterKind::AllPass, frequency_hz: 500, q_milli: 707, gain_centi_db: 0 }).unwrap();
+    assert_eq!(
+        c.set_eq(EqSlotUpdate { slot: 1, profile: EqProfile { preamp_centi_db: 0, bands: v2_bands } }),
+        Err(ClientError::Case(CaseError::Unsupported))
+    );
+    assert_eq!(
+        c.set_key(KeymapEntry { layer: 0, source: 5, action: KeyAction::CaseControl(CaseHotkey::CycleHold) }),
+        Err(ClientError::Case(CaseError::Unsupported))
+    );
+    assert_eq!(
+        c.set_combo(ComboSlotUpdate {
+            slot: 1,
+            combo: Some(KeyCombo { key_a: 6, key_b: 7, action: KeyAction::CaseControl(CaseHotkey::HwVolumeUp) }),
+        }),
+        Err(ClientError::Case(CaseError::Unsupported))
+    );
+
+    let key_ev = KeyEvent { source: 4, pressed: true, layer: 0, action: KeyAction::Key(4) };
+    c.link_mut().inbox.push_back(encoded(KeyEventTopic::TOPIC_KEY, frame::TOPIC_SEQUENCE, &key_ev));
+    let key_ev_v2 = KeyEvent { source: 5, pressed: true, layer: 0, action: KeyAction::CaseControl(CaseHotkey::CycleHold) };
+    c.link_mut().inbox.push_back(encoded(KeyEventV2Topic::TOPIC_KEY, frame::TOPIC_SEQUENCE, &key_ev_v2));
+    assert_eq!(c.events(4).unwrap(), [Event::Key(key_ev), Event::Key(key_ev_v2)]);
+}

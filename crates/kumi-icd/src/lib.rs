@@ -5,6 +5,7 @@ mod flags;
 
 pub mod audio;
 pub mod bench;
+pub mod compat;
 pub mod developer;
 pub mod device;
 pub mod error;
@@ -55,6 +56,14 @@ pub type SlotIndexResult = CaseResult<u8>;
 pub type AuthChallengeResult = CaseResult<AuthChallenge>;
 pub type SerialResult = CaseResult<Option<[u8; 8]>>;
 pub type EqSelection = Option<u8>;
+type V1EqBaseSettings = compat::v1::EqBaseSettings;
+type V1EqResult = compat::v1::EqResult;
+type V1EqSlotUpdate = compat::v1::EqSlotUpdate;
+type V1KeymapResult = compat::v1::KeymapResult;
+type V1KeymapEntry = compat::v1::KeymapEntry;
+type V1ComboResult = compat::v1::ComboResult;
+type V1ComboSlotUpdate = compat::v1::ComboSlotUpdate;
+type V1KeyEvent = compat::v1::KeyEvent;
 
 endpoints! {
     list = ENDPOINT_LIST;
@@ -85,13 +94,17 @@ endpoints! {
     | GetAudioSpectrum     | ()               | AudioSpectrum     | "audio/spectrum"        |
     | GetDspExtras         | ()               | DspExtras         | "audio/dsp-extras/get"  |
     | SetDspExtras         | DspExtras        | Ack               | "audio/dsp-extras/set"  |
-    | GetEqBase            | ()               | EqBaseSettings    | "audio/eq/base/get"     |
-    | SetEqBase            | EqBaseSettings   | Ack               | "audio/eq/base/set"     |
+    | GetEqBase            | ()               | V1EqBaseSettings  | "audio/eq/base/get"     |
+    | SetEqBase            | V1EqBaseSettings | Ack               | "audio/eq/base/set"     |
+    | GetEqBaseV2          | ()               | EqBaseSettings    | "audio/eq/base/v2/get"  |
+    | SetEqBaseV2          | EqBaseSettings   | Ack               | "audio/eq/base/v2/set"  |
     | GetToneEq            | ()               | ToneEqSettings    | "audio/eq/tone/get"     |
     | SetToneEq            | ToneEqSettings   | Ack               | "audio/eq/tone/set"     |
     | PlayTestTone         | TestToneRequest  | Ack               | "audio/test-tone"       |
-    | GetEq                | u8               | EqResult          | "audio/eq/get"          |
-    | SetEq                | EqSlotUpdate     | Ack               | "audio/eq/set"          |
+    | GetEq                | u8               | V1EqResult        | "audio/eq/get"          |
+    | SetEq                | V1EqSlotUpdate   | Ack               | "audio/eq/set"          |
+    | GetEqV2              | u8               | EqResult          | "audio/eq/v2/get"       |
+    | SetEqV2              | EqSlotUpdate     | Ack               | "audio/eq/v2/set"       |
     | SelectEq             | EqSelection      | Ack               | "audio/eq/select"       |
     | GetMic               | ()               | MicResult         | "audio/mic/get"         |
     | SetMic               | MicSettings      | Ack               | "audio/mic/set"         |
@@ -102,13 +115,17 @@ endpoints! {
     | SetHwVolume          | HwVolumeSettings | Ack               | "audio/volume/set"      |
     | GetSoundEngine       | ()               | SoundEngineSettings | "audio/engine/get"    |
     | SetSoundEngine       | SoundEngineSettings | Ack            | "audio/engine/set"      |
-    | GetKeymap            | KeymapPage       | KeymapResult      | "keys/map/get"          |
-    | SetKey               | KeymapEntry      | Ack               | "keys/map/set"          |
+    | GetKeymap            | KeymapPage       | V1KeymapResult    | "keys/map/get"          |
+    | SetKey               | V1KeymapEntry    | Ack               | "keys/map/set"          |
+    | GetKeymapV2          | KeymapPage       | KeymapResult      | "keys/map/v2/get"       |
+    | SetKeyV2             | KeymapEntry      | Ack               | "keys/map/v2/set"       |
     | ClearKeymap          | ()               | Ack               | "keys/map/clear"        |
     | GetMacro             | u8               | MacroResult       | "keys/macro/get"        |
     | SetMacro             | MacroSlotUpdate  | Ack               | "keys/macro/set"        |
-    | GetCombo             | u8               | ComboResult       | "keys/combo/get"        |
-    | SetCombo             | ComboSlotUpdate  | Ack               | "keys/combo/set"        |
+    | GetCombo             | u8               | V1ComboResult     | "keys/combo/get"        |
+    | SetCombo             | V1ComboSlotUpdate | Ack              | "keys/combo/set"        |
+    | GetComboV2           | u8               | ComboResult       | "keys/combo/v2/get"     |
+    | SetComboV2           | ComboSlotUpdate  | Ack               | "keys/combo/v2/set"     |
     | GetKeyConfig         | ()               | KeyConfig         | "keys/config/get"       |
     | SetKeyConfig         | KeyConfig        | Ack               | "keys/config/set"       |
     | GetMediaGestures     | ()               | MediaGestures     | "keys/media/get"        |
@@ -142,7 +159,8 @@ topics! {
     | TopicTy              | MessageTy        | Path                    |
     | -------              | ---------        | ----                    |
     | AudioStatusTopic     | AudioStatus      | "audio/status/changed"  |
-    | KeyEventTopic        | KeyEvent         | "keys/events"           |
+    | KeyEventTopic        | V1KeyEvent       | "keys/events"           |
+    | KeyEventV2Topic      | KeyEvent         | "keys/events/v2"        |
     | LogTopic             | LogLine          | "log"                   |
     | UartMirrorTopic      | ByteBlock        | "dev/uart/mirror"       |
 }

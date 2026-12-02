@@ -7,16 +7,17 @@ use kumi_icd::{
     ComboSlotUpdate, ConfirmBoot, DacExtras, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke, DevUartSend, DevUnlock,
     DevUnlockRequest, DeviceInfo, Diagnostics, DspExtras, DspSettings, EqBaseSettings, EqProfile, EqSelection, EqSlotUpdate,
     EventMask, FaultKind, FlashTestReport, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
-    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetHoldSettings,
-    GetHoldStatus, GetHwVolume, GetJackAutoStatus, GetJackSettings, GetKeyConfig, GetKeyboardStatus, GetKeymap, GetMacro,
-    GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetSoundEngine, GetTelemetry, GetToneEq, HoldMode,
-    HoldSettings, HoldStatus, HwVolumeSettings, I2cReply, I2cRequest, ImpedanceReport, JackAutoStatus, JackSettings, KeyAction,
-    KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry, KeymapPage, LAYERS, MacroProgram, MacroSlotUpdate,
-    MeasureImpedance, MediaGestures, MicSettings, OutputSettings, PairHostRequest, PeekRequest, PingEndpoint, PlayTestTone,
-    PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings, RotateSerial, SaveSettings, SelectEq, SetCombo,
-    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetHoldMode, SetHoldSettings, SetHwVolume, SetJackSettings,
-    SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic, SetOutputSettings, SetSoundEngine, SetToneEq, SettingsScope,
-    SlotTable, SoundEngineSettings, SubscribeEvents, SystemTelemetry, TestToneRequest, ToneEqSettings, WordBlock,
+    GetCombo, GetComboV2, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase,
+    GetEqBaseV2, GetEqV2, GetHoldSettings, GetHoldStatus, GetHwVolume, GetJackAutoStatus, GetJackSettings, GetKeyConfig,
+    GetKeyboardStatus, GetKeymap, GetKeymapV2, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots,
+    GetSoundEngine, GetTelemetry, GetToneEq, HoldMode, HoldSettings, HoldStatus, HwVolumeSettings, I2cReply, I2cRequest,
+    ImpedanceReport, JackAutoStatus, JackSettings, KeyAction, KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry,
+    KeymapPage, LAYERS, MacroProgram, MacroSlotUpdate, MeasureImpedance, MediaGestures, MicSettings, OutputSettings,
+    PairHostRequest, PeekRequest, PingEndpoint, PlayTestTone, PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings,
+    RotateSerial, SaveSettings, SelectEq, SetCombo, SetComboV2, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase,
+    SetEqBaseV2, SetEqV2, SetHoldMode, SetHoldSettings, SetHwVolume, SetJackSettings, SetKey, SetKeyConfig, SetKeyV2, SetMacro,
+    SetMediaGestures, SetMic, SetOutputSettings, SetSoundEngine, SetToneEq, SettingsScope, SlotTable, SoundEngineSettings,
+    SubscribeEvents, SystemTelemetry, TestToneRequest, ToneEqSettings, WordBlock,
 };
 use postcard_rpc::{Endpoint, Key};
 use serde::Serialize;
@@ -42,6 +43,10 @@ pub trait Transport {
     type Error;
 
     fn request(&mut self, request: Key, response: Key, payload: &[u8]) -> Result<Vec<u8>, Self::Error>;
+
+    fn is_unknown_endpoint(_error: &Self::Error) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -122,14 +127,34 @@ impl<T: Transport> Client<T> {
         self.transport
     }
 
+    fn call_keys<Req, Resp>(&mut self, req_key: Key, resp_key: Key, request: &Req) -> Result<Resp, ClientError<T::Error>>
+    where
+        Req: Serialize,
+        Resp: DeserializeOwned,
+    {
+        let payload = postcard::to_allocvec(request).map_err(|_| ClientError::Encode)?;
+        let response = self.transport.request(req_key, resp_key, &payload).map_err(ClientError::Transport)?;
+        postcard::from_bytes::<Resp>(&response).map_err(|_| ClientError::Decode)
+    }
+
+    fn call_case_keys<Req, R>(&mut self, req_key: Key, resp_key: Key, request: &Req) -> Result<R, ClientError<T::Error>>
+    where
+        Req: Serialize,
+        R: DeserializeOwned,
+    {
+        self.call_keys::<Req, CaseResult<R>>(req_key, resp_key, request)?.map_err(ClientError::Case)
+    }
+
+    fn is_unknown_err(error: &ClientError<T::Error>) -> bool {
+        matches!(error, ClientError::Transport(e) if T::is_unknown_endpoint(e))
+    }
+
     pub fn call<E: Endpoint>(&mut self, request: &E::Request) -> Result<E::Response, ClientError<T::Error>>
     where
         E::Request: Serialize,
         E::Response: DeserializeOwned,
     {
-        let payload = postcard::to_allocvec(request).map_err(|_| ClientError::Encode)?;
-        let response = self.transport.request(E::REQ_KEY, E::RESP_KEY, &payload).map_err(ClientError::Transport)?;
-        postcard::from_bytes::<E::Response>(&response).map_err(|_| ClientError::Decode)
+        self.call_keys::<E::Request, E::Response>(E::REQ_KEY, E::RESP_KEY, request)
     }
 
     pub fn call_case<E, R>(&mut self, request: &E::Request) -> Result<R, ClientError<T::Error>>
@@ -254,11 +279,22 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn eq_base(&mut self) -> Result<EqBaseSettings, ClientError<T::Error>> {
-        self.call::<GetEqBase>(&())
+        match self.call::<GetEqBaseV2>(&()) {
+            Err(err) if Self::is_unknown_err(&err) => self.call_keys(GetEqBase::REQ_KEY, GetEqBase::RESP_KEY, &()),
+            other => other,
+        }
     }
 
     pub fn set_eq_base(&mut self, base: EqBaseSettings) -> Result<(), ClientError<T::Error>> {
-        self.call_case::<SetEqBase, _>(&base)
+        match self.call_case::<SetEqBaseV2, _>(&base) {
+            Err(err) if Self::is_unknown_err(&err) => {
+                if !base.is_v1() {
+                    return Err(ClientError::Case(CaseError::Unsupported));
+                }
+                self.call_case_keys(SetEqBase::REQ_KEY, SetEqBase::RESP_KEY, &base)
+            }
+            other => other,
+        }
     }
 
     pub fn tone_eq(&mut self) -> Result<ToneEqSettings, ClientError<T::Error>> {
@@ -274,11 +310,22 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn eq(&mut self, slot: u8) -> Result<Option<EqProfile>, ClientError<T::Error>> {
-        self.call_case::<GetEq, _>(&slot)
+        match self.call_case::<GetEqV2, _>(&slot) {
+            Err(err) if Self::is_unknown_err(&err) => self.call_case_keys(GetEq::REQ_KEY, GetEq::RESP_KEY, &slot),
+            other => other,
+        }
     }
 
     pub fn set_eq(&mut self, update: EqSlotUpdate) -> Result<(), ClientError<T::Error>> {
-        self.call_case::<SetEq, _>(&update)
+        match self.call_case::<SetEqV2, _>(&update) {
+            Err(err) if Self::is_unknown_err(&err) => {
+                if !update.is_v1() {
+                    return Err(ClientError::Case(CaseError::Unsupported));
+                }
+                self.call_case_keys(SetEq::REQ_KEY, SetEq::RESP_KEY, &update)
+            }
+            other => other,
+        }
     }
 
     pub fn select_eq(&mut self, selection: EqSelection) -> Result<(), ClientError<T::Error>> {
@@ -338,7 +385,10 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn keymap(&mut self, page: KeymapPage) -> Result<KeymapChunk, ClientError<T::Error>> {
-        self.call_case::<GetKeymap, _>(&page)
+        match self.call_case::<GetKeymapV2, _>(&page) {
+            Err(err) if Self::is_unknown_err(&err) => self.call_case_keys(GetKeymap::REQ_KEY, GetKeymap::RESP_KEY, &page),
+            other => other,
+        }
     }
 
     pub fn keymap_all(&mut self, layer: u8) -> Result<Vec<KeymapEntry>, ClientError<T::Error>> {
@@ -364,7 +414,15 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn set_key(&mut self, entry: KeymapEntry) -> Result<(), ClientError<T::Error>> {
-        self.call_case::<SetKey, _>(&entry)
+        match self.call_case::<SetKeyV2, _>(&entry) {
+            Err(err) if Self::is_unknown_err(&err) => {
+                if !entry.is_v1() {
+                    return Err(ClientError::Case(CaseError::Unsupported));
+                }
+                self.call_case_keys(SetKey::REQ_KEY, SetKey::RESP_KEY, &entry)
+            }
+            other => other,
+        }
     }
 
     pub fn unmap_key(&mut self, layer: u8, source: u8) -> Result<(), ClientError<T::Error>> {
@@ -384,11 +442,22 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn combo_slot(&mut self, slot: u8) -> Result<Option<KeyCombo>, ClientError<T::Error>> {
-        self.call_case::<GetCombo, _>(&slot)
+        match self.call_case::<GetComboV2, _>(&slot) {
+            Err(err) if Self::is_unknown_err(&err) => self.call_case_keys(GetCombo::REQ_KEY, GetCombo::RESP_KEY, &slot),
+            other => other,
+        }
     }
 
     pub fn set_combo(&mut self, update: ComboSlotUpdate) -> Result<(), ClientError<T::Error>> {
-        self.call_case::<SetCombo, _>(&update)
+        match self.call_case::<SetComboV2, _>(&update) {
+            Err(err) if Self::is_unknown_err(&err) => {
+                if !update.is_v1() {
+                    return Err(ClientError::Case(CaseError::Unsupported));
+                }
+                self.call_case_keys(SetCombo::REQ_KEY, SetCombo::RESP_KEY, &update)
+            }
+            other => other,
+        }
     }
 
     pub fn key_config(&mut self) -> Result<KeyConfig, ClientError<T::Error>> {

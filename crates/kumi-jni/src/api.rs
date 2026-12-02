@@ -220,17 +220,65 @@ where
     serde_json::to_value(response).map_err(|_| fail("Encode"))
 }
 
+fn call_compat_plain<Req, Resp, F, T>(client: &mut Client<T>, request: &str, run: F) -> Result<Value, Value>
+where
+    Req: DeserializeOwned,
+    Resp: Serialize,
+    T: Transport<Error = FrameError<String>>,
+    F: FnOnce(&mut Client<T>, Req) -> Result<Resp, ClientError<FrameError<String>>>,
+{
+    let request: Req =
+        serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
+    let response = run(client, request).map_err(client_error)?;
+    serde_json::to_value(response).map_err(|_| fail("Encode"))
+}
+
+fn call_compat_case<Req, Resp, F, T>(client: &mut Client<T>, request: &str, run: F) -> Result<Value, Value>
+where
+    Req: DeserializeOwned,
+    Resp: Serialize,
+    T: Transport<Error = FrameError<String>>,
+    F: FnOnce(&mut Client<T>, Req) -> Result<Resp, ClientError<FrameError<String>>>,
+{
+    let request: Req =
+        serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
+    let response: CaseResult<Resp> = match run(client, request) {
+        Ok(value) => Ok(value),
+        Err(ClientError::Case(error)) => Err(error),
+        Err(error) => return Err(client_error(error)),
+    };
+    serde_json::to_value(response).map_err(|_| fail("Encode"))
+}
+
 macro_rules! routes {
     ($($endpoint:ty),* $(,)?) => {
         fn routed<T: Transport<Error = FrameError<String>>>(client: &mut Client<T>, path: &str, request: &str) -> Result<Value, Value> {
             match path {
+                p if p == GetEqBase::PATH => call_compat_plain::<(), EqBaseSettings, _, _>(client, request, |c, ()| c.eq_base()),
+                p if p == SetEqBase::PATH => call_compat_case::<EqBaseSettings, (), _, _>(client, request, Client::set_eq_base),
+                p if p == GetEq::PATH => call_compat_case::<u8, Option<EqProfile>, _, _>(client, request, Client::eq),
+                p if p == SetEq::PATH => call_compat_case::<EqSlotUpdate, (), _, _>(client, request, Client::set_eq),
+                p if p == GetKeymap::PATH => call_compat_case::<KeymapPage, KeymapChunk, _, _>(client, request, Client::keymap),
+                p if p == SetKey::PATH => call_compat_case::<KeymapEntry, (), _, _>(client, request, Client::set_key),
+                p if p == GetCombo::PATH => call_compat_case::<u8, Option<KeyCombo>, _, _>(client, request, Client::combo_slot),
+                p if p == SetCombo::PATH => call_compat_case::<ComboSlotUpdate, (), _, _>(client, request, Client::set_combo),
                 $(p if p == <$endpoint as Endpoint>::PATH => call_one::<$endpoint, _>(client, request),)*
                 _ => Err(fail("UnknownPath")),
             }
         }
 
         pub fn endpoint_paths() -> Vec<&'static str> {
-            vec![$(<$endpoint as Endpoint>::PATH),*]
+            vec![
+                GetEqBase::PATH,
+                SetEqBase::PATH,
+                GetEq::PATH,
+                SetEq::PATH,
+                GetKeymap::PATH,
+                SetKey::PATH,
+                GetCombo::PATH,
+                SetCombo::PATH,
+                $(<$endpoint as Endpoint>::PATH),*
+            ]
         }
     };
 }
@@ -262,13 +310,13 @@ routes!(
     GetAudioSpectrum,
     GetDspExtras,
     SetDspExtras,
-    GetEqBase,
-    SetEqBase,
+    GetEqBaseV2,
+    SetEqBaseV2,
     GetToneEq,
     SetToneEq,
     PlayTestTone,
-    GetEq,
-    SetEq,
+    GetEqV2,
+    SetEqV2,
     SelectEq,
     GetMic,
     SetMic,
@@ -279,13 +327,13 @@ routes!(
     SetHwVolume,
     GetSoundEngine,
     SetSoundEngine,
-    GetKeymap,
-    SetKey,
+    GetKeymapV2,
+    SetKeyV2,
     ClearKeymap,
     GetMacro,
     SetMacro,
-    GetCombo,
-    SetCombo,
+    GetComboV2,
+    SetComboV2,
     GetKeyConfig,
     SetKeyConfig,
     GetMediaGestures,

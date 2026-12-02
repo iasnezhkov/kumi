@@ -170,6 +170,7 @@ impl<L: FrameLink> FrameTransport<L> {
             if header.key == VarKey::Key8(ERROR_KEY) {
                 return Sorted::Failed(postcard::from_bytes::<WireError>(body).unwrap_or(WireError::DeserFailed));
             }
+            return Sorted::Failed(WireError::UnknownKey);
         }
         self.state.discarded_frames = self.state.discarded_frames.wrapping_add(1);
         Sorted::Other
@@ -178,6 +179,10 @@ impl<L: FrameLink> FrameTransport<L> {
 
 impl<L: FrameLink> Transport for FrameTransport<L> {
     type Error = FrameError<L::Error>;
+
+    fn is_unknown_endpoint(error: &Self::Error) -> bool {
+        matches!(error, FrameError::Wire(WireError::UnknownKey))
+    }
 
     fn request(&mut self, request: Key, response: Key, payload: &[u8]) -> Result<Vec<u8>, Self::Error> {
         let mut seq = self.state.sequence.wrapping_add(1);

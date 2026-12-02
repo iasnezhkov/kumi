@@ -131,7 +131,7 @@ fn device_side_errors_reach_the_caller_as_values() {
     assert_eq!(c.diagnostics(), Err(ClientError::Case(CaseError::Unsupported)));
     assert_eq!(c.subscribe(EventMask::KEYS), Err(ClientError::Case(CaseError::Unsupported)));
     assert!(c.mic().is_ok());
-    assert_eq!(c.call::<GetEq>(&EQ_SLOTS).unwrap(), Err(CaseError::InvalidArgument));
+    assert_eq!(c.call::<GetEqV2>(&EQ_SLOTS).unwrap(), Err(CaseError::InvalidArgument));
 }
 
 #[test]

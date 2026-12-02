@@ -506,6 +506,16 @@ class KumiSession(
             val readAudio = caps.audioOut || caps.persistentSettings
             val readEq = caps.parametricEq || caps.persistentSettings
             val slots = runCatching { c.slots() }.getOrNull()
+            _state.update {
+                it.copy(
+                    connected = true,
+                    device = device,
+                    slots = slots,
+                    authStatus = authStatus,
+                    localHostFingerprint = localFingerprint,
+                    loading = true,
+                )
+            }
             val output = if (readAudio) runCatching { c.output() }.getOrNull() else null
             val dsp = if (readAudio) runCatching { c.dsp() }.getOrNull() else null
             val dspExtras = if (readAudio) runCatching { c.dspExtras() }.getOrNull() else null

@@ -84,6 +84,12 @@ pub enum FilterKind {
     AllPass,
 }
 
+impl FilterKind {
+    pub const fn is_v1(self) -> bool {
+        !matches!(self, Self::AllPass)
+    }
+}
+
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EqBand {
     pub kind: FilterKind,
@@ -282,6 +288,10 @@ impl EqBaseSettings {
     pub fn is_valid(&self) -> bool {
         self.profile.is_valid()
     }
+
+    pub fn is_v1(&self) -> bool {
+        self.profile.is_v1()
+    }
 }
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -357,11 +367,19 @@ impl EqProfile {
     pub fn is_valid(&self) -> bool {
         (Self::MIN_PREAMP_CENTI_DB..=0).contains(&self.preamp_centi_db) && self.bands.iter().all(EqBand::is_valid)
     }
+
+    pub fn is_v1(&self) -> bool {
+        self.bands.iter().all(|b| b.kind.is_v1())
+    }
 }
 
 impl EqSlotUpdate {
     pub fn is_valid(&self) -> bool {
         self.slot < EQ_SLOTS && self.profile.is_valid()
+    }
+
+    pub fn is_v1(&self) -> bool {
+        self.profile.is_v1()
     }
 }
 

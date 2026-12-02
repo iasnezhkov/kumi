@@ -587,4 +587,21 @@ class KumiSessionTest {
         assertTrue(rig.session.isLiveConnected)
         assertEquals(fwBefore, rig.state.device?.firmware)
     }
+
+    @Test
+    fun loadAllPublishesConnectedAndDeviceBeforeSecondaryReadsComplete() = runTest {
+        val rig = Rig(this)
+        var connectedDuringOutput = false
+        var devicePresentDuringOutput = false
+        rig.bridge.handlers["audio/output/get"] = {
+            connectedDuringOutput = rig.state.connected
+            devicePresentDuringOutput = rig.state.device != null && rig.state.slots != null
+            """{"ok":${Contract.json.getJSONObject("output")}}"""
+        }
+        rig.session.refreshNow()
+        assertTrue(connectedDuringOutput)
+        assertTrue(devicePresentDuringOutput)
+        assertTrue(rig.state.connected)
+        assertFalse(rig.state.loading)
+    }
 }

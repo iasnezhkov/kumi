@@ -310,3 +310,84 @@ fn an_unconfirmed_update_rolls_back_after_its_trial_boots() {
     assert_eq!(ok(&s.call("device/info", Value::Null))["firmware"]["minor"], 1);
     assert_eq!(ok(&s.call("system/reboot", json!("OtherSlot"))), &json!({ "Err": "WrongState" }));
 }
+
+#[test]
+fn jni_bridge_reads_and_writes_v1_2_only_firmware_seamlessly() {
+    use kumi_client::wire::FrameLink;
+    use kumi_icd::{
+        GetComboV2, GetEqBaseV2, GetEqV2, GetKeymapV2, SetComboV2, SetEqBaseV2, SetEqV2, SetKeyV2, frame,
+    };
+    use postcard_rpc::Endpoint;
+    use postcard_rpc::header::VarKey;
+    use postcard_rpc::standard_icd::{ERROR_KEY, WireError};
+
+    struct V12BridgeLink {
+        sim: Sim,
+        error_reply: Option<Vec<u8>>,
+    }
+    impl FrameLink for V12BridgeLink {
+        type Error = String;
+        fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+            let (hdr, _) = frame::decode(bytes).ok_or_else(|| "bad frame".to_string())?;
+            let v2_keys = [
+                GetEqBaseV2::REQ_KEY,
+                SetEqBaseV2::REQ_KEY,
+                GetEqV2::REQ_KEY,
+                SetEqV2::REQ_KEY,
+                GetKeymapV2::REQ_KEY,
+                SetKeyV2::REQ_KEY,
+                GetComboV2::REQ_KEY,
+                SetComboV2::REQ_KEY,
+            ];
+            if v2_keys.iter().any(|k| hdr.key == VarKey::Key8(*k)) {
+                let mut out = [0u8; 64];
+                let used = frame::encode(ERROR_KEY, hdr.seq_no, &WireError::UnknownKey, &mut out).unwrap();
+                self.error_reply = Some(out[..used].to_vec());
+                return Ok(());
+            }
+            if self.sim.send(bytes) { Ok(()) } else { Err("send".into()) }
+        }
+        fn receive(&mut self) -> Result<Vec<u8>, String> {
+            if let Some(err) = self.error_reply.take() {
+                return Ok(err);
+            }
+            self.sim.receive().ok_or_else(|| "timeout".into())
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>, String> {
+            if let Some(err) = self.error_reply.take() {
+                return Ok(Some(err));
+            }
+            Ok(self.sim.receive())
+        }
+    }
+
+    let mut inner = Sim::new();
+    inner.set_mode(Mode::Kumi);
+    let mut link = V12BridgeLink { sim: inner, error_reply: None };
+    let mut wire = WireState::default();
+    let eq_req = json!({
+        "slot": 0,
+        "profile": {
+            "preamp_centi_db": -100,
+            "bands": [{ "kind": "Peak", "frequency_hz": 1000, "q_milli": 1000, "gain_centi_db": 200 }]
+        }
+    });
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "audio/eq/set", &eq_req.to_string())), &json!({ "Ok": null }));
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "audio/eq/get", "0"))["Ok"]["preamp_centi_db"], -100);
+    assert_eq!(
+        ok(&api::call(&mut link, &mut wire, "audio/eq/base/get", "null"))["enabled"],
+        false
+    );
+    let key_req = json!({ "layer": 0, "source": 4, "action": { "CaseControl": "CycleEq" } });
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/map/set", &key_req.to_string())), &json!({ "Ok": null }));
+    assert_eq!(
+        ok(&api::call(&mut link, &mut wire, "keys/map/get", r#"{"layer":0,"start":0}"#))["Ok"]["entries"][0]["source"],
+        4
+    );
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/combo/get", "0")), &json!({ "Ok": null }));
+    let v2_key = json!({ "layer": 0, "source": 5, "action": { "CaseControl": "CycleHold" } });
+    assert_eq!(
+        ok(&api::call(&mut link, &mut wire, "keys/map/set", &v2_key.to_string())),
+        &json!({ "Err": "Unsupported" })
+    );
+}

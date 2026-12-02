@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-use kumi_icd::{AudioStatus, AudioStatusTopic, ByteBlock, KeyEvent, KeyEventTopic, LogLine, LogTopic, UartMirrorTopic};
+use kumi_icd::{
+    AudioStatus, AudioStatusTopic, ByteBlock, KeyEvent, KeyEventTopic, KeyEventV2Topic, LogLine, LogTopic, UartMirrorTopic,
+};
 use postcard_rpc::Topic;
 use postcard_rpc::header::VarKey;
 use serde::de::DeserializeOwned;
@@ -22,10 +24,7 @@ fn matches<T: Topic>(key: &VarKey) -> bool {
     *key == VarKey::Key8(T::TOPIC_KEY)
 }
 
-fn message<T: Topic>(payload: &[u8]) -> Option<T::Message>
-where
-    T::Message: DeserializeOwned,
-{
+fn decode_as<T: DeserializeOwned>(payload: &[u8]) -> Option<T> {
     postcard::from_bytes(payload).ok()
 }
 
@@ -33,16 +32,17 @@ impl Event {
     pub fn is_topic(key: &VarKey) -> bool {
         matches::<AudioStatusTopic>(key)
             || matches::<KeyEventTopic>(key)
+            || matches::<KeyEventV2Topic>(key)
             || matches::<LogTopic>(key)
             || matches::<UartMirrorTopic>(key)
     }
 
     pub fn decode(key: &VarKey, payload: &[u8]) -> Option<Self> {
         match key {
-            k if matches::<AudioStatusTopic>(k) => message::<AudioStatusTopic>(payload).map(Event::Audio),
-            k if matches::<KeyEventTopic>(k) => message::<KeyEventTopic>(payload).map(Event::Key),
-            k if matches::<LogTopic>(k) => message::<LogTopic>(payload).map(Event::Log),
-            k if matches::<UartMirrorTopic>(k) => message::<UartMirrorTopic>(payload).map(Event::Uart),
+            k if matches::<AudioStatusTopic>(k) => decode_as::<AudioStatus>(payload).map(Event::Audio),
+            k if matches::<KeyEventTopic>(k) || matches::<KeyEventV2Topic>(k) => decode_as::<KeyEvent>(payload).map(Event::Key),
+            k if matches::<LogTopic>(k) => decode_as::<LogLine>(payload).map(Event::Log),
+            k if matches::<UartMirrorTopic>(k) => decode_as::<ByteBlock>(payload).map(Event::Uart),
             _ => None,
         }
     }
