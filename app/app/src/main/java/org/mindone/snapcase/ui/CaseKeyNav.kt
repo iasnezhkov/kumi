@@ -677,6 +677,7 @@ fun KeyboardShortcutOverlay(
     ) {
         Card(
             shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             modifier = Modifier.fillMaxWidth(),
         ) {

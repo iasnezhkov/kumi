@@ -14,7 +14,7 @@ use embassy_usb_driver::{Endpoint, EndpointIn, EndpointOut};
 use heapless::Deque;
 use kumi_control::{AutoSave, Controls, SaveTrigger};
 use kumi_icd::*;
-use kumi_keymap::{KeyboardReport, MouseReport, Output};
+use kumi_keymap::{Input, KeyboardReport, MouseReport, Output};
 use kumi_runtime_core::{SETTINGS_SETTLE_MS, Storage};
 use kumi_service::Provider;
 use kumi_settings::StoredSettings;
@@ -30,9 +30,11 @@ const PRESENCE_TIER2_HOLD_MS: u32 = 2_000;
 const PRESENCE_PASSTHROUGH_HOLD_MS: u32 = 3_000;
 const PRESENCE_TIER2_WINDOW_MS: u32 = 60_000;
 const MOD_LSHIFT: u8 = 0x02;
+const MOD_LALT: u8 = 0x04;
 const KEY_ENTER: u8 = 0x28;
 const KEY_BACKSPACE: u8 = 0x2A;
 const KEY_SPACE: u8 = 0x2C;
+const UNPLUG_PAUSE_PULSE_MS: u32 = 24;
 const AUDIO_DIAG_COOLDOWN_MS: u32 = 2_000;
 const EXPLICIT_SAVE_COOLDOWN_MS: u32 = 2_000;
 const AUTH_FAIL_BACKOFF_MS: u32 = 500;
@@ -44,6 +46,7 @@ pub struct Shared {
     consumer: Cell<u16>,
     mouse: Cell<MouseReport>,
     reports: RefCell<Deque<(KeyboardReport, u16, MouseReport), 32>>,
+    hid_resync: Cell<bool>,
     protocol: Cell<HidProtocolMode>,
     pub leds: Cell<u8>,
     idle: [Cell<u32>; 2],
@@ -76,6 +79,13 @@ pub struct Shared {
     chord_kind: Cell<u8>,
     chord_since_ms: Cell<u32>,
     chord_fired: Cell<bool>,
+    hold_mode: Cell<HoldMode>,
+    hold_blocked: Cell<u32>,
+    hold_chord_since: Cell<Option<u32>>,
+    hold_chord_swallow: Cell<bool>,
+    hold_chord_buffered: Cell<Option<Input>>,
+    hold_release_pending: Cell<bool>,
+    unplug_pause_release_at: Cell<Option<u32>>,
     fault: Cell<Option<FaultKind>>,
     mirror: Cell<bool>,
     mirror_batch: RefCell<heapless::Vec<u8, BYTE_BLOCK>>,
@@ -108,6 +118,7 @@ impl Shared {
             consumer: Cell::new(0),
             mouse: Cell::new(MouseReport::default()),
             reports: RefCell::new(Deque::new()),
+            hid_resync: Cell::new(false),
             protocol: Cell::new(HidProtocolMode::Report),
             leds: Cell::new(0),
             idle: [Cell::new(u32::MAX), Cell::new(u32::MAX)],
@@ -140,6 +151,13 @@ impl Shared {
             chord_kind: Cell::new(0),
             chord_since_ms: Cell::new(0),
             chord_fired: Cell::new(false),
+            hold_mode: Cell::new(HoldMode::Off),
+            hold_blocked: Cell::new(0),
+            hold_chord_since: Cell::new(None),
+            hold_chord_swallow: Cell::new(false),
+            hold_chord_buffered: Cell::new(None),
+            hold_release_pending: Cell::new(false),
+            unplug_pause_release_at: Cell::new(None),
             fault: Cell::new(None),
             mirror: Cell::new(false),
             mirror_batch: RefCell::new(heapless::Vec::new()),
@@ -169,6 +187,177 @@ impl Shared {
             || !self.reports.borrow().is_empty()
             || !self.events.borrow().is_empty()
             || !self.mirrored.borrow().is_empty()
+    }
+
+    pub fn has_pending_hid_reports(&self) -> bool {
+        !self.reports.borrow().is_empty()
+    }
+
+    pub fn hold_mode(&self) -> HoldMode {
+        self.hold_mode.get()
+    }
+
+    pub fn hold_chord_active(&self) -> bool {
+        self.hold_chord_since.get().is_some()
+    }
+
+    pub fn take_hold_release_pending(&self) -> bool {
+        self.hold_release_pending.replace(false)
+    }
+
+    pub fn note_hold_blocked(&self) {
+        self.hold_blocked.set(self.hold_blocked.get().saturating_add(1));
+    }
+
+    pub fn hold_status(&self) -> HoldStatus {
+        HoldStatus { mode: self.hold_mode.get(), blocked_events: self.hold_blocked.get() }
+    }
+
+    pub fn set_hold_mode_internal(&self, mode: HoldMode) {
+        let prev = self.hold_mode.replace(mode);
+        if prev != mode && mode != HoldMode::Off {
+            self.hold_blocked.set(0);
+        }
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn toggle_hold_mode(&self) -> HoldMode {
+        let next = if self.hold_mode.get() == HoldMode::Off {
+            let def = self.controls.borrow().hold_settings().default_mode;
+            if def == HoldMode::Off { HoldMode::TransportOnly } else { def }
+        } else {
+            HoldMode::Off
+        };
+        self.set_hold_mode_internal(next);
+        next
+    }
+
+    pub fn clear_hid_outputs(&self) {
+        self.report(&Output::default());
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum HoldChordAction {
+    Pass,
+    Swallow,
+    Replay(Input),
+    Toggled,
+}
+
+impl Shared {
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn poll_hold_chord(&self, input: &Input, mono_ms: u32) -> HoldChordAction {
+        let kbd = &input.keyboard;
+        let settings = self.controls.borrow().hold_settings();
+        let empty = kbd.modifiers == 0 && kbd.keys == [0; 6];
+        if self.hold_chord_swallow.get() {
+            if empty {
+                self.hold_chord_swallow.set(false);
+            }
+            return HoldChordAction::Swallow;
+        }
+        let (req_mod, req_key) = match settings.chord {
+            HoldChord::AltEnter => (MOD_LALT, KEY_ENTER),
+            HoldChord::AltBackspace => (MOD_LALT, KEY_BACKSPACE),
+            HoldChord::ShiftEnter => (MOD_LSHIFT, KEY_ENTER),
+            HoldChord::Disabled => {
+                self.hold_chord_since.set(None);
+                let buffered = self.hold_chord_buffered.take();
+                return match buffered {
+                    Some(prev) => HoldChordAction::Replay(prev),
+                    None => HoldChordAction::Pass,
+                };
+            }
+        };
+        let other_keys = kbd.keys.iter().any(|&k| k != 0 && k != req_key);
+        let matched = kbd.modifiers == req_mod && kbd.keys.contains(&req_key) && !other_keys;
+        if !matched {
+            self.hold_chord_since.set(None);
+            return match self.hold_chord_buffered.take() {
+                Some(prev) => HoldChordAction::Replay(prev),
+                None => HoldChordAction::Pass,
+            };
+        }
+        let Some(since) = self.hold_chord_since.get() else {
+            if self.keyboard.get().keys.contains(&req_key) {
+                return HoldChordAction::Pass;
+            }
+            self.hold_chord_since.set(Some(mono_ms));
+            self.hold_chord_buffered.set(Some(*input));
+            return HoldChordAction::Swallow;
+        };
+        if mono_ms.wrapping_sub(since) >= u32::from(settings.chord_hold_ms) {
+            self.hold_chord_since.set(None);
+            self.hold_chord_buffered.set(None);
+            self.hold_chord_swallow.set(true);
+            self.toggle_hold_mode();
+            return HoldChordAction::Toggled;
+        }
+        HoldChordAction::Swallow
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn trigger_unplug_pause(&self, mono_ms: u32) {
+        if !self.configured.get() || self.suspended.get() || self.protocol.get() != HidProtocolMode::Report {
+            return;
+        }
+        let out = Output {
+            keyboard: self.keyboard.get(),
+            consumer: kumi_keymap::CONSUMER_PAUSE,
+            mouse: self.mouse.get(),
+            ..Output::default()
+        };
+        self.report(&out);
+        self.unplug_pause_release_at.set(Some(mono_ms.wrapping_add(UNPLUG_PAUSE_PULSE_MS)));
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn tick_unplug_pause(&self, mono_ms: u32) -> bool {
+        if let Some(at) = self.unplug_pause_release_at.get()
+            && mono_ms.wrapping_sub(at) < 0x8000_0000
+        {
+            self.unplug_pause_release_at.set(None);
+            if self.consumer.get() == kumi_keymap::CONSUMER_PAUSE {
+                let out = Output { keyboard: self.keyboard.get(), consumer: 0, mouse: self.mouse.get(), ..Output::default() };
+                self.report(&out);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn unplug_pause_pending(&self) -> bool {
+        self.unplug_pause_release_at.get().is_some()
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn adjust_hw_volume(&self, delta_sign: i16) {
+        let mut controls = self.controls.borrow_mut();
+        let mut hw = controls.hw_volume();
+        let auto_status = self.uac.borrow().jack_auto_status(&controls);
+        let current = auto_status.effective_hw_volume_centi_db;
+        let step = i32::from(hw.step_centi_db) * i32::from(delta_sign);
+        let max_vol = auto_status.effective_limit_centi_db;
+        let next = (i32::from(current) + step).clamp(i32::from(HW_VOLUME_MIN_CENTI_DB), i32::from(max_vol)) as i16;
+        if next == current && hw.hw_volume_centi_db == next {
+            return;
+        }
+        hw.hw_volume_centi_db = next;
+        let tier = self.uac.borrow().current_tier();
+        if hw.remember_per_tier
+            && let Some(idx) = tier.index()
+        {
+            hw.tier_volume_centi_db[idx] = Some(next);
+        }
+        let _ = controls.set_hw_volume(hw);
+        drop(controls);
+        self.uac.borrow_mut().set_runtime_hw_volume(next);
     }
 
     pub fn developer(&self) -> Ack {
@@ -423,7 +612,8 @@ impl Shared {
         false
     }
 
-    pub fn apply_case_hotkeys(&self, hotkeys: &[CaseHotkey]) {
+    pub fn apply_case_hotkeys(&self, hotkeys: &[CaseHotkey]) -> bool {
+        let mut hold_toggled = false;
         for &hotkey in hotkeys {
             match hotkey {
                 CaseHotkey::ToggleMute => {
@@ -441,6 +631,8 @@ impl Shared {
                         }
                     }
                     let _ = controls.select_eq(next);
+                    drop(controls);
+                    self.uac.borrow_mut().set_manual_eq_override();
                 }
                 CaseHotkey::CycleFilter => {
                     let mut controls = self.controls.borrow_mut();
@@ -480,7 +672,8 @@ impl Shared {
                 CaseHotkey::ToggleLineOut => {
                     let mut controls = self.controls.borrow_mut();
                     let mut extras = controls.dac_extras();
-                    if extras.line_out || controls.output().volume_limit_centi_db >= 0 {
+                    let effective_limit = self.uac.borrow().jack_auto_status(&controls).effective_limit_centi_db;
+                    if extras.line_out || effective_limit >= 0 {
                         extras.line_out = !extras.line_out;
                         let _ = controls.set_dac_extras(extras);
                     }
@@ -491,9 +684,20 @@ impl Shared {
                     dsp.loudness = !dsp.loudness;
                     let _ = controls.set_dsp(dsp);
                 }
+                CaseHotkey::HwVolumeUp => {
+                    self.adjust_hw_volume(1);
+                }
+                CaseHotkey::HwVolumeDown => {
+                    self.adjust_hw_volume(-1);
+                }
+                CaseHotkey::CycleHold => {
+                    self.toggle_hold_mode();
+                    hold_toggled = true;
+                }
                 CaseHotkey::ToggleCapsWord => {}
             }
         }
+        hold_toggled
     }
 
     pub fn report(&self, output: &Output) {
@@ -533,6 +737,7 @@ impl embassy_usb::Handler for Lifecycle<'_> {
         self.0.leds.set(0);
         self.0.idle.iter().for_each(|idle| idle.set(u32::MAX));
         self.0.reports.borrow_mut().clear();
+        self.0.hid_resync.set(false);
         self.0.subscribed.set(false);
         self.0.events.borrow_mut().clear();
         self.0.startup_log.set(false);
@@ -544,6 +749,13 @@ impl embassy_usb::Handler for Lifecycle<'_> {
         self.0.unlocked_until.set(None);
         self.0.clear_presence();
         self.0.clear_auth_session();
+        self.0.hold_chord_since.set(None);
+        self.0.hold_chord_swallow.set(false);
+        self.0.hold_chord_buffered.set(None);
+        self.0.hold_release_pending.set(false);
+        if self.0.unplug_pause_release_at.take().is_some() && self.0.consumer.get() == kumi_keymap::CONSUMER_PAUSE {
+            self.0.consumer.set(0);
+        }
         self.0.stop_mirror();
         self.0.uart_tx.borrow_mut().clear();
         #[cfg(feature = "lab")]
@@ -562,6 +774,19 @@ impl embassy_usb::Handler for Lifecycle<'_> {
         crate::lab::usb(if suspended { crate::lab::usb_event::SUSPEND } else { crate::lab::usb_event::RESUME });
         if suspended {
             self.0.clear_presence();
+            self.0.hold_chord_since.set(None);
+            self.0.hold_chord_swallow.set(false);
+            self.0.hold_chord_buffered.set(None);
+            if self.0.unplug_pause_release_at.take().is_some() && self.0.consumer.get() == kumi_keymap::CONSUMER_PAUSE {
+                self.0.consumer.set(0);
+                self.0.hid_resync.set(true);
+            }
+            let mut reports = self.0.reports.borrow_mut();
+            if !reports.is_empty() {
+                reports.clear();
+                self.0.hid_resync.set(true);
+            }
+            drop(reports);
             self.0.flush.set(Some(SaveTrigger::Sleeping));
         } else {
             self.0.touch_activity();
@@ -655,6 +880,8 @@ impl RequestHandler for HidControl<'_> {
 struct Services<'a> {
     shared: &'a Shared,
     jedec: [u8; 3],
+    volume_limit: i16,
+    measured_impedance: Option<ImpedanceReport>,
 }
 
 impl Services<'_> {
@@ -860,6 +1087,9 @@ impl Provider for Services<'_> {
         }
         let result = self.shared.audio.borrow_mut().measure_impedance();
         self.shared.last_impedance_ms.set(Some((board::monotonic_us() / 1_000) as u32));
+        if let Ok(report) = result {
+            self.measured_impedance = Some(report);
+        }
         result
     }
 
@@ -879,12 +1109,42 @@ impl Provider for Services<'_> {
         {
             return Err(CaseError::Busy);
         }
-        let volume_limit = self.shared.controls.borrow().output().volume_limit_centi_db;
-        let result = self.shared.audio.borrow_mut().start_test_tone(request, now_ms, volume_limit);
+        let result = self.shared.audio.borrow_mut().start_test_tone(request, now_ms, self.volume_limit);
         if result.is_ok() && request.frequency_hz != 0 {
             self.shared.last_test_tone_ms.set(Some(now_ms));
         }
         result
+    }
+
+    fn jack_auto_status(&mut self, controls: &Controls) -> JackAutoStatus {
+        self.shared.uac.borrow().jack_auto_status(controls)
+    }
+
+    fn hold_status(&mut self) -> HoldStatus {
+        self.shared.hold_status()
+    }
+
+    fn set_hold_mode(&mut self, mode: HoldMode) -> Ack {
+        self.shared.set_hold_mode_internal(mode);
+        if mode != HoldMode::Off {
+            self.shared.hold_release_pending.set(true);
+            self.shared.clear_hid_outputs();
+        }
+        Ok(())
+    }
+
+    fn on_dac_extras_changed(&mut self, prev: DacExtras, next: DacExtras) {
+        if prev.class_h != next.class_h {
+            self.shared.uac.borrow_mut().set_manual_class_h_override();
+        }
+    }
+
+    fn on_eq_selected(&mut self, _selection: EqSelection) {
+        self.shared.uac.borrow_mut().set_manual_eq_override();
+    }
+
+    fn on_hw_volume_changed(&mut self, _prev: HwVolumeSettings, next: HwVolumeSettings) {
+        self.shared.uac.borrow_mut().set_runtime_hw_volume(next.hw_volume_centi_db);
     }
 
     fn subscribe(&mut self, events: EventMask) -> EventsResult {
@@ -1141,7 +1401,7 @@ pub async fn rpc<'d>(input: usb::Endpoint<'d>, output: usb::Endpoint<'d>, shared
 }
 
 async fn requests<'d>(mut input: usb::Endpoint<'d>, shared: &Shared, jedec: [u8; 3], queue: &RefCell<Deque<Reply, 4>>) -> ! {
-    let mut provider = Services { shared, jedec };
+    let mut provider = Services { shared, jedec, volume_limit: 0, measured_impedance: None };
     let mut frame = [0u8; MAX_PAYLOAD + 16];
     let mut response = [0u8; MAX_PAYLOAD + 16];
     loop {
@@ -1179,11 +1439,24 @@ async fn requests<'d>(mut input: usb::Endpoint<'d>, shared: &Shared, jedec: [u8;
         shared.touch_activity();
         shared.rpc_activity.set(shared.rpc_activity.get().wrapping_add(1));
         shared.flush_mirror();
-        let (size, active_eq) = {
+        let prev_hw_vol = {
+            let controls = shared.controls.borrow();
+            provider.volume_limit = shared.uac.borrow().jack_auto_status(&controls).effective_limit_centi_db;
+            controls.hw_volume().hw_volume_centi_db
+        };
+        let (size, active_eq, new_hw_vol) = {
             let mut controls = shared.controls.borrow_mut();
             let size = kumi_service::serve_frame(&mut controls, &mut provider, &frame[..used], &mut response);
-            (size, controls.active_eq())
+            (size, controls.active_eq(), controls.hw_volume().hw_volume_centi_db)
         };
+        if new_hw_vol != prev_hw_vol {
+            shared.uac.borrow_mut().set_runtime_hw_volume(new_hw_vol);
+        }
+        if let Some(report) = provider.measured_impedance.take() {
+            let controls = shared.controls.borrow();
+            shared.uac.borrow_mut().apply_impedance_report(report, &controls);
+            shared.settings_revision.set(shared.settings_revision.get().wrapping_add(1));
+        }
         {
             let mut uac = shared.uac.borrow_mut();
             if !uac.present() || uac.ota_silenced() {
@@ -1274,6 +1547,10 @@ pub async fn hid_reports<'d>(
             let current = (shared.keyboard.get(), shared.consumer.get(), shared.mouse.get());
             if epoch != bus.epoch() || protocol != shared.protocol.get() {
                 shared.reports.borrow_mut().clear();
+                shared.hid_resync.set(false);
+                return Poll::Ready(current);
+            }
+            if !shared.suspended.get() && shared.hid_resync.replace(false) {
                 return Poll::Ready(current);
             }
             if let Some(next) = shared.reports.borrow_mut().pop_front() {

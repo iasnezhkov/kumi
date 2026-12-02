@@ -5,13 +5,13 @@ use embedded_storage::nor_flash::NorFlash;
 use heapless::Vec;
 use kumi_icd::{
     COMBO_SLOTS, ClassHMode, CrossfeedMode, DacExtras, DacFilter, DspExtras, DspSettings, EQ_SLOTS, EqBaseSettings, EqProfile,
-    HOST_LABEL_LEN, KeyCombo, KeyConfig, KeymapEntry, MACRO_SLOTS, MAX_PAIRED_HOSTS, MacroProgram, MediaGestures, MicSettings,
-    OutputSettings, ToneEqSettings,
+    HOST_LABEL_LEN, HoldSettings, HwVolumeSettings, JackSettings, KeyCombo, KeyConfig, KeymapEntry, MACRO_SLOTS,
+    MAX_PAIRED_HOSTS, MacroProgram, MediaGestures, MicSettings, OutputSettings, SoundEngineSettings, ToneEqSettings,
 };
 use kumi_layout::{SECTOR, SETTINGS, crc32_update, get32};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT: u8 = 8;
+pub const FORMAT: u8 = 9;
 pub const KEYMAP_MAX: usize = 96;
 pub const MAX_RECORD: usize = 2048;
 
@@ -78,88 +78,10 @@ impl From<KeyConfigV3> for KeyConfig {
     }
 }
 
-#[derive(Deserialize)]
-struct StoredSettingsV1 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-}
-
-#[derive(Deserialize)]
-struct StoredSettingsV2 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-    dsp: DspSettingsV2,
-}
-
-#[derive(Deserialize)]
-struct StoredSettingsV3 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-    dsp: DspSettingsV2,
-    dac_extras: DacExtrasV4,
-    key_config: KeyConfigV3,
-    macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
-}
-
-#[derive(Deserialize)]
-struct StoredSettingsV4 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-    dsp: DspSettings,
-    dac_extras: DacExtrasV4,
-    key_config: KeyConfig,
-    macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
-    combos: [Option<KeyCombo>; COMBO_SLOTS as usize],
-}
-
-#[derive(Deserialize)]
-struct StoredSettingsV5 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-    dsp: DspSettings,
-    dac_extras: DacExtras,
-    key_config: KeyConfig,
-    macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
-    combos: [Option<KeyCombo>; COMBO_SLOTS as usize],
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PairedHost {
     pub pubkey: [u8; 32],
     pub label: heapless::String<HOST_LABEL_LEN>,
-}
-
-#[derive(Deserialize)]
-struct StoredSettingsV6 {
-    output: OutputSettings,
-    mic: MicSettings,
-    active_eq: Option<u8>,
-    eq_slots: [Option<EqProfile>; EQ_SLOTS as usize],
-    keymap: Vec<KeymapEntry, KEYMAP_MAX>,
-    dsp: DspSettings,
-    dac_extras: DacExtras,
-    key_config: KeyConfig,
-    macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
-    combos: [Option<KeyCombo>; COMBO_SLOTS as usize],
-    dsp_extras: DspExtras,
-    eq_base: EqBaseSettings,
-    tone_eq: ToneEqSettings,
-    media_gestures: MediaGestures,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -180,6 +102,10 @@ pub struct StoredSettings {
     pub media_gestures: MediaGestures,
     pub paired_hosts: Vec<PairedHost, MAX_PAIRED_HOSTS>,
     pub serial_salt: u64,
+    pub jack_settings: JackSettings,
+    pub hw_volume: HwVolumeSettings,
+    pub sound_engine: SoundEngineSettings,
+    pub hold_settings: HoldSettings,
 }
 
 impl Default for StoredSettings {
@@ -206,97 +132,10 @@ impl Default for StoredSettings {
             media_gestures: MediaGestures::default(),
             paired_hosts: Vec::new(),
             serial_salt: 0,
-        }
-    }
-}
-
-impl StoredSettings {
-    fn from_v1(v1: StoredSettingsV1) -> Self {
-        Self {
-            output: v1.output,
-            mic: v1.mic,
-            active_eq: v1.active_eq,
-            eq_slots: v1.eq_slots,
-            keymap: v1.keymap,
-            ..Self::default()
-        }
-    }
-
-    fn from_v2(v2: StoredSettingsV2) -> Self {
-        Self {
-            output: v2.output,
-            mic: v2.mic,
-            active_eq: v2.active_eq,
-            eq_slots: v2.eq_slots,
-            keymap: v2.keymap,
-            dsp: v2.dsp.into(),
-            ..Self::default()
-        }
-    }
-
-    fn from_v3(v3: StoredSettingsV3) -> Self {
-        Self {
-            output: v3.output,
-            mic: v3.mic,
-            active_eq: v3.active_eq,
-            eq_slots: v3.eq_slots,
-            keymap: v3.keymap,
-            dsp: v3.dsp.into(),
-            dac_extras: v3.dac_extras.into(),
-            key_config: v3.key_config.into(),
-            macros: v3.macros,
-            ..Self::default()
-        }
-    }
-
-    fn from_v4(v4: StoredSettingsV4) -> Self {
-        Self {
-            output: v4.output,
-            mic: v4.mic,
-            active_eq: v4.active_eq,
-            eq_slots: v4.eq_slots,
-            keymap: v4.keymap,
-            dsp: v4.dsp,
-            dac_extras: v4.dac_extras.into(),
-            key_config: v4.key_config,
-            macros: v4.macros,
-            combos: v4.combos,
-            ..Self::default()
-        }
-    }
-
-    fn from_v5(v5: StoredSettingsV5) -> Self {
-        Self {
-            output: v5.output,
-            mic: v5.mic,
-            active_eq: v5.active_eq,
-            eq_slots: v5.eq_slots,
-            keymap: v5.keymap,
-            dsp: v5.dsp,
-            dac_extras: v5.dac_extras,
-            key_config: v5.key_config,
-            macros: v5.macros,
-            combos: v5.combos,
-            ..Self::default()
-        }
-    }
-    fn from_v6(v6: StoredSettingsV6) -> Self {
-        Self {
-            output: v6.output,
-            mic: v6.mic,
-            active_eq: v6.active_eq,
-            eq_slots: v6.eq_slots,
-            keymap: v6.keymap,
-            dsp: v6.dsp,
-            dac_extras: v6.dac_extras,
-            key_config: v6.key_config,
-            macros: v6.macros,
-            combos: v6.combos,
-            dsp_extras: v6.dsp_extras,
-            eq_base: v6.eq_base,
-            tone_eq: v6.tone_eq,
-            media_gestures: v6.media_gestures,
-            ..Self::default()
+            jack_settings: JackSettings::default(),
+            hw_volume: HwVolumeSettings::default(),
+            sound_engine: SoundEngineSettings::default(),
+            hold_settings: HoldSettings::default(),
         }
     }
 }
@@ -318,29 +157,94 @@ pub fn encode(settings: &StoredSettings, out: &mut [u8]) -> Option<usize> {
     postcard::to_slice(settings, out).ok().map(|used| used.len())
 }
 
+fn take<'a, T: Deserialize<'a>>(input: &'a [u8]) -> Option<(T, &'a [u8])> {
+    postcard::take_from_bytes(input).ok()
+}
+
 pub fn decode(format: u8, payload: &[u8]) -> Option<StoredSettings> {
-    match format {
-        1 => postcard::take_from_bytes::<StoredSettingsV1>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v1(v))),
-        2 => postcard::take_from_bytes::<StoredSettingsV2>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v2(v))),
-        3 => postcard::take_from_bytes::<StoredSettingsV3>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v3(v))),
-        4 => postcard::take_from_bytes::<StoredSettingsV4>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v4(v))),
-        5 => postcard::take_from_bytes::<StoredSettingsV5>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v5(v))),
-        6 | 7 => postcard::take_from_bytes::<StoredSettingsV6>(payload)
-            .ok()
-            .and_then(|(v, rest)| rest.is_empty().then(|| StoredSettings::from_v6(v))),
-        8 => postcard::take_from_bytes::<StoredSettings>(payload).ok().and_then(|(v, rest)| rest.is_empty().then_some(v)),
-        _ => None,
+    if !(1..=FORMAT).contains(&format) {
+        return None;
     }
+    let mut settings = StoredSettings::default();
+    let (output, rest) = take::<OutputSettings>(payload)?;
+    let (mic, rest) = take::<MicSettings>(rest)?;
+    let (active_eq, rest) = take::<Option<u8>>(rest)?;
+    let (eq_slots, rest) = take::<[Option<EqProfile>; EQ_SLOTS as usize]>(rest)?;
+    let (keymap, mut rest) = take::<Vec<KeymapEntry, KEYMAP_MAX>>(rest)?;
+    settings.output = output;
+    settings.mic = mic;
+    settings.active_eq = active_eq;
+    settings.eq_slots = eq_slots;
+    settings.keymap = keymap;
+    if format >= 2 {
+        if format <= 3 {
+            let (dsp, r) = take::<DspSettingsV2>(rest)?;
+            settings.dsp = dsp.into();
+            rest = r;
+        } else {
+            let (dsp, r) = take::<DspSettings>(rest)?;
+            settings.dsp = dsp;
+            rest = r;
+        }
+    }
+    if format >= 3 {
+        if format <= 4 {
+            let (dac, r) = take::<DacExtrasV4>(rest)?;
+            settings.dac_extras = dac.into();
+            rest = r;
+        } else {
+            let (dac, r) = take::<DacExtras>(rest)?;
+            settings.dac_extras = dac;
+            rest = r;
+        }
+        if format == 3 {
+            let (cfg, r) = take::<KeyConfigV3>(rest)?;
+            settings.key_config = cfg.into();
+            rest = r;
+        } else {
+            let (cfg, r) = take::<KeyConfig>(rest)?;
+            settings.key_config = cfg;
+            rest = r;
+        }
+        let (macros, r) = take::<[Option<MacroProgram>; MACRO_SLOTS as usize]>(rest)?;
+        settings.macros = macros;
+        rest = r;
+    }
+    if format >= 4 {
+        let (combos, r) = take::<[Option<KeyCombo>; COMBO_SLOTS as usize]>(rest)?;
+        settings.combos = combos;
+        rest = r;
+    }
+    if format >= 6 {
+        let (dsp_extras, r) = take::<DspExtras>(rest)?;
+        let (eq_base, r) = take::<EqBaseSettings>(r)?;
+        let (tone_eq, r) = take::<ToneEqSettings>(r)?;
+        let (media_gestures, r) = take::<MediaGestures>(r)?;
+        settings.dsp_extras = dsp_extras;
+        settings.eq_base = eq_base;
+        settings.tone_eq = tone_eq;
+        settings.media_gestures = media_gestures;
+        rest = r;
+    }
+    if format >= 8 {
+        let (paired_hosts, r) = take::<Vec<PairedHost, MAX_PAIRED_HOSTS>>(rest)?;
+        let (serial_salt, r) = take::<u64>(r)?;
+        settings.paired_hosts = paired_hosts;
+        settings.serial_salt = serial_salt;
+        rest = r;
+    }
+    if format >= 9 {
+        let (jack_settings, r) = take::<JackSettings>(rest)?;
+        let (hw_volume, r) = take::<HwVolumeSettings>(r)?;
+        let (sound_engine, r) = take::<SoundEngineSettings>(r)?;
+        let (hold_settings, r) = take::<HoldSettings>(r)?;
+        settings.jack_settings = jack_settings;
+        settings.hw_volume = hw_volume;
+        settings.sound_engine = sound_engine;
+        settings.hold_settings = hold_settings;
+        rest = r;
+    }
+    rest.is_empty().then_some(settings)
 }
 
 fn record_crc(head: &[u8], payload: &[u8]) -> u32 {
@@ -426,10 +330,18 @@ impl<F: NorFlash> Store<F> {
     }
 
     pub fn save(&mut self, settings: &StoredSettings) -> Result<(), Error<F::Error>> {
+        self.save_inner(settings, false)
+    }
+
+    pub fn save_preserving_older(&mut self, settings: &StoredSettings) -> Result<(), Error<F::Error>> {
+        self.save_inner(settings, true)
+    }
+
+    fn save_inner(&mut self, settings: &StoredSettings, preserve_older: bool) -> Result<(), Error<F::Error>> {
         let mut record = [0u8; HEADER + MAX_RECORD];
         let meta_a = self.read_half_meta(0, &mut record).map_err(Error::Flash)?;
         let meta_b = self.read_half_meta(1, &mut record).map_err(Error::Flash)?;
-        let (active, target, seq) = match (meta_a, meta_b) {
+        let (active, mut target, seq) = match (meta_a, meta_b) {
             (Some((sa, _, _)), Some((sb, fb, lb))) if sb.wrapping_sub(sa) < 0x8000_0000 && sb != sa => {
                 (Some((1usize, fb, lb)), 0usize, sb.wrapping_add(1))
             }
@@ -438,6 +350,15 @@ impl<F: NorFlash> Store<F> {
             (None, Some((sb, fb, lb))) => (Some((1usize, fb, lb)), 0usize, sb.wrapping_add(1)),
             (None, None) => (None, 0usize, 1u32),
         };
+        if preserve_older {
+            let target_meta = if target == 0 { meta_a } else { meta_b };
+            if let (Some((active_idx, active_format, _)), Some((_, target_format, _))) = (active, target_meta)
+                && active_format == FORMAT
+                && target_format < FORMAT
+            {
+                target = active_idx;
+            }
+        }
 
         let used = encode(settings, &mut record[HEADER..]).ok_or(Error::Encode)?;
         if let Some((active_idx, active_format, active_len)) = active

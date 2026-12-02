@@ -320,6 +320,10 @@ impl Flow {
         matches!(self.phase, Phase::Priming) && self.queued >= self.prefill && self.prefill > 0
     }
 
+    pub fn check_space(&mut self, frames: usize) -> Result<(), FlowError> {
+        self.admit(frames)
+    }
+
     fn admit(&mut self, frames: usize) -> Result<(), FlowError> {
         if self.phase == Phase::Faulted {
             return Err(FlowError::Stopped);

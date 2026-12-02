@@ -7,14 +7,16 @@ use kumi_icd::{
     ComboSlotUpdate, ConfirmBoot, DacExtras, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke, DevUartSend, DevUnlock,
     DevUnlockRequest, DeviceInfo, Diagnostics, DspExtras, DspSettings, EqBaseSettings, EqProfile, EqSelection, EqSlotUpdate,
     EventMask, FaultKind, FlashTestReport, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
-    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig,
-    GetKeyboardStatus, GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry,
-    GetToneEq, I2cReply, I2cRequest, ImpedanceReport, KeyAction, KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry,
-    KeymapPage, LAYERS, MacroProgram, MacroSlotUpdate, MeasureImpedance, MediaGestures, MicSettings, OutputSettings,
-    PairHostRequest, PeekRequest, PingEndpoint, PlayTestTone, PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings,
-    RotateSerial, SaveSettings, SelectEq, SetCombo, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey,
-    SetKeyConfig, SetMacro, SetMediaGestures, SetMic, SetOutputSettings, SetToneEq, SettingsScope, SlotTable, SubscribeEvents,
-    SystemTelemetry, TestToneRequest, ToneEqSettings, WordBlock,
+    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetHoldSettings,
+    GetHoldStatus, GetHwVolume, GetJackAutoStatus, GetJackSettings, GetKeyConfig, GetKeyboardStatus, GetKeymap, GetMacro,
+    GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetSoundEngine, GetTelemetry, GetToneEq, HoldMode,
+    HoldSettings, HoldStatus, HwVolumeSettings, I2cReply, I2cRequest, ImpedanceReport, JackAutoStatus, JackSettings, KeyAction,
+    KeyCombo, KeyConfig, KeyboardStatus, KeymapChunk, KeymapEntry, KeymapPage, LAYERS, MacroProgram, MacroSlotUpdate,
+    MeasureImpedance, MediaGestures, MicSettings, OutputSettings, PairHostRequest, PeekRequest, PingEndpoint, PlayTestTone,
+    PokeRequest, PresenceStatus, Reboot, RebootTarget, ResetSettings, RotateSerial, SaveSettings, SelectEq, SetCombo,
+    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetHoldMode, SetHoldSettings, SetHwVolume, SetJackSettings,
+    SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic, SetOutputSettings, SetSoundEngine, SetToneEq, SettingsScope,
+    SlotTable, SoundEngineSettings, SubscribeEvents, SystemTelemetry, TestToneRequest, ToneEqSettings, WordBlock,
 };
 use postcard_rpc::{Endpoint, Key};
 use serde::Serialize;
@@ -289,6 +291,50 @@ impl<T: Transport> Client<T> {
 
     pub fn set_mic(&mut self, mic: MicSettings) -> Result<(), ClientError<T::Error>> {
         self.call_case::<SetMic, _>(&mic)
+    }
+
+    pub fn jack_settings(&mut self) -> Result<JackSettings, ClientError<T::Error>> {
+        self.call::<GetJackSettings>(&())
+    }
+
+    pub fn set_jack_settings(&mut self, jack: JackSettings) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<SetJackSettings, _>(&jack)
+    }
+
+    pub fn jack_auto_status(&mut self) -> Result<JackAutoStatus, ClientError<T::Error>> {
+        self.call::<GetJackAutoStatus>(&())
+    }
+
+    pub fn hw_volume(&mut self) -> Result<HwVolumeSettings, ClientError<T::Error>> {
+        self.call::<GetHwVolume>(&())
+    }
+
+    pub fn set_hw_volume(&mut self, volume: HwVolumeSettings) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<SetHwVolume, _>(&volume)
+    }
+
+    pub fn sound_engine(&mut self) -> Result<SoundEngineSettings, ClientError<T::Error>> {
+        self.call::<GetSoundEngine>(&())
+    }
+
+    pub fn set_sound_engine(&mut self, engine: SoundEngineSettings) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<SetSoundEngine, _>(&engine)
+    }
+
+    pub fn hold_settings(&mut self) -> Result<HoldSettings, ClientError<T::Error>> {
+        self.call::<GetHoldSettings>(&())
+    }
+
+    pub fn set_hold_settings(&mut self, hold: HoldSettings) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<SetHoldSettings, _>(&hold)
+    }
+
+    pub fn hold_status(&mut self) -> Result<HoldStatus, ClientError<T::Error>> {
+        self.call::<GetHoldStatus>(&())
+    }
+
+    pub fn set_hold_mode(&mut self, mode: HoldMode) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<SetHoldMode, _>(&mode)
     }
 
     pub fn keymap(&mut self, page: KeymapPage) -> Result<KeymapChunk, ClientError<T::Error>> {

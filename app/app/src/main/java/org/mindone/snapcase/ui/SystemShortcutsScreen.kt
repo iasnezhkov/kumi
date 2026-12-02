@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -114,6 +115,7 @@ fun AccessibilitySetupCard(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
         ) {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -153,6 +155,7 @@ fun AccessibilitySetupCard(
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -522,6 +525,7 @@ private fun ExcludedAppsDialog(
                                     )
                                 }
                             },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier.clickable { onToggle(app.packageName, !isExcluded) },
                         )
                     }
@@ -574,10 +578,15 @@ private fun AddSpeedKeyDialog(onDismiss: () -> Unit, onAdd: (SpeedKeyBinding) ->
                 )
                 LazyColumn(Modifier.heightIn(max = 220.dp)) {
                     items(filtered, key = { it.packageName }) { app ->
+                        val selected = selectedApp?.packageName == app.packageName
                         ListItem(
                             headlineContent = { Text(app.label) },
                             supportingContent = { Text(app.packageName) },
-                            tonalElevation = if (selectedApp?.packageName == app.packageName) 6.dp else 0.dp,
+                            colors = ListItemDefaults.colors(
+                                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                headlineColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                supportingColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
                             modifier = Modifier.clickable { selectedApp = app },
                         )
                     }

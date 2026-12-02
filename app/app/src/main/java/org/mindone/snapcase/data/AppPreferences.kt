@@ -13,7 +13,10 @@ import org.mindone.snapcase.ime.LongPressBehavior
 import org.mindone.snapcase.ime.SpeedKeyBinding
 import org.mindone.snapcase.ime.TextSnippet
 import org.mindone.snapcase.kumi.CustomEqPreset
+import org.mindone.snapcase.kumi.CustomSoundPreset
+import org.mindone.snapcase.kumi.DirectRestoreState
 import org.mindone.snapcase.kumi.EqProfile
+import org.mindone.snapcase.kumi.SoundPresetConfig
 import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.EqSetting
 import org.mindone.snapcase.remap.RemapTable
@@ -47,6 +50,33 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun deleteCustomEqPreset(name: String) = edit {
         updateCustomEqPresets { existing -> existing.filterNot { it.name == name } }
     }
+    fun saveCustomSoundPreset(name: String, config: SoundPresetConfig, replaceId: String? = null) = edit {
+        val clean = name.trim().take(CustomSoundPreset.MAX_NAME_LEN)
+        if (clean.isEmpty()) return@edit
+        updateCustomSoundPresets { existing ->
+            val targetId = replaceId ?: "user_${System.currentTimeMillis()}"
+            val updated = CustomSoundPreset(targetId, clean, config)
+            val idx = existing.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                existing.mapIndexed { i, item -> if (i == idx) updated else item }
+            } else if (existing.size < CustomSoundPreset.MAX_SLOTS) {
+                existing + updated
+            } else {
+                existing.dropLast(1) + updated
+            }
+        }
+    }
+    fun renameCustomSoundPreset(id: String, newName: String) = edit {
+        val clean = newName.trim().take(CustomSoundPreset.MAX_NAME_LEN)
+        if (clean.isEmpty()) return@edit
+        updateCustomSoundPresets { existing ->
+            existing.map { if (it.id == id) it.copy(name = clean) else it }
+        }
+    }
+    fun deleteCustomSoundPreset(id: String) = edit {
+        updateCustomSoundPresets { existing -> existing.filterNot { it.id == id } }
+    }
+    fun setDirectRestore(value: DirectRestoreState?) = edit { setDirectRestore(value) }
     fun setImeStripEnabled(value: Boolean) = edit { setImeStripEnabled(value) }
     fun setImeAlwaysShowStrip(value: Boolean) = edit { setImeAlwaysShowStrip(value) }
     fun setImeShowOnTypingOnly(value: Boolean) = edit { setImeShowOnTypingOnly(value) }

@@ -265,9 +265,13 @@ private fun buildBadgeLabel(state: ImeUiState): String = buildString {
 @Composable
 private fun StripBadgeButton(text: String, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     Surface(
-        color = if (active) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = if (active) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier
             .fillMaxHeight()
             .widthIn(min = 38.dp)
@@ -287,6 +291,10 @@ private fun StripActionChip(text: String, highlighted: Boolean, onClick: () -> U
         color = if (highlighted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (highlighted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.fillMaxHeight().widthIn(min = 32.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -302,6 +310,10 @@ private fun StripIconChip(label: String, active: Boolean, onClick: () -> Unit) {
         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.fillMaxHeight().widthIn(min = 34.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {

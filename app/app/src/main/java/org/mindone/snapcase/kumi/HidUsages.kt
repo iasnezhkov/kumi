@@ -55,18 +55,21 @@ object HidUsages {
         CaseHotkey.ToggleLineOut -> "Toggle Line-Out"
         CaseHotkey.ToggleLoudness -> "Toggle Loudness"
         CaseHotkey.ToggleCapsWord -> "Toggle Caps Word"
+        CaseHotkey.HwVolumeUp -> "HW Volume +"
+        CaseHotkey.HwVolumeDown -> "HW Volume −"
+        CaseHotkey.CycleHold -> "Toggle HOLD"
     }
 
     fun mouseName(action: MouseAction): String = when (action) {
-        MouseAction.MoveUp -> "Mouse Up"
-        MouseAction.MoveDown -> "Mouse Down"
-        MouseAction.MoveLeft -> "Mouse Left"
-        MouseAction.MoveRight -> "Mouse Right"
-        MouseAction.LeftClick -> "Left Click"
-        MouseAction.RightClick -> "Right Click"
+        MouseAction.MoveUp -> "Pointer Up"
+        MouseAction.MoveDown -> "Pointer Down"
+        MouseAction.MoveLeft -> "Pointer Left"
+        MouseAction.MoveRight -> "Pointer Right"
+        MouseAction.LeftClick -> "Primary Click"
+        MouseAction.RightClick -> "Secondary Click"
         MouseAction.MiddleClick -> "Middle Click"
-        MouseAction.WheelUp -> "Wheel Up"
-        MouseAction.WheelDown -> "Wheel Down"
+        MouseAction.WheelUp -> "Scroll Up"
+        MouseAction.WheelDown -> "Scroll Down"
     }
 
     fun describe(action: KeyAction): String = when (action) {

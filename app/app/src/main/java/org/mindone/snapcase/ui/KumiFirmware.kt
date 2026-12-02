@@ -3,6 +3,7 @@ package org.mindone.snapcase.ui
 
 import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -95,6 +97,7 @@ fun InstallOfferCard(pkg: FirmwarePackage, onOpen: () -> Unit, onDismiss: () -> 
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -367,18 +370,27 @@ fun KumiFirmwareScreen(
                     }
                 }
                 item {
+                    val hasMissingError = firmware.nativeMissing || firmware.keyMissing
+                    val cardBg = if (hasMissingError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                    val cardFg = if (hasMissingError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                    val cardBorder = if (hasMissingError) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                    }
                     Card(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, cardBorder),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = cardBg,
+                            contentColor = cardFg,
                         ),
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (firmware.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            if (firmware.nativeMissing) Note(stringResource(R.string.kumi_native_missing), MaterialTheme.colorScheme.error)
-                            if (firmware.keyMissing) Note(stringResource(R.string.kumi_key_missing), MaterialTheme.colorScheme.error)
+                            if (firmware.nativeMissing) Note(stringResource(R.string.kumi_native_missing), cardFg)
+                            if (firmware.keyMissing) Note(stringResource(R.string.kumi_key_missing), cardFg)
                             if (latestPkg != null) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -395,11 +407,15 @@ fun KumiFirmwareScreen(
                                         stringResource(R.string.kumi_why_safe_title),
                                     ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    color = cardFg.copy(alpha = 0.85f),
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (blocked) {
-                                        Note(stringResource(R.string.kumi_install_not_enabled), MaterialTheme.colorScheme.error)
+                                        StatusPill(
+                                            text = stringResource(R.string.kumi_install_not_enabled),
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
                                     } else {
                                         Button(onClick = { confirmInstall = latestPkg }) {
                                             Text(stringResource(R.string.kumi_install_action))
@@ -414,12 +430,12 @@ fun KumiFirmwareScreen(
                                                     notes = notes,
                                                 )
                                             },
-                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                            colors = ButtonDefaults.textButtonColors(contentColor = cardFg),
                                         ) { Text(stringResource(R.string.kumi_updates_changelog)) }
                                     }
                                 }
                             } else {
-                                Note(stringResource(R.string.kumi_no_packages))
+                                Note(stringResource(R.string.kumi_no_packages), cardFg.copy(alpha = 0.80f))
                             }
                         }
                     }
@@ -553,6 +569,7 @@ fun KumiFirmwareScreen(
                                 Card(
                                     Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 ) {
                                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -1374,6 +1391,7 @@ private fun FirmwarePackageRow(
             color = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(10.dp)) { content() }
@@ -1405,7 +1423,7 @@ private fun DownloadableFirmwareRow(
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onDownload, enabled = !anyDownloading) { Text(dlLabel) }
+                Button(onClick = onDownload, enabled = !anyDownloading) { Text(dlLabel) }
                 OutlinedButton(onClick = { onChangelog(dlLabel) }) { Text(stringResource(R.string.kumi_updates_changelog)) }
             }
         }
@@ -1424,7 +1442,12 @@ private fun releaseSubtitle(resources: android.content.res.Resources, published:
 
 @Composable
 private fun EvidenceLabel(text: String) {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Text(text, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
@@ -1450,14 +1473,28 @@ private fun FlowCard(
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            1.dp,
+            when {
+                failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                done -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+            },
+        ),
         colors = CardDefaults.cardColors(
             containerColor = when {
                 failed -> MaterialTheme.colorScheme.errorContainer
                 done -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.secondaryContainer
             },
+            contentColor = when {
+                failed -> MaterialTheme.colorScheme.onErrorContainer
+                done -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSecondaryContainer
+            },
         ),
     ) {
+        val cardContent = LocalContentColor.current
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 stringResource(flowTitle(flow.kind), flow.target?.toString() ?: ""),
@@ -1475,7 +1512,7 @@ private fun FlowCard(
                         tint = when {
                             failedHere -> MaterialTheme.colorScheme.error
                             completed || current -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            else -> cardContent.copy(alpha = 0.55f)
                         },
                         modifier = Modifier.size(18.dp),
                     )
@@ -1485,8 +1522,8 @@ private fun FlowCard(
                         style = if (current || failedHere) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
                         color = when {
                             failedHere -> MaterialTheme.colorScheme.error
-                            completed || current -> MaterialTheme.colorScheme.onSurface
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            completed || current -> cardContent
+                            else -> cardContent.copy(alpha = 0.72f)
                         },
                     )
                 }
@@ -1495,7 +1532,7 @@ private fun FlowCard(
                 val progress = flow.progress
                 if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
-                flow.label?.let { Note(it) }
+                flow.label?.let { Note(it, cardContent.copy(alpha = 0.80f)) }
                 val serviceModeBusy = (flow.kind == FlowKind.INSTALL || flow.kind == FlowKind.RESTORE) &&
                     flow.step in setOf(FlowStep.ENTERING_SERVICE, FlowStep.BACKING_UP, FlowStep.WRITING)
                 if (serviceModeBusy) {
@@ -1503,6 +1540,7 @@ private fun FlowCard(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.38f)),
                     ) {
                         Row(
                             Modifier.padding(12.dp),
@@ -1530,7 +1568,7 @@ private fun FlowCard(
                         }
                     }
                 }
-                Note(stringResource(R.string.kumi_flow_keep_attached))
+                Note(stringResource(R.string.kumi_flow_keep_attached), cardContent.copy(alpha = 0.80f))
             }
             if (done) Text(stringResource(doneText(flow.kind)), style = MaterialTheme.typography.bodyMedium)
             val pairingEligible = done && (flow.kind == FlowKind.INSTALL || flow.kind == FlowKind.UPDATE)
@@ -1539,6 +1577,7 @@ private fun FlowCard(
                     Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
                 ) {
                     Row(
                         Modifier.padding(10.dp),

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-use core::f32::consts::TAU;
-
 use kumi_icd::{AudioSpectrum, LUFS_FLOOR_CENTI, METER_FLOOR_CENTI_DB, SPECTRUM_BANDS};
 
 use crate::{Band, Kind, Section, db_to_gain, gain_to_db, mul_add, mul_sub};
@@ -615,11 +613,28 @@ fn power_to_u8_db_x2(power: f32) -> u8 {
     scaled.clamp(0.0, 160.0) as u8
 }
 
+const TWIDDLE_STEP: [(f32, f32); 8] = [
+    (-1.000_000_0, 0.000_000_0),
+    (0.000_000_0, 1.000_000_0),
+    (0.707_106_77, 0.707_106_77),
+    (0.923_879_5, 0.382_683_43),
+    (0.980_785_25, 0.195_090_32),
+    (0.995_184_7, 0.098_017_14),
+    (0.998_795_45, 0.049_067_674),
+    (0.999_698_8, 0.024_541_229),
+];
+
+const _: () = assert!(HI_LEN <= (1 << TWIDDLE_STEP.len()));
+
+#[inline]
+fn twiddle_step(len: usize) -> (f32, f32) {
+    let shift = len.trailing_zeros().saturating_sub(1) as usize;
+    TWIDDLE_STEP[shift.min(TWIDDLE_STEP.len() - 1)]
+}
+
 fn copy_hann_window(ring: &[f32], pos: usize, out: &mut [f32]) {
     let n = ring.len();
-    let step = TAU / (n as f32);
-    let c_step = libm::cosf(step);
-    let s_step = libm::sinf(step);
+    let (c_step, s_step) = twiddle_step(n);
     let mut c = 1.0f32;
     let mut s = 0.0f32;
     let mut idx = pos % n;
@@ -659,9 +674,8 @@ fn bit_reverse(re: &mut [f32], im: &mut [f32]) {
 fn fft_stage(re: &mut [f32], im: &mut [f32], len: usize) {
     let n = re.len();
     let half = len >> 1;
-    let angle = -TAU / (len as f32);
-    let wr_step = libm::cosf(angle);
-    let wi_step = libm::sinf(angle);
+    let (wr_step, sin_step) = twiddle_step(len);
+    let wi_step = -sin_step;
     let mut start = 0usize;
     while start < n {
         let mut wr = 1.0f32;

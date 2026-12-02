@@ -522,3 +522,55 @@ fn update_finish_rejects_downgrade_and_lab_images() {
     upload(&mut storage, &lab);
     assert_eq!(storage.update_finish(verify), Err(CaseError::VerifyFailed));
 }
+
+#[test]
+fn trial_slot_saves_preserve_prior_older_format_sector_until_confirm() {
+    let (mut flash, info) = fixture(true);
+    let old_payload: [u8; 44] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x00, 0xc8, 0x01, 0xb8, 0x17, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    assert_eq!(kumi_settings::decode(5, &old_payload), Some(StoredSettings::default()));
+
+    let half_bytes = (kumi_layout::SETTINGS.size / 2) as usize;
+    let base_off = kumi_layout::SETTINGS.offset as usize;
+    for (half_idx, seq) in [(0usize, 10u32), (1usize, 11u32)] {
+        let off = base_off + half_idx * half_bytes;
+        let mut head = [0u8; 20];
+        head[0..4].copy_from_slice(b"KSET");
+        head[4] = 5;
+        head[8..12].copy_from_slice(&seq.to_le_bytes());
+        head[12..16].copy_from_slice(&(old_payload.len() as u32).to_le_bytes());
+        let crc = kumi_layout::crc32_update(kumi_layout::crc32_update(0xFFFF_FFFF, &head[8..16]), &old_payload) ^ 0xFFFF_FFFF;
+        head[16..20].copy_from_slice(&crc.to_le_bytes());
+        flash.data[off..off + 20].copy_from_slice(&head);
+        flash.data[off + 20..off + 20 + old_payload.len()].copy_from_slice(&old_payload);
+    }
+    let expected_old_half = flash.data[base_off + half_bytes..base_off + half_bytes + SECTOR as usize].to_vec();
+
+    let mut storage = Storage::open(flash, Some(info));
+    assert!(!storage.is_confirmed());
+    assert_eq!(storage.load_settings(), StoredSettings::default());
+    for step in 1..=4i16 {
+        let mut next = StoredSettings::default();
+        next.hw_volume.hw_volume_centi_db = -step * 150;
+        storage.save(&next).unwrap();
+        assert_eq!(storage.load_settings(), next);
+    }
+    let mut flash = storage.into_flash();
+    assert_eq!(flash.data[base_off + 4], kumi_settings::FORMAT);
+    assert_eq!(flash.data[base_off + half_bytes..base_off + half_bytes + SECTOR as usize], expected_old_half);
+
+    let mut storage = Storage::open(flash, Some(info));
+    storage.confirm().unwrap();
+    assert!(storage.is_confirmed());
+    let mut post_confirm = StoredSettings::default();
+    post_confirm.hw_volume.hw_volume_centi_db = -900;
+    storage.save(&post_confirm).unwrap();
+    flash = storage.into_flash();
+    assert_eq!(flash.data[base_off + 4], kumi_settings::FORMAT);
+    assert_eq!(flash.data[base_off + half_bytes + 4], kumi_settings::FORMAT);
+    let mut reopened = Storage::open(flash, Some(info));
+    assert_eq!(reopened.load_settings(), post_confirm);
+}

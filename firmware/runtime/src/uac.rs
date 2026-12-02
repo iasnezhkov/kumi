@@ -16,12 +16,14 @@ use kumi_audio::stream::{self, Start};
 use kumi_audio::uac2::{self, Change, Config, Control, RequestError, Setup, Walk};
 use kumi_audio::{board as pins, regs};
 use kumi_chip::power::CpuProfile;
-use kumi_dsp::Equalizer;
+use kumi_control::Controls;
+use kumi_dsp::{Equalizer, MAX_OVERSAMPLE_CHUNK, Oversampler};
 use kumi_icd::{
     AUDIO_MONITOR_FEEDBACK, AUDIO_MONITOR_LOST_PACKETS, AUDIO_MONITOR_OVERRUNS, AUDIO_MONITOR_PACKETS, AUDIO_MONITOR_PAUSES,
     AUDIO_MONITOR_QUEUED, AUDIO_MONITOR_UNDERRUNS, AudioBenchState, AudioChannel, AudioCounters, AudioFailure, AudioFault,
-    AudioMeters, AudioPhase, AudioSpectrum, AudioStart, AudioStatus, AudioStream, DacExtras, DspExtras, DspSettings,
-    EqBaseSettings, Jack, OutputSettings, StreamFormat, StreamKind, ToneEqSettings,
+    AudioMeters, AudioPhase, AudioSpectrum, AudioStart, AudioStatus, AudioStream, ClassHMode, DacExtras, DacFilter, DspExtras,
+    DspSettings, EqBaseSettings, ImpedanceReport, ImpedanceTier, Jack, JackAutoStatus, JackSettings, OutputSettings,
+    OversamplingMode, SoundEngineSettings, StreamFormat, StreamKind, ToneEqSettings,
 };
 
 use crate::app::Shared;
@@ -126,6 +128,126 @@ pub fn build<'d>(builder: &mut Builder<'d, usb::Driver<'d>>, config: &Config) ->
     Some((out?, feedback?))
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct AutoImpedanceRuntime {
+    pending_at_ms: Option<u32>,
+    retries: u8,
+    last_report: Option<ImpedanceReport>,
+    tier: ImpedanceTier,
+    manual_class_h_override: bool,
+    manual_eq_override: bool,
+    runtime_hw_volume_centi_db: Option<i16>,
+}
+
+fn classify_impedance(report: &ImpedanceReport, jack: &JackSettings) -> ImpedanceTier {
+    let valid_ohms = |ohms: Option<u16>, status: u8| {
+        if (status & dac::HPLOAD_FAULT_MASK) != 0 {
+            return None;
+        }
+        ohms.filter(|&o| (4..=1_000).contains(&o))
+    };
+    let l = valid_ohms(report.left_ohms, report.left_status);
+    let r = valid_ohms(report.right_ohms, report.right_status);
+    let eff = match (l, r) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+    match eff {
+        None => ImpedanceTier::Unknown,
+        Some(ohms) if ohms <= jack.low_max_ohms => ImpedanceTier::Low,
+        Some(ohms) if ohms >= jack.high_min_ohms => ImpedanceTier::High,
+        Some(_) => ImpedanceTier::Mid,
+    }
+}
+
+fn resolve_auto(controls: &Controls, rt: &AutoImpedanceRuntime) -> JackAutoStatus {
+    let output = controls.output();
+    let extras = controls.dac_extras();
+    let jack = controls.jack_settings();
+    let hw = controls.hw_volume();
+    if extras.line_out {
+        return JackAutoStatus {
+            last_impedance: rt.last_report,
+            tier: rt.tier,
+            effective_class_h: ClassHMode::FixedHv,
+            effective_limit_centi_db: output.volume_limit_centi_db,
+            effective_eq: controls.active_eq(),
+            effective_hw_volume_centi_db: hw.hw_volume_centi_db,
+            manual_class_h_override: rt.manual_class_h_override,
+            manual_eq_override: rt.manual_eq_override,
+        };
+    }
+    if jack.auto_impedance
+        && let Some(idx) = rt.tier.index()
+    {
+        let effective_class_h = if jack.auto_gain && !rt.manual_class_h_override {
+            match rt.tier {
+                ImpedanceTier::Low => ClassHMode::LowPowerLv,
+                ImpedanceTier::Mid => ClassHMode::AdaptiveHv,
+                ImpedanceTier::High => ClassHMode::FixedHv,
+                ImpedanceTier::Unknown => extras.class_h,
+            }
+        } else {
+            extras.class_h
+        };
+        let effective_limit_centi_db = output.volume_limit_centi_db.min(jack.tier_limit_centi_db[idx]);
+        let effective_eq = if jack.auto_eq && !rt.manual_eq_override {
+            jack.tier_eq_slots[idx].filter(|&slot| controls.eq(slot).ok().flatten().is_some()).or_else(|| controls.active_eq())
+        } else {
+            controls.active_eq()
+        };
+        let raw_hw = rt.runtime_hw_volume_centi_db.unwrap_or(hw.hw_volume_centi_db);
+        return JackAutoStatus {
+            last_impedance: rt.last_report,
+            tier: rt.tier,
+            effective_class_h,
+            effective_limit_centi_db,
+            effective_eq,
+            effective_hw_volume_centi_db: raw_hw.min(effective_limit_centi_db),
+            manual_class_h_override: rt.manual_class_h_override,
+            manual_eq_override: rt.manual_eq_override,
+        };
+    }
+    if jack.auto_impedance {
+        let strictest_limit = jack.tier_limit_centi_db.iter().copied().min().unwrap_or(0);
+        let effective_limit_centi_db = output.volume_limit_centi_db.min(strictest_limit);
+        let effective_class_h =
+            if jack.auto_gain && !rt.manual_class_h_override { ClassHMode::LowPowerLv } else { extras.class_h };
+        let safest_hw = if hw.remember_per_tier {
+            hw.tier_volume_centi_db
+                .iter()
+                .flatten()
+                .copied()
+                .min()
+                .map_or(hw.hw_volume_centi_db, |v| hw.hw_volume_centi_db.min(v))
+        } else {
+            hw.hw_volume_centi_db
+        };
+        return JackAutoStatus {
+            last_impedance: rt.last_report,
+            tier: rt.tier,
+            effective_class_h,
+            effective_limit_centi_db,
+            effective_eq: controls.active_eq(),
+            effective_hw_volume_centi_db: safest_hw.min(effective_limit_centi_db),
+            manual_class_h_override: rt.manual_class_h_override,
+            manual_eq_override: rt.manual_eq_override,
+        };
+    }
+    let effective_limit_centi_db = output.volume_limit_centi_db;
+    JackAutoStatus {
+        last_impedance: rt.last_report,
+        tier: rt.tier,
+        effective_class_h: extras.class_h,
+        effective_limit_centi_db,
+        effective_eq: controls.active_eq(),
+        effective_hw_volume_centi_db: hw.hw_volume_centi_db.min(effective_limit_centi_db),
+        manual_class_h_override: rt.manual_class_h_override,
+        manual_eq_override: rt.manual_eq_override,
+    }
+}
+
 pub struct Function {
     present: bool,
     jack: Jack,
@@ -145,6 +267,7 @@ pub struct Function {
     spectrum: AudioSpectrum,
     spectrum_consumed: bool,
     spectrum_until_ms: Option<u32>,
+    auto_impedance: AutoImpedanceRuntime,
 }
 
 impl Function {
@@ -168,7 +291,76 @@ impl Function {
             spectrum: AudioSpectrum::default(),
             spectrum_consumed: false,
             spectrum_until_ms: None,
+            auto_impedance: AutoImpedanceRuntime::default(),
         }
+    }
+
+    pub fn arm_auto_impedance(&mut self, due_ms: u32) {
+        self.auto_impedance.pending_at_ms = Some(due_ms);
+        self.auto_impedance.retries = 0;
+    }
+
+    pub fn auto_impedance_pending(&self) -> bool {
+        self.auto_impedance.pending_at_ms.is_some()
+    }
+
+    pub fn auto_impedance_due(&self, mono_ms: u32) -> bool {
+        self.auto_impedance.pending_at_ms.is_some_and(|at| mono_ms.wrapping_sub(at) < 0x8000_0000)
+    }
+
+    pub fn retry_auto_impedance(&mut self, mono_ms: u32) {
+        if self.auto_impedance.retries < 4 {
+            self.auto_impedance.retries += 1;
+            self.auto_impedance.pending_at_ms = Some(mono_ms.wrapping_add(500));
+        } else {
+            self.auto_impedance.pending_at_ms = None;
+        }
+    }
+
+    pub fn on_jack_unplug(&mut self) {
+        self.auto_impedance = AutoImpedanceRuntime::default();
+        self.volume = true;
+    }
+
+    pub fn set_manual_class_h_override(&mut self) {
+        self.auto_impedance.manual_class_h_override = true;
+    }
+
+    pub fn set_manual_eq_override(&mut self) {
+        self.auto_impedance.manual_eq_override = true;
+    }
+
+    pub fn set_runtime_hw_volume(&mut self, vol: i16) {
+        self.auto_impedance.runtime_hw_volume_centi_db = Some(vol);
+        self.volume = true;
+    }
+
+    pub fn current_tier(&self) -> ImpedanceTier {
+        self.auto_impedance.tier
+    }
+
+    pub fn apply_impedance_report(&mut self, report: ImpedanceReport, controls: &Controls) {
+        self.auto_impedance.pending_at_ms = None;
+        self.auto_impedance.retries = 0;
+        self.auto_impedance.last_report = Some(report);
+        let jack = controls.jack_settings();
+        let tier = classify_impedance(&report, &jack);
+        self.auto_impedance.tier = tier;
+        let hw = controls.hw_volume();
+        if jack.auto_impedance
+            && hw.remember_per_tier
+            && let Some(idx) = tier.index()
+            && let Some(saved_vol) = hw.tier_volume_centi_db[idx]
+        {
+            self.auto_impedance.runtime_hw_volume_centi_db = Some(saved_vol);
+        } else {
+            self.auto_impedance.runtime_hw_volume_centi_db = None;
+        }
+        self.volume = true;
+    }
+
+    pub fn jack_auto_status(&self, controls: &Controls) -> JackAutoStatus {
+        resolve_auto(controls, &self.auto_impedance)
     }
 
     pub fn toggle_local_mute(&mut self) -> bool {
@@ -344,11 +536,26 @@ impl Transport {
     }
 }
 
+fn resolve_output_profile(host: PcmProfile, transport: Transport, mode: OversamplingMode) -> (PcmProfile, usize) {
+    if transport.is_dsd() {
+        return (host, 1);
+    }
+    let factor = Oversampler::effective_factor_for(mode, host.hz());
+    if factor <= 1 {
+        return (host, 1);
+    }
+    let target_hz = host.hz().saturating_mul(factor as u32);
+    match PcmProfile::from_hz(target_hz) {
+        Some(out) => (out, factor),
+        None => (host, 1),
+    }
+}
+
 enum Phase {
     Idle,
-    Starting { profile: PcmProfile, transport: Transport },
-    Priming { profile: PcmProfile, transport: Transport },
-    Running { dma: I2sDma, profile: PcmProfile, transport: Transport, waiting: bool },
+    Starting { profile: PcmProfile, output_profile: PcmProfile, transport: Transport },
+    Priming { profile: PcmProfile, output_profile: PcmProfile, transport: Transport },
+    Running { dma: I2sDma, profile: PcmProfile, output_profile: PcmProfile, transport: Transport, waiting: bool },
     Failed,
 }
 
@@ -362,12 +569,17 @@ pub struct Stream<'d> {
     dop: DopDetector,
     pending_transport: Option<Transport>,
     equalizer: Equalizer,
+    oversampler: Oversampler,
     settings_rev: u32,
-    last_eq_key: Option<(u32, u32, usize)>,
+    last_eq_key: Option<(u32, Option<u8>, u32, usize)>,
     last_eq_applied: Option<u8>,
     last_base_key: Option<(u32, u32, bool)>,
     last_output: Option<OutputSettings>,
     last_extras: Option<DacExtras>,
+    last_sound_engine: Option<SoundEngineSettings>,
+    last_effective_class_h: Option<ClassHMode>,
+    last_effective_limit: Option<i16>,
+    last_effective_hw_vol: Option<i16>,
     frame_buf: [i32; MAX_PACKET_FRAMES * 2],
     dacs: Vec<Dac, 2>,
     volume: Option<Runner>,
@@ -403,12 +615,17 @@ impl<'d> Stream<'d> {
             dop: DopDetector::new(),
             pending_transport: None,
             equalizer: Equalizer::new(),
+            oversampler: Oversampler::new(),
             settings_rev: 0,
             last_eq_key: None,
             last_eq_applied: None,
             last_base_key: None,
             last_output: None,
             last_extras: None,
+            last_sound_engine: None,
+            last_effective_class_h: None,
+            last_effective_limit: None,
+            last_effective_hw_vol: None,
             frame_buf: [0; MAX_PACKET_FRAMES * 2],
             dacs: Vec::new(),
             volume: None,
@@ -442,19 +659,19 @@ impl<'d> Stream<'d> {
         }
     }
 
-    fn active_transport(&self) -> Option<(u32, Transport)> {
+    fn active_transport(&self) -> Option<(u32, u32, Transport)> {
         match &self.phase {
-            Phase::Starting { profile, transport }
-            | Phase::Priming { profile, transport }
-            | Phase::Running { profile, transport, .. } => Some((profile.hz(), *transport)),
+            Phase::Starting { profile, output_profile, transport }
+            | Phase::Priming { profile, output_profile, transport }
+            | Phase::Running { profile, output_profile, transport, .. } => Some((profile.hz(), output_profile.hz(), *transport)),
             Phase::Idle | Phase::Failed => None,
         }
     }
 
     fn update_stream_cpu(&self) {
-        if let Some((rate, transport)) = self.active_transport() {
-            let need_compute = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled();
-            board::set_cpu_profile(stream_cpu_profile(rate, transport, need_compute));
+        if let Some((_, out_rate, transport)) = self.active_transport() {
+            let need_compute = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled() || self.oversampler.is_active();
+            board::set_cpu_profile(stream_cpu_profile(out_rate, transport, need_compute));
         }
     }
 
@@ -464,12 +681,13 @@ impl<'d> Stream<'d> {
         let dsd = transport.is_dsd();
         let rev = shared.settings_revision.get();
         let budget = if dsd { 0 } else { max_eq_bands(rate) };
-        let (output, dsp, dsp_extras, extras, tone_eq, eq_key, eq_update, base_key, base_update) = {
+        let (output, dsp, dsp_extras, extras, tone_eq, sound_engine, auto_status, eq_key, eq_update, base_key, base_update) = {
             let controls = shared.controls.borrow();
-            let eq_key = (controls.eq_revision(), rate, budget);
+            let auto_status = shared.uac.borrow().jack_auto_status(&controls);
+            let eq_key = (controls.eq_revision(), auto_status.effective_eq, rate, budget);
             let base_key = (controls.base_eq_revision(), rate, dsd);
             let eq_update = if self.last_eq_key != Some(eq_key) {
-                let active = controls.active_eq();
+                let active = auto_status.effective_eq;
                 let profile = active.and_then(|slot| controls.eq(slot).ok().flatten());
                 Some((active, profile))
             } else {
@@ -486,6 +704,8 @@ impl<'d> Stream<'d> {
                 controls.dsp_extras(),
                 controls.dac_extras(),
                 controls.tone_eq(),
+                controls.sound_engine(),
+                auto_status,
                 eq_key,
                 eq_update,
                 base_key,
@@ -496,7 +716,11 @@ impl<'d> Stream<'d> {
             0
         } else {
             let v = shared.uac.borrow().control.host_volume_centi_db();
-            ((i32::from(v[0]) + i32::from(v[1])) / 2) as i16
+            let hw_vol = auto_status.effective_hw_volume_centi_db;
+            let limit = auto_status.effective_limit_centi_db;
+            let l = (i32::from(v[0]) + i32::from(hw_vol)).clamp(-12_700, 0).min(i32::from(limit));
+            let r = (i32::from(v[1]) + i32::from(hw_vol)).clamp(-12_700, 0).min(i32::from(limit));
+            ((l + r) / 2) as i16
         };
         let mut hardware_changed = false;
         if let Some(previous) = self.last_output {
@@ -517,15 +741,41 @@ impl<'d> Stream<'d> {
                 self.volume_retries = 0;
             }
             if self.active()
-                && (dac::effective_class_h(previous) != dac::effective_class_h(extras)
-                    || (!dsd
-                        && (previous.high_pass_filter != extras.high_pass_filter || previous.de_emphasis != extras.de_emphasis)))
+                && !dsd
+                && (previous.high_pass_filter != extras.high_pass_filter || previous.de_emphasis != extras.de_emphasis)
             {
+                hardware_changed = true;
+            }
+        }
+        if let Some(prev_class_h) = self.last_effective_class_h
+            && prev_class_h != auto_status.effective_class_h
+            && self.active()
+        {
+            hardware_changed = true;
+        }
+        if self.last_effective_limit != Some(auto_status.effective_limit_centi_db)
+            || self.last_effective_hw_vol != Some(auto_status.effective_hw_volume_centi_db)
+        {
+            self.volume_dirty = true;
+            self.volume_retries = 0;
+        }
+        if let Some(prev_engine) = self.last_sound_engine
+            && prev_engine.oversampling != sound_engine.oversampling
+            && self.active()
+            && !dsd
+        {
+            let prev_factor = Oversampler::effective_factor_for(prev_engine.oversampling, rate);
+            let next_factor = Oversampler::effective_factor_for(sound_engine.oversampling, rate);
+            if prev_factor != next_factor {
                 hardware_changed = true;
             }
         }
         self.last_output = Some(output);
         self.last_extras = Some(extras);
+        self.last_sound_engine = Some(sound_engine);
+        self.last_effective_class_h = Some(auto_status.effective_class_h);
+        self.last_effective_limit = Some(auto_status.effective_limit_centi_db);
+        self.last_effective_hw_vol = Some(auto_status.effective_hw_volume_centi_db);
         let applied = if let Some((active_eq, profile)) = eq_update {
             let applied = match (active_eq, profile.as_ref()) {
                 (Some(slot), Some(profile))
@@ -549,6 +799,7 @@ impl<'d> Stream<'d> {
         let effective_dsp = if dsd { DspSettings::default() } else { dsp };
         let effective_dsp_extras = if dsd { DspExtras::default() } else { dsp_extras };
         let effective_tone = if dsd { ToneEqSettings::default() } else { tone_eq };
+        let effective_engine = if dsd { SoundEngineSettings::default() } else { sound_engine };
         let _ = self.equalizer.configure_dsp(effective_dsp, rate);
         let _ = self.equalizer.configure_dsp_extras(effective_dsp_extras, rate);
         if let Some(effective_base) = base_update {
@@ -556,12 +807,14 @@ impl<'d> Stream<'d> {
             self.last_base_key = Some(base_key);
         }
         let _ = self.equalizer.configure_tone_eq(effective_tone, rate);
+        let _ = self.equalizer.configure_sound_engine(effective_engine, rate);
         self.equalizer.set_loudness_volume(host_vol);
         self.settings_rev = rev;
         shared.uac.borrow_mut().eq_active = applied;
         if self.active() {
-            let need_compute = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled();
-            board::set_cpu_profile(stream_cpu_profile(rate, transport, need_compute));
+            let out_rate = self.active_transport().map_or(rate, |(_, o, _)| o);
+            let need_compute = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled() || self.oversampler.is_active();
+            board::set_cpu_profile(stream_cpu_profile(out_rate, transport, need_compute));
         }
         hardware_changed
     }
@@ -595,6 +848,7 @@ impl<'d> Stream<'d> {
         if self.settings_rev != shared.settings_revision.get() {
             let (rate, transport) = self
                 .active_transport()
+                .map(|(host_rate, _, transport)| (host_rate, transport))
                 .unwrap_or_else(|| (shared.uac.borrow().control.state().rate, Transport::Pcm(SampleFormat::S24)));
             restart |= self.sync_settings(shared, rate, transport);
         }
@@ -707,6 +961,11 @@ impl<'d> Stream<'d> {
         if !shared.uac.borrow().speed_ok || shared.audio.borrow().busy() {
             return;
         }
+        let auto_imp_pending = shared.uac.borrow().auto_impedance_pending();
+        if auto_imp_pending && let Ok(report) = shared.audio.borrow_mut().measure_impedance() {
+            let controls = shared.controls.borrow();
+            shared.uac.borrow_mut().apply_impedance_report(report, &controls);
+        }
         let calibration = shared.audio.borrow_mut().calibration();
         let calibration = match calibration {
             Ok(calibration) => calibration,
@@ -724,27 +983,36 @@ impl<'d> Stream<'d> {
         };
         let dsd = transport.is_dsd();
         self.flow.set_silence(if dsd { [DSD_SILENCE_WORD; 2] } else { [0, 0] });
-        let (filter, extras) = {
+        let (output_profile, factor, filter, extras) = {
             let controls = shared.controls.borrow();
-            (controls.output().filter.into(), controls.dac_extras())
+            let auto_status = shared.uac.borrow().jack_auto_status(&controls);
+            let sound_engine = controls.sound_engine();
+            let (out_profile, factor) = resolve_output_profile(profile, transport, sound_engine.oversampling);
+            let filter = if !dsd && factor > 1 { DacFilter::NonOversampling.into() } else { controls.output().filter.into() };
+            let mut extras = controls.dac_extras();
+            extras.class_h = auto_status.effective_class_h;
+            (out_profile, factor, filter, extras)
         };
+        let os_mode = if dsd { OversamplingMode::Off } else { shared.controls.borrow().sound_engine().oversampling };
+        self.oversampler.configure(os_mode, profile.hz());
+        self.oversampler.reset();
         let _ = self.sync_settings(shared, profile.hz(), transport);
-        let dsp_active = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled();
-        board::set_cpu_profile(stream_cpu_profile(profile.hz(), transport, dsp_active));
+        let dsp_active = !self.equalizer.is_bypassed() || self.equalizer.spectrum_enabled() || factor > 1;
+        board::set_cpu_profile(stream_cpu_profile(output_profile.hz(), transport, dsp_active));
         let now = board::monotonic_us();
         audio::clear_monitor();
         let start = match transport.dsd() {
             Some((_, dsd_rate)) => {
                 Start::dsd_on_with_extras(&mut Mmio, &calibration, dsd_rate, extras, Volume::MUTED, now, &dacs)
             }
-            None => Start::pcm_on_with_extras(&mut Mmio, &calibration, profile, filter, extras, Volume::MUTED, now, &dacs),
+            None => Start::pcm_on_with_extras(&mut Mmio, &calibration, output_profile, filter, extras, Volume::MUTED, now, &dacs),
         };
         self.dacs = dacs;
         self.applied_volume = None;
         self.requested_us = now;
         self.started_us = None;
         self.starter = Some(start);
-        self.phase = Phase::Starting { profile, transport };
+        self.phase = Phase::Starting { profile, output_profile, transport };
         self.publish(shared);
     }
 
@@ -792,6 +1060,7 @@ impl<'d> Stream<'d> {
         self.last_eq_applied = None;
         self.last_base_key = None;
         self.equalizer.reset_stream();
+        self.oversampler.reset();
         self.alternate = 0;
         {
             let mut function = shared.uac.borrow_mut();
@@ -833,11 +1102,43 @@ impl<'d> Stream<'d> {
     }
 
     #[unsafe(link_section = ".text.hot")]
+    #[inline(never)]
+    fn push_oversampled(&mut self, frames: usize) {
+        let factor = self.oversampler.factor();
+        if self.flow.check_space(frames * factor).is_err() {
+            return;
+        }
+        let limit = self.equalizer.limiter_enabled();
+        let mut clipped = 0u32;
+        let mut up = [0i32; MAX_OVERSAMPLE_CHUNK * 4 * 2];
+        for chunk in self.frame_buf[..frames * 2].chunks(MAX_OVERSAMPLE_CHUNK * 2) {
+            let produced = self.oversampler.process_i32_to_i32(chunk, &mut up, limit, &mut clipped);
+            let _ = self.flow.push(&mut RingStore, &up[..produced * 2]);
+        }
+        if clipped > 0 {
+            self.equalizer.add_clipped(clipped);
+        }
+    }
+
+    #[unsafe(link_section = ".text.hot")]
     #[inline(always)]
     fn push_audio(&mut self, transport: Transport, packet: &[u8], words: &[u32]) {
         match transport {
             Transport::Pcm(format) => {
-                if self.equalizer.is_bypassed() {
+                if self.oversampler.is_active() {
+                    if let Ok(frames) = flow::unpack(format, packet, &mut self.frame_buf) {
+                        if self.equalizer.is_bypassed() {
+                            self.equalizer.observe_stereo(&self.frame_buf[..frames * 2]);
+                        } else {
+                            let was_transitioning = self.equalizer.is_transitioning();
+                            self.equalizer.process_stereo(&mut self.frame_buf[..frames * 2]);
+                            if was_transitioning && self.equalizer.is_bypassed() {
+                                self.update_stream_cpu();
+                            }
+                        }
+                        self.push_oversampled(frames);
+                    }
+                } else if self.equalizer.is_bypassed() {
                     if format == SampleFormat::S32 && packet.len().is_multiple_of(8) {
                         let samples = unsafe { core::slice::from_raw_parts(words.as_ptr().cast::<i32>(), words.len()) };
                         self.equalizer.observe_stereo(samples);
@@ -897,7 +1198,7 @@ impl<'d> Stream<'d> {
     #[inline(never)]
     fn accept(&mut self, packet: &[u8], words: &[u32]) {
         let ready = match &mut self.phase {
-            Phase::Priming { profile, transport } => {
+            Phase::Priming { profile, transport, .. } => {
                 let (profile, transport) = (*profile, *transport);
                 if self.check_dop(profile, transport, packet) {
                     return;
@@ -905,7 +1206,7 @@ impl<'d> Stream<'d> {
                 self.push_audio(transport, packet, words);
                 self.flow.ready_to_start()
             }
-            Phase::Running { dma, profile, transport, waiting } => {
+            Phase::Running { dma, profile, transport, waiting, .. } => {
                 let (profile, transport) = (*profile, *transport);
                 if *waiting {
                     let Ok(cursor) = dma.cursor(&mut Mmio) else { return };
@@ -930,7 +1231,7 @@ impl<'d> Stream<'d> {
     #[unsafe(link_section = ".text.cold")]
     #[inline(never)]
     fn launch(&mut self) {
-        let Phase::Priming { profile, transport } = self.phase else { return };
+        let Phase::Priming { profile, output_profile, transport } = self.phase else { return };
         self.phase = Phase::Failed;
         let mut mmio = Mmio;
         let mut bus = Controller::new(Mmio, I2C0_BASE).with_budget(audio::STREAM_I2C_BUDGET_US);
@@ -938,9 +1239,9 @@ impl<'d> Stream<'d> {
         let mut dma = I2sDma::new(buffer);
         let dma_start = match transport.dsd() {
             Some((mode, dsd_rate)) => dma.start_dsd(&mut mmio, mode, dsd_rate),
-            None => dma.start(&mut mmio, profile),
+            None => dma.start(&mut mmio, output_profile),
         };
-        let started = dma_start.and_then(|()| audio::learn_cached(&mut dma, profile.hz()));
+        let started = dma_start.and_then(|()| audio::learn_cached(&mut dma, output_profile.hz()));
         if let Err(error) = started.and_then(|()| self.flow.start().map_err(|_| I2sError::NotRunning)) {
             regs::apply_one(&mut mmio, regs::MmioOp::Write { address: I2C0_BASE, value: CONFIG_100KHZ });
             let _ = if transport.is_dsd() {
@@ -961,13 +1262,13 @@ impl<'d> Stream<'d> {
         self.volume_retries = 0;
         let elapsed = board::monotonic_us().saturating_sub(self.requested_us);
         self.started_us = Some(u32::try_from(elapsed).unwrap_or(u32::MAX));
-        self.phase = Phase::Running { dma, profile, transport, waiting: false };
+        self.phase = Phase::Running { dma, profile, output_profile, transport, waiting: false };
         self.receive(now_cycles);
     }
 
     #[unsafe(link_section = ".text.cold")]
     #[inline(never)]
-    fn advance_starting(&mut self, profile: PcmProfile, transport: Transport) {
+    fn advance_starting(&mut self, profile: PcmProfile, output_profile: PcmProfile, transport: Transport) {
         let Some(start) = self.starter.as_mut() else { return };
         let now = board::monotonic_us();
         let mut bus = Controller::new(Mmio, I2C0_BASE).with_budget(audio::STREAM_I2C_BUDGET_US);
@@ -979,7 +1280,7 @@ impl<'d> Stream<'d> {
                 self.starter = None;
                 self.flow.reset(&mut RingStore);
                 board::keep_awake();
-                self.phase = Phase::Priming { profile, transport };
+                self.phase = Phase::Priming { profile, output_profile, transport };
             }
             Err(error) => {
                 if let Some(start) = self.starter.take() {
@@ -997,15 +1298,16 @@ impl<'d> Stream<'d> {
     #[inline(never)]
     fn advance(&mut self, shared: &Shared, now_cycles: u32) {
         match &mut self.phase {
-            Phase::Starting { profile, transport } => {
-                let (profile, transport) = (*profile, *transport);
-                self.advance_starting(profile, transport);
+            Phase::Starting { profile, output_profile, transport } => {
+                let (profile, output_profile, transport) = (*profile, *output_profile, *transport);
+                self.advance_starting(profile, output_profile, transport);
             }
             Phase::Running { dma, waiting, .. } => {
                 let pause_cycles = HOST_PAUSE_US.saturating_mul(board::cpu_mhz());
                 if !*waiting && now_cycles.wrapping_sub(self.last_packet_cycles) > pause_cycles {
                     *waiting = true;
                     self.flow.reset(&mut RingStore);
+                    self.oversampler.reset();
                     self.pauses = self.pauses.wrapping_add(1);
                 }
                 if !*waiting {
@@ -1016,6 +1318,7 @@ impl<'d> Stream<'d> {
                     {
                         *waiting = true;
                         self.flow.reset(&mut RingStore);
+                        self.oversampler.reset();
                     }
                 }
                 if self.volume.is_some() || self.volume_dirty {
@@ -1036,12 +1339,25 @@ impl<'d> Stream<'d> {
                 let function = shared.uac.borrow();
                 (function.control.host_volume_centi_db(), function.control.state().mute || function.local_mute)
             };
-            let (output, line_out) = {
+            let (output, line_out, auto_status) = {
                 let controls = shared.controls.borrow();
-                (controls.output(), controls.dac_extras().line_out)
+                let auto_status = shared.uac.borrow().jack_auto_status(&controls);
+                (controls.output(), controls.dac_extras().line_out, auto_status)
             };
             let dsd = self.is_dsd();
-            let loudness_vol = if dsd || line_out { 0 } else { ((i32::from(centi_db[0]) + i32::from(centi_db[1])) / 2) as i16 };
+            let hw_vol = auto_status.effective_hw_volume_centi_db;
+            let effective_limit = auto_status.effective_limit_centi_db;
+            let combined = [
+                (i32::from(centi_db[0]) + i32::from(hw_vol)).clamp(-12_700, 0) as i16,
+                (i32::from(centi_db[1]) + i32::from(hw_vol)).clamp(-12_700, 0) as i16,
+            ];
+            let loudness_vol = if dsd || line_out {
+                0
+            } else {
+                let l = i32::from(combined[0]).min(i32::from(effective_limit));
+                let r = i32::from(combined[1]).min(i32::from(effective_limit));
+                ((l + r) / 2) as i16
+            };
             let was_bypassed = self.equalizer.is_bypassed();
             self.equalizer.set_loudness_volume(loudness_vol);
             if self.equalizer.is_bypassed() != was_bypassed {
@@ -1052,13 +1368,13 @@ impl<'d> Stream<'d> {
             let volume = if line_out || (dsd && output.dsd_direct) {
                 if host_silent {
                     Volume::MUTED
-                } else if output.volume_limit_centi_db < 0 {
-                    Volume::from_settings([0, 0], false, output.volume_limit_centi_db, 0)
+                } else if effective_limit < 0 {
+                    Volume::from_settings([0, 0], false, effective_limit, 0)
                 } else {
                     Volume::UNITY
                 }
             } else {
-                Volume::from_settings(centi_db, muted, output.volume_limit_centi_db, output.balance_centi_db)
+                Volume::from_settings(combined, muted, effective_limit, output.balance_centi_db)
             };
             if self.applied_volume == Some(volume) {
                 return;

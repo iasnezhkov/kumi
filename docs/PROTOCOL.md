@@ -62,20 +62,29 @@ Android. CDC-ACM remains an optional console in developer mode.
 | `postcard-rpc/ping` | `u32` | the same `u32` |
 | `device/info`, `device/rotate-serial` | — | firmware version, build, chip id, flash JEDEC id, SipHash serial (rotatable via Tier-1 RPC), running from RAM, capabilities |
 | `system/diagnostics`, `system/telemetry`, `system/presence` | — | boot count, safe mode, start-up stage, uptime, dropped events, watchdog state, last crash; CPU/voltage/USB telemetry; physical presence &amp; Tier-1/Tier-2 status |
-| `auth/status`, `auth/pair`, `auth/challenge`, `auth/verify`, `auth/revoke`, `auth/unpair` | pubkey+label / signature / slot | OPSP-1 Tier-1 Ed25519 host pairing (up to 4 paired hosts, 32-byte challenge-response, Tier-2 chord required for `pair` and `unpair`) |
+| `auth/status`, `auth/pair`, `auth/challenge`, `auth/verify`, `auth/revoke`, `auth/unpair`, `auth/lock` | pubkey+label / signature / slot | OPSP-1 Tier-1 Ed25519 host pairing (up to 4 paired hosts, 32-byte challenge-response, Tier-2 chord required for `pair` and `unpair`, `auth/lock` drops RAM session) |
 | `events/subscribe` | event mask | the granted mask; a bus reset clears it |
-| `audio/status` | — | jack, USB audio present, stream format, host volume and mute, active EQ slot, counters |
+| `audio/status`, `audio/meters`, `audio/spectrum` | — | jack, USB audio present, stream format, host volume and mute, active EQ slot, counters; live stereo peak/RMS/limiter meters; 24-band post-DSP RTA, true-peak and LUFS |
 | `audio/output/get`, `audio/output/set` | output settings | DAC filter, volume limit, balance, DSD direct |
-| `audio/eq/get`, `audio/eq/set`, `audio/eq/select` | slot / slot and profile / slot or none | a profile or none for an empty slot; parametric bands (kind, frequency, Q, gain) and preamp |
+| `audio/dac-extras/get`, `audio/dac-extras/set` | DAC extras | CS43198 HPF, de-emphasis, fixed 2 Vrms Line-Out, Class-H rail (`LowPowerLv` / `AdaptiveHv` / `FixedHv`), `auto_uac_on_jack`, `stay_awake_while_active` |
+| `audio/dsp/get`, `audio/dsp/set`, `audio/dsp-extras/get`, `audio/dsp-extras/set` | DSP settings | crossfeed, soft limiter, mono, phase invert, ISO 226 loudness, channel swap; Auto-Level LUFS target, subsonic HPF, mono-bass crossover |
+| `audio/jack/get`, `audio/jack/set`, `audio/jack/status` | jack settings | HPLOAD auto-impedance, auto-gain, auto-EQ, unplug auto-pause, per-tier limits/EQ slots, and live effective tier/rail/limit/volume state |
+| `audio/volume/get`, `audio/volume/set` | HW volume | 120-step CS43198 hardware attenuation (`-60..0 dB`, `0.5 dB` steps), per-tier remembered volume, optional Consumer Volume intercept |
+| `audio/engine/get`, `audio/engine/set` | Sound Engine | DC Phase Linearizer (6 Class A/B profiles), Vinyl Processor + Arm Resonance, Classic DSEE, and `2×`/`4×` linear-phase PCM oversampling |
+| `audio/impedance`, `audio/test-tone` | — / channel+Hz+ms | unprivileged HPLOAD DC + 1 kHz AC impedance measurement; safe `-20 dBFS` L/R/Phase test tone (clamped to effective volume limit) |
+| `audio/eq/get`, `audio/eq/set`, `audio/eq/select`, `audio/eq/base/get`, `audio/eq/base/set`, `audio/eq/tone/get`, `audio/eq/tone/set` | slot / profile / base / tone | 4 persistent 10-band parametric EQ slots, fixed Layer-1 Headphone Base (AutoEQ) EQ, and Layer-2 5-band Tone tilt EQ |
 | `audio/mic/get`, `audio/mic/set` | microphone gain | |
-| `keys/map/get`, `keys/map/set`, `keys/map/clear` | page / entry / — | layer, source usage, action |
-| `keys/status` | — | link state, frame counters, active layer |
+| `keys/map/get`, `keys/map/set`, `keys/map/clear` | page / entry / — | layer, source usage, action (including tap-hold, one-shot, Caps Word, macros, mouse, case hotkeys) |
+| `keys/macro/get`, `keys/macro/set`, `keys/combo/get`, `keys/combo/set` | slot / update | 8 hardware macros (up to 16 steps each) and 8 two-key combos |
+| `keys/config/get`, `keys/config/set`, `keys/media/get`, `keys/media/set` | timing / gestures | Tap-Hold, One-Shot and Combo timing; hardware double-tap media gestures (`2x Shift`/`Backspace`/`Space`) |
+| `keys/hold/get`, `keys/hold/set`, `keys/hold/status`, `keys/hold/mode` | HOLD settings / mode | hardware HOLD / Pocket Lock (`Off` / `TransportOnly` / `FullLock`), chord (`LAlt + Enter` etc.), hold time (`600..3000 ms`), blocked counter |
+| `keys/status` | — | link state, frame counters, active layer, Caps Word, host LEDs |
 | `settings/save`, `settings/reset` | — / scope | |
 | `system/slots` | — | the A/B table |
 | `system/reboot` | normal, other slot, boot ROM | |
 | `system/confirm` | — | confirms the running trial image |
 | `update/begin`, `update/chunk`, `update/finish` | manifest / block / — | signed update into the inactive slot; the slot becomes a trial |
-| `dev/unlock`, `dev/peek`, `dev/poke`, `dev/i2c`, `dev/uart/send` | | lab/RAM builds only (`Unsupported` on release slots); time-limited developer mode |
+| `dev/unlock`, `dev/peek`, `dev/poke`, `dev/i2c`, `dev/uart/send`, `dev/fault`, `dev/flash/test` | | lab/RAM builds only (`Unsupported` on release slots); time-limited developer mode |
 | `dev/audio` | calibrate, start (rate, channel, level, tone or silence), stop, status | the M4 bring-up bench: state, calibration report, stream with the addresses to peek, last failure, last halt; RAM-loaded runtime only |
 
 Requests outside these limits get `InvalidArgument` before anything changes: EQ slot below 4,
@@ -110,11 +119,10 @@ a barrier: after a reply, every event the case produced before handling the requ
 
 ## Client layers
 
-`kumi-icd` (types and the frame helper) → `kumi-client` (Rust: connection, calls, events,
-updates) → bindings: UniFFI for Kotlin and Swift, WASM for the web, a Python package for scripts.
-Other languages can implement the format from the specification above. `kumi-cli` is the `kumi`
-command line tool; today it drives the host emulator (`kumi --emulator CONFIG [--server PATH]
-COMMAND`, where `CONFIG` names the emulator server unless `--server` does).
+`kumi-icd` (types and the frame helper) -> `kumi-client` (Rust: connection, calls, events,
+updates) -> `kumi-jni` (Android Kotlin JNI bridge) and `kumi-cli` (`kumi` desktop/ADB/emulator CLI).
+Browser clients can speak binary `postcard-rpc` directly over WebUSB (`--features webusb`).
+Other languages can implement the wire format from the specification above.
 
 Frames on the vendor endpoints are postcard-rpc frames: a `VarHeader` (8-byte key, sequence
 number) followed by the postcard body, sent in 64-byte packets and ended by a short packet (a

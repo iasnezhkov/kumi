@@ -127,7 +127,10 @@ data class OutputSettings(val filter: OutputFilter, val volumeLimitCentiDb: Int,
     }
 }
 
-enum class BandKind { Peak, LowShelf, HighShelf, LowPass, HighPass }
+enum class BandKind {
+    Peak, LowShelf, HighShelf, LowPass, HighPass, AllPass;
+    val hasGain: Boolean get() = this == Peak || this == LowShelf || this == HighShelf
+}
 
 data class ParametricBand(val kind: BandKind, val frequencyHz: Int, val qMilli: Int, val gainCentiDb: Int) {
     val valid: Boolean
@@ -545,6 +548,176 @@ data class HostIdentity(val pubkey: List<Int>, val fingerprint: String)
 
 enum class CaseHotkey {
     CycleEq, CycleFilter, CycleCrossfeed, ToggleLimiter, ToggleMono, ToggleMute, ToggleLineOut, ToggleLoudness, ToggleCapsWord,
+    HwVolumeUp, HwVolumeDown, CycleHold,
+}
+
+enum class ImpedanceTier { Unknown, Low, Mid, High }
+
+data class JackSettings(
+    val autoImpedance: Boolean = true,
+    val autoGain: Boolean = true,
+    val autoEq: Boolean = false,
+    val autoPauseOnUnplug: Boolean = true,
+    val lowMaxOhms: Int = 32,
+    val highMinOhms: Int = 150,
+    val tierLimitCentiDb: List<Int> = listOf(-600, 0, 0),
+    val tierEqSlots: List<Int?> = listOf(null, null, null),
+) {
+    val valid: Boolean
+        get() = lowMaxOhms in 8..100 &&
+            highMinOhms > lowMaxOhms &&
+            highMinOhms <= 600 &&
+            tierLimitCentiDb.size == 3 &&
+            tierLimitCentiDb.all { it in KumiLimits.HW_VOLUME_MIN_CENTI_DB..0 } &&
+            tierEqSlots.size == 3 &&
+            tierEqSlots.all { it == null || it in 0 until EqProfile.SLOTS }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("auto_impedance", autoImpedance)
+        .put("auto_gain", autoGain)
+        .put("auto_eq", autoEq)
+        .put("auto_pause_on_unplug", autoPauseOnUnplug)
+        .put("low_max_ohms", lowMaxOhms)
+        .put("high_min_ohms", highMinOhms)
+        .put("tier_limit_centi_db", JSONArray(tierLimitCentiDb))
+        .put("tier_eq_slots", JSONArray().apply { tierEqSlots.forEach { put(it ?: JSONObject.NULL) } })
+
+    companion object {
+        fun from(j: JSONObject) = JackSettings(
+            j.optBoolean("auto_impedance", true),
+            j.optBoolean("auto_gain", true),
+            j.optBoolean("auto_eq", false),
+            j.optBoolean("auto_pause_on_unplug", true),
+            j.optInt("low_max_ohms", 32),
+            j.optInt("high_min_ohms", 150),
+            j.optJSONArray("tier_limit_centi_db")?.ints() ?: listOf(-600, 0, 0),
+            j.optJSONArray("tier_eq_slots")?.nullableInts() ?: listOf(null, null, null),
+        )
+    }
+}
+
+data class JackAutoStatus(
+    val lastImpedance: ImpedanceReport? = null,
+    val tier: ImpedanceTier = ImpedanceTier.Unknown,
+    val effectiveClassH: ClassHMode = ClassHMode.AdaptiveHv,
+    val effectiveLimitCentiDb: Int = 0,
+    val effectiveEq: Int? = null,
+    val effectiveHwVolumeCentiDb: Int = 0,
+    val manualClassHOverride: Boolean = false,
+    val manualEqOverride: Boolean = false,
+) {
+    companion object {
+        fun from(j: JSONObject) = JackAutoStatus(
+            j.optObject("last_impedance")?.let(ImpedanceReport::from),
+            enumOr(j.optString("tier"), ImpedanceTier.Unknown),
+            enumOr(j.optString("effective_class_h"), ClassHMode.AdaptiveHv),
+            j.optInt("effective_limit_centi_db", 0),
+            j.optIntOrNull("effective_eq"),
+            j.optInt("effective_hw_volume_centi_db", 0),
+            j.optBoolean("manual_class_h_override", false),
+            j.optBoolean("manual_eq_override", false),
+        )
+    }
+}
+
+data class HwVolumeSettings(
+    val hwVolumeCentiDb: Int = 0,
+    val stepCentiDb: Int = KumiLimits.HW_VOLUME_STEP_CENTI_DB,
+    val rememberPerTier: Boolean = true,
+    val interceptConsumerVolume: Boolean = false,
+    val tierVolumeCentiDb: List<Int?> = listOf(null, null, null),
+) {
+    val valid: Boolean
+        get() = hwVolumeCentiDb in KumiLimits.HW_VOLUME_MIN_CENTI_DB..KumiLimits.HW_VOLUME_MAX_CENTI_DB &&
+            hwVolumeCentiDb % KumiLimits.HW_VOLUME_STEP_CENTI_DB == 0 &&
+            stepCentiDb in listOf(50, 100, 150, 200) &&
+            tierVolumeCentiDb.size == 3 &&
+            tierVolumeCentiDb.all { it == null || (it in KumiLimits.HW_VOLUME_MIN_CENTI_DB..KumiLimits.HW_VOLUME_MAX_CENTI_DB && it % KumiLimits.HW_VOLUME_STEP_CENTI_DB == 0) }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("hw_volume_centi_db", hwVolumeCentiDb)
+        .put("step_centi_db", stepCentiDb)
+        .put("remember_per_tier", rememberPerTier)
+        .put("intercept_consumer_volume", interceptConsumerVolume)
+        .put("tier_volume_centi_db", JSONArray().apply { tierVolumeCentiDb.forEach { put(it ?: JSONObject.NULL) } })
+
+    companion object {
+        fun from(j: JSONObject) = HwVolumeSettings(
+            j.optInt("hw_volume_centi_db", 0),
+            j.optInt("step_centi_db", KumiLimits.HW_VOLUME_STEP_CENTI_DB),
+            j.optBoolean("remember_per_tier", true),
+            j.optBoolean("intercept_consumer_volume", false),
+            j.optJSONArray("tier_volume_centi_db")?.nullableInts() ?: listOf(null, null, null),
+        )
+    }
+}
+
+enum class DcPhaseMode { Off, TypeALow, TypeAStd, TypeAHigh, TypeBLow, TypeBStd, TypeBHigh }
+
+enum class VinylMode { Off, Standard, Warm }
+
+enum class OversamplingMode { Off, X2Soft, X4Soft, X4Sharp }
+
+data class SoundEngineSettings(
+    val dcPhase: DcPhaseMode = DcPhaseMode.Off,
+    val vinyl: VinylMode = VinylMode.Off,
+    val vinylArmResonance: Boolean = true,
+    val dsee: Boolean = false,
+    val oversampling: OversamplingMode = OversamplingMode.Off,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("dc_phase", dcPhase.name)
+        .put("vinyl", vinyl.name)
+        .put("vinyl_arm_resonance", vinylArmResonance)
+        .put("dsee", dsee)
+        .put("oversampling", oversampling.name)
+
+    companion object {
+        fun from(j: JSONObject) = SoundEngineSettings(
+            enumOr(j.optString("dc_phase"), DcPhaseMode.Off),
+            enumOr(j.optString("vinyl"), VinylMode.Off),
+            j.optBoolean("vinyl_arm_resonance", true),
+            j.optBoolean("dsee", false),
+            enumOr(j.optString("oversampling"), OversamplingMode.Off),
+        )
+    }
+}
+
+enum class HoldMode { Off, TransportOnly, FullLock }
+
+enum class HoldChord { AltEnter, AltBackspace, ShiftEnter, Disabled }
+
+data class HoldSettings(
+    val defaultMode: HoldMode = HoldMode.TransportOnly,
+    val chord: HoldChord = HoldChord.AltEnter,
+    val chordHoldMs: Int = 1_000,
+) {
+    val valid: Boolean get() = chordHoldMs in KumiLimits.HOLD_MIN_MS..KumiLimits.HOLD_MAX_MS
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("default_mode", defaultMode.name)
+        .put("chord", chord.name)
+        .put("chord_hold_ms", chordHoldMs)
+
+    companion object {
+        fun from(j: JSONObject) = HoldSettings(
+            enumOr(j.optString("default_mode"), HoldMode.TransportOnly),
+            enumOr(j.optString("chord"), HoldChord.AltEnter),
+            j.optInt("chord_hold_ms", 1_000),
+        )
+    }
+}
+
+data class HoldStatus(
+    val mode: HoldMode = HoldMode.Off,
+    val blockedEvents: Long = 0L,
+) {
+    companion object {
+        fun from(j: JSONObject) = HoldStatus(
+            enumOr(j.optString("mode"), HoldMode.Off),
+            j.optLong("blocked_events", 0L),
+        )
+    }
 }
 
 enum class MouseAction {
@@ -820,6 +993,11 @@ object KumiLimits {
     const val TEST_TONE_MAX_MS = 5_000
     const val MAX_PAIRED_HOSTS = 4
     const val HOST_LABEL_LEN = 24
+    const val HW_VOLUME_MIN_CENTI_DB = -6_000
+    const val HW_VOLUME_MAX_CENTI_DB = 0
+    const val HW_VOLUME_STEP_CENTI_DB = 50
+    const val HOLD_MIN_MS = 600
+    const val HOLD_MAX_MS = 3_000
 }
 
 data class WordBlock(val address: Long, val words: List<Long>) {
@@ -1078,6 +1256,8 @@ inline fun <reified E : Enum<E>> enumOf(name: String): E =
 inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E = enumValues<E>().firstOrNull { it.name == name } ?: fallback
 
 fun JSONArray.ints(): List<Int> = (0 until length()).map(::getInt)
+
+fun JSONArray.nullableInts(): List<Int?> = (0 until length()).map { if (isNull(it)) null else getInt(it) }
 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
 

@@ -283,6 +283,46 @@ class FixtureRomRuntimeTests(RuntimeScenarios, unittest.TestCase):
         self.assertEqual(record[5], 1)
         self.assertEqual(record[40:40 + record[36]], b'USB clock initialization failed')
 
+    def test_usb_suspend_clears_queued_hid_reports_and_resyncs_on_resume(self):
+        self.host.uart(keys(4) + keys(5) + keys(6) + keys())
+        self.emu.usb.host_suspend(True)
+        self.host.pump(4)
+        self.emu.usb.host_suspend(False)
+        self.host.pump(4)
+        reports = [p for p in self.host.drain_in(1, limit=32) if p[0] == 1]
+        self.assertTrue(reports)
+        self.assertEqual(reports[-1], bytes.fromhex('010000000000000000'))
+        self.assertLessEqual(len(reports), 3)
+        self.request('device_info')
+
+    def test_dlm_stack_high_water_mark_leaves_safe_headroom(self):
+        symbols = elf_symbols(self.elf)
+        bss_end = symbols['__bss_end']
+        stack_top = symbols['__stack_top']
+        stack_size = stack_top - bss_end
+        self.assertGreaterEqual(stack_size, 65536)
+        emu = Emulator(rom_abi_fixture(), b'\xff' * FLASH_SIZE, boot_flag=spv5048.SERVICE_MODE_BIT)
+        entry, _ = emu.load_elf(self.elf, load=True)
+        emu.write_memory(bss_end, b'\xa5' * stack_size)
+        emu.write_reg(1, 0x0000_0000)
+        stops = {symbols['kumi_poll']: 'runtime_poll'}
+        result = emu.run(20_000_000, entry, stops)
+        host = RamHost(emu, self.elf, result=result)
+        host.enumerate()
+        host.drain_in(1)
+        for vector in self.vectors:
+            actual = host.bulk_request(bytes.fromhex(vector['request']))
+            self.assertEqual(actual.hex(), vector['response'], vector['name'])
+        host.uart(keys(4) + keys())
+        host.drain_in(1)
+        mem = bytes(emu.uc.mem_read(bss_end, stack_size))
+        first_touched = next((i for i, b in enumerate(mem) if b != 0xA5), stack_size)
+        stack_used = stack_size - first_touched
+        self.assertGreater(stack_used, 1024)
+        self.assertGreaterEqual(first_touched, 65536, f'stack_used={stack_used} / {stack_size}')
+        self.assertFalse(emu.faults)
+        self.assertFalse(emu.guest_traps)
+
 
 @requires(*RUNTIME, *DUMPS)
 class RealRomRuntimeTests(RuntimeScenarios, unittest.TestCase):

@@ -2,6 +2,7 @@
 package org.mindone.snapcase.ui
 
 import android.view.KeyEvent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -18,10 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -37,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -105,7 +109,11 @@ fun KeysScreen(prefs: AppPreferences) {
                 }
             }
             items(settings.remapTable.entries.toSortedMap().entries.toList(), key = { it.key }) { (from, to) ->
-                Card(Modifier.fillMaxWidth()) {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
                     ListItem(
                         headlineContent = {
                             Text("${keyName(from)}  →  ${if (to == Keys.UNKNOWN) stringResource(R.string.keys_disabled) else keyName(to)}")
@@ -115,6 +123,7 @@ fun KeysScreen(prefs: AppPreferences) {
                                 Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.action_remove))
                             }
                         },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     )
                 }
             }
@@ -218,10 +227,14 @@ private fun AddMappingDialog(onDismiss: () -> Unit, onAdd: (Int, Int) -> Unit) {
                     )
                     LazyColumn(Modifier.heightIn(max = 220.dp)) {
                         items(candidates) { code ->
+                            val selected = target == code
                             ListItem(
                                 headlineContent = { Text(if (code == Keys.UNKNOWN) stringResource(R.string.keys_disabled) else keyName(code)) },
                                 modifier = Modifier.clickable { target = code },
-                                tonalElevation = if (target == code) 6.dp else 0.dp,
+                                colors = ListItemDefaults.colors(
+                                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    headlineColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                ),
                             )
                         }
                         if (!showAll && query.isBlank()) {

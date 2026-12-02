@@ -4,8 +4,9 @@
 use heapless::Vec;
 use kumi_icd::{
     COMBO_SLOTS, CaseError, ComboSlotUpdate, DacExtras, DspExtras, DspSettings, EQ_SLOTS, EqBaseSettings, EqProfile, EqSelection,
-    EqSlotUpdate, HOST_LABEL_LEN, KEYMAP_CHUNK, KeyAction, KeyCombo, KeyConfig, KeymapChunk, KeymapEntry, KeymapPage,
-    MACRO_SLOTS, MacroProgram, MacroSlotUpdate, MediaGestures, MicSettings, OutputSettings, SettingsScope, ToneEqSettings,
+    EqSlotUpdate, HOST_LABEL_LEN, HoldSettings, HwVolumeSettings, IMPEDANCE_TIERS, JackSettings, KEYMAP_CHUNK, KeyAction,
+    KeyCombo, KeyConfig, KeymapChunk, KeymapEntry, KeymapPage, MACRO_SLOTS, MacroProgram, MacroSlotUpdate, MediaGestures,
+    MicSettings, OutputSettings, SettingsScope, SoundEngineSettings, ToneEqSettings,
 };
 use kumi_settings::{KEYMAP_MAX, PairedHost, StoredSettings};
 
@@ -56,6 +57,18 @@ impl Controls {
         }
         if !settings.key_config.is_valid() {
             settings.key_config = defaults.key_config;
+        }
+        if !settings.jack_settings.is_valid() {
+            settings.jack_settings = defaults.jack_settings;
+        }
+        if !settings.hw_volume.is_valid() {
+            settings.hw_volume = defaults.hw_volume;
+        }
+        if !settings.sound_engine.is_valid() {
+            settings.sound_engine = defaults.sound_engine;
+        }
+        if !settings.hold_settings.is_valid() {
+            settings.hold_settings = defaults.hold_settings;
         }
         for slot in &mut settings.eq_slots {
             if slot.as_ref().is_some_and(|p| !p.is_valid()) {
@@ -267,6 +280,65 @@ impl Controls {
         Ok(())
     }
 
+    pub fn jack_settings(&self) -> JackSettings {
+        self.settings.jack_settings
+    }
+
+    pub fn set_jack_settings(&mut self, jack: JackSettings) -> Result<(), CaseError> {
+        check(jack.is_valid())?;
+        if self.settings.jack_settings == jack {
+            return Ok(());
+        }
+        self.settings.jack_settings = jack;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn hw_volume(&self) -> HwVolumeSettings {
+        self.settings.hw_volume
+    }
+
+    pub fn set_hw_volume(&mut self, volume: HwVolumeSettings) -> Result<(), CaseError> {
+        check(volume.is_valid())?;
+        if self.settings.hw_volume == volume {
+            return Ok(());
+        }
+        if self.settings.hw_volume.intercept_consumer_volume != volume.intercept_consumer_volume {
+            self.keymap_dirty = true;
+        }
+        self.settings.hw_volume = volume;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn sound_engine(&self) -> SoundEngineSettings {
+        self.settings.sound_engine
+    }
+
+    pub fn set_sound_engine(&mut self, engine: SoundEngineSettings) -> Result<(), CaseError> {
+        check(engine.is_valid())?;
+        if self.settings.sound_engine == engine {
+            return Ok(());
+        }
+        self.settings.sound_engine = engine;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn hold_settings(&self) -> HoldSettings {
+        self.settings.hold_settings
+    }
+
+    pub fn set_hold_settings(&mut self, hold: HoldSettings) -> Result<(), CaseError> {
+        check(hold.is_valid())?;
+        if self.settings.hold_settings == hold {
+            return Ok(());
+        }
+        self.settings.hold_settings = hold;
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn eq(&self, slot: u8) -> Result<Option<EqProfile>, CaseError> {
         Ok(self.settings.eq_slots[slot_index(slot)?].clone())
     }
@@ -363,6 +435,31 @@ impl Controls {
             || next.stay_awake_while_active != self.settings.dac_extras.stay_awake_while_active
     }
 
+    pub fn jack_settings_raises_risk(&self, next: &JackSettings) -> bool {
+        let cur = &self.settings.jack_settings;
+        next.auto_pause_on_unplug != cur.auto_pause_on_unplug
+            || next.low_max_ohms != cur.low_max_ohms
+            || next.high_min_ohms != cur.high_min_ohms
+            || (0..IMPEDANCE_TIERS).any(|i| next.tier_limit_centi_db[i] > cur.tier_limit_centi_db[i])
+            || (!next.auto_impedance && cur.auto_impedance && cur.tier_limit_centi_db.iter().any(|&v| v < 0))
+    }
+
+    pub fn hw_volume_raises_risk(&self, next: &HwVolumeSettings) -> bool {
+        next.intercept_consumer_volume != self.settings.hw_volume.intercept_consumer_volume
+    }
+
+    pub fn audio_reset_raises_risk(&self) -> bool {
+        let def_jack = JackSettings::default();
+        let def_hw = HwVolumeSettings::default();
+        self.settings.output.volume_limit_centi_db < 0
+            || self.settings.jack_settings.low_max_ohms != def_jack.low_max_ohms
+            || self.settings.jack_settings.high_min_ohms != def_jack.high_min_ohms
+            || (0..IMPEDANCE_TIERS).any(|i| self.settings.jack_settings.tier_limit_centi_db[i] < def_jack.tier_limit_centi_db[i])
+            || self.settings.jack_settings.auto_pause_on_unplug != def_jack.auto_pause_on_unplug
+            || self.settings.hw_volume.intercept_consumer_volume != def_hw.intercept_consumer_volume
+            || self.settings.hw_volume.hw_volume_centi_db < def_hw.hw_volume_centi_db
+    }
+
     pub fn paired_hosts(&self) -> &[PairedHost] {
         &self.settings.paired_hosts
     }
@@ -434,6 +531,9 @@ impl Controls {
                 self.settings.active_eq = defaults.active_eq;
                 self.settings.eq_base = defaults.eq_base;
                 self.settings.tone_eq = defaults.tone_eq;
+                self.settings.jack_settings = defaults.jack_settings;
+                self.settings.hw_volume = defaults.hw_volume;
+                self.settings.sound_engine = defaults.sound_engine;
             }
             SettingsScope::Keymap => {
                 self.settings.keymap.clear();
@@ -441,6 +541,7 @@ impl Controls {
                 self.settings.macros = defaults.macros;
                 self.settings.combos = defaults.combos;
                 self.settings.media_gestures = defaults.media_gestures;
+                self.settings.hold_settings = defaults.hold_settings;
             }
         }
         if self.settings != before {
@@ -456,6 +557,7 @@ impl Controls {
                 || before.macros != self.settings.macros
                 || before.combos != self.settings.combos
                 || before.media_gestures != self.settings.media_gestures
+                || before.hw_volume.intercept_consumer_volume != self.settings.hw_volume.intercept_consumer_volume
             {
                 self.keymap_dirty = true;
             }
@@ -601,6 +703,18 @@ mod tests {
         assert!(controls.dac_extras_raises_risk(&line_out));
         let hpf = DacExtras { high_pass_filter: false, ..controls.dac_extras() };
         assert!(!controls.dac_extras_raises_risk(&hpf));
+
+        let lower_thresh = JackSettings { low_max_ohms: 8, ..controls.jack_settings() };
+        assert!(controls.jack_settings_raises_risk(&lower_thresh));
+        let raise_high = JackSettings { high_min_ohms: 200, ..controls.jack_settings() };
+        assert!(controls.jack_settings_raises_risk(&raise_high));
+        let auto_gain = JackSettings { auto_gain: false, ..controls.jack_settings() };
+        assert!(!controls.jack_settings_raises_risk(&auto_gain));
+
+        let mut vol_controls = Controls::new(StoredSettings::default());
+        assert!(!vol_controls.audio_reset_raises_risk());
+        vol_controls.set_hw_volume(HwVolumeSettings { hw_volume_centi_db: -2000, ..vol_controls.hw_volume() }).unwrap();
+        assert!(vol_controls.audio_reset_raises_risk());
     }
 
     #[test]

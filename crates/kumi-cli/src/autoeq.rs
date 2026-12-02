@@ -36,6 +36,7 @@ pub fn parse_parametric_eq(text: &str, auto_preamp: bool) -> Result<EqProfile, S
                 "HS" | "HSC" | "HSQ" => FilterKind::HighShelf,
                 "LP" | "LPQ" => FilterKind::LowPass,
                 "HP" | "HPQ" => FilterKind::HighPass,
+                "AP" | "APQ" => FilterKind::AllPass,
                 "NO" | "NONE" => continue,
                 other => return Err(format!("line {}: unsupported filter type {other}", idx + 1)),
             };
@@ -108,6 +109,7 @@ pub fn format_parametric_eq(profile: &EqProfile) -> String {
             FilterKind::HighShelf => "HSC",
             FilterKind::LowPass => "LP",
             FilterKind::HighPass => "HP",
+            FilterKind::AllPass => "AP",
         };
         out.push_str(&format!(
             "Filter {}: ON {} Fc {} Hz Gain {:.2} dB Q {:.3}\n",

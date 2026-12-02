@@ -2,15 +2,17 @@
 #![cfg_attr(not(test), no_std)]
 
 mod analyze;
+mod oversample;
 
 use core::f64::consts::PI;
 
 use analyze::Analyzer;
 pub use analyze::BAND_CENTERS_HZ;
 use kumi_icd::{
-    AudioMeters, AudioSpectrum, CrossfeedMode, DspExtras, DspSettings, EqBand, EqBaseSettings, EqProfile, FilterKind,
-    METER_FLOOR_CENTI_DB, ToneEqSettings,
+    AudioMeters, AudioSpectrum, CrossfeedMode, DcPhaseMode, DspExtras, DspSettings, EqBand, EqBaseSettings, EqProfile,
+    FilterKind, METER_FLOOR_CENTI_DB, SoundEngineSettings, ToneEqSettings, VinylMode,
 };
+pub use oversample::{MAX_OVERSAMPLE_CHUNK, Oversampler};
 
 pub const MAX_BANDS: usize = kumi_icd::EQ_MAX_BANDS;
 pub const MIN_SAMPLE_RATE: u32 = 8_000;
@@ -68,6 +70,59 @@ fn mul_sub(a: f32, b: f32, c: f32) -> f32 {
 }
 
 #[inline(always)]
+fn sqrt_f32(value: f32) -> f32 {
+    #[cfg(all(target_arch = "riscv32", feature = "rv32f"))]
+    unsafe {
+        let out: f32;
+        core::arch::asm!(
+            "fsqrt.s {out}, {x}",
+            out = lateout(freg) out,
+            x = in(freg) value,
+            options(pure, nomem, nostack),
+        );
+        out
+    }
+    #[cfg(not(all(target_arch = "riscv32", feature = "rv32f")))]
+    {
+        libm::sqrtf(value)
+    }
+}
+
+#[cfg(any(target_arch = "riscv32", test))]
+fn tan_f32(x: f32) -> f32 {
+    let (u, invert) = if x > core::f32::consts::FRAC_PI_4 { (core::f32::consts::FRAC_PI_2 - x, true) } else { (x, false) };
+    let u2 = u * u;
+    let num = u * mul_add(u2, mul_add(u2, 1.0, -105.0), 945.0);
+    let den = mul_add(u2, mul_add(u2, 15.0, -420.0), 945.0);
+    if invert { den / num } else { num / den }
+}
+
+pub(crate) fn one_minus_exp_neg_f32(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 20.0 {
+        return 1.0;
+    }
+    let mut y = x;
+    let mut halves = 0u32;
+    while y > 0.5 {
+        y *= 0.5;
+        halves += 1;
+    }
+    let inner = 1.0 / 24.0 - y * (1.0 / 120.0 - y * (1.0 / 720.0 - y * (1.0 / 5040.0)));
+    let poly = y * (1.0 - y * (0.5 - y * (1.0 / 6.0 - y * inner)));
+    if halves == 0 {
+        return poly;
+    }
+    let mut e = 1.0 - poly;
+    for _ in 0..halves {
+        e *= e;
+    }
+    1.0 - e
+}
+
+#[inline(always)]
 fn round_i32(value: f32) -> i32 {
     #[cfg(all(target_arch = "riscv32", feature = "rv32f"))]
     unsafe {
@@ -110,6 +165,7 @@ pub enum Kind {
     HighShelf,
     LowPass,
     HighPass,
+    AllPass,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +184,7 @@ impl From<FilterKind> for Kind {
             FilterKind::HighShelf => Kind::HighShelf,
             FilterKind::LowPass => Kind::LowPass,
             FilterKind::HighPass => Kind::HighPass,
+            FilterKind::AllPass => Kind::AllPass,
         }
     }
 }
@@ -149,7 +206,7 @@ impl Band {
     }
 
     fn above_band_limit(&self, sample_rate: u32) -> bool {
-        f64::from(self.frequency_hz) >= f64::from(sample_rate) * BYPASS_ABOVE_NYQUIST_FRACTION
+        self.frequency_hz >= sample_rate as f32 * (BYPASS_ABOVE_NYQUIST_FRACTION as f32)
     }
 }
 
@@ -213,16 +270,15 @@ fn check(band: &Band, sample_rate: u32) -> Result<(), DesignError> {
 }
 
 impl Section {
-    pub fn design(band: &Band, sample_rate: u32) -> Result<Self, DesignError> {
-        check(band, sample_rate)?;
-        if band.above_band_limit(sample_rate) {
-            return Err(DesignError::Frequency);
-        }
-        let fs = f64::from(sample_rate);
-        let f0 = f64::from(band.frequency_hz);
-        let q = f64::from(band.q);
-        let a = libm::pow(10.0, f64::from(band.gain_db) / 40.0);
-        let warped = libm::tan(PI * f0 / fs);
+    const ZERO: Self = Self { g: 0.0, k: 0.0, m0: 0.0, m1: 0.0, m2: 0.0, a1: 0.0, a2: 0.0, a3: 0.0 };
+
+    #[cfg(any(target_arch = "riscv32", test))]
+    fn design_f32(band: &Band, sample_rate: u32) -> Result<Self, DesignError> {
+        let fs = sample_rate as f32;
+        let f0 = band.frequency_hz;
+        let q = band.q;
+        let a = libm::powf(10.0, band.gain_db / 40.0);
+        let warped = tan_f32(core::f32::consts::PI * f0 / fs);
         let (g, k, m0, m1, m2) = match band.kind {
             Kind::LowPass => (warped, 1.0 / q, 0.0, 0.0, 1.0),
             Kind::HighPass => (warped, 1.0 / q, 1.0, -1.0 / q, -1.0),
@@ -230,23 +286,59 @@ impl Section {
                 let k = 1.0 / (q * a);
                 (warped, k, 1.0, k * (a * a - 1.0), 0.0)
             }
-            Kind::LowShelf => (warped / libm::sqrt(a), 1.0 / q, 1.0, (a - 1.0) / q, a * a - 1.0),
-            Kind::HighShelf => (warped * libm::sqrt(a), 1.0 / q, a * a, (1.0 - a) * a / q, 1.0 - a * a),
+            Kind::LowShelf => (warped / sqrt_f32(a), 1.0 / q, 1.0, (a - 1.0) / q, a * a - 1.0),
+            Kind::HighShelf => (warped * sqrt_f32(a), 1.0 / q, a * a, (1.0 - a) * a / q, 1.0 - a * a),
+            Kind::AllPass => (warped, 1.0 / q, 1.0, -2.0 / q, 0.0),
         };
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         let a3 = g * a2;
-        let section = Self {
-            g: g as f32,
-            k: k as f32,
-            m0: m0 as f32,
-            m1: m1 as f32,
-            m2: m2 as f32,
-            a1: a1 as f32,
-            a2: a2 as f32,
-            a3: a3 as f32,
-        };
+        let section = Self { g, k, m0, m1, m2, a1, a2, a3 };
         if section.g > 0.0 && section.k > 0.0 && section.a1.is_finite() { Ok(section) } else { Err(DesignError::Unstable) }
+    }
+
+    pub fn design(band: &Band, sample_rate: u32) -> Result<Self, DesignError> {
+        check(band, sample_rate)?;
+        if band.above_band_limit(sample_rate) {
+            return Err(DesignError::Frequency);
+        }
+        #[cfg(target_arch = "riscv32")]
+        {
+            Self::design_f32(band, sample_rate)
+        }
+        #[cfg(not(target_arch = "riscv32"))]
+        {
+            let fs = f64::from(sample_rate);
+            let f0 = f64::from(band.frequency_hz);
+            let q = f64::from(band.q);
+            let a = libm::pow(10.0, f64::from(band.gain_db) / 40.0);
+            let warped = libm::tan(PI * f0 / fs);
+            let (g, k, m0, m1, m2) = match band.kind {
+                Kind::LowPass => (warped, 1.0 / q, 0.0, 0.0, 1.0),
+                Kind::HighPass => (warped, 1.0 / q, 1.0, -1.0 / q, -1.0),
+                Kind::Peak => {
+                    let k = 1.0 / (q * a);
+                    (warped, k, 1.0, k * (a * a - 1.0), 0.0)
+                }
+                Kind::LowShelf => (warped / libm::sqrt(a), 1.0 / q, 1.0, (a - 1.0) / q, a * a - 1.0),
+                Kind::HighShelf => (warped * libm::sqrt(a), 1.0 / q, a * a, (1.0 - a) * a / q, 1.0 - a * a),
+                Kind::AllPass => (warped, 1.0 / q, 1.0, -2.0 / q, 0.0),
+            };
+            let a1 = 1.0 / (1.0 + g * (g + k));
+            let a2 = g * a1;
+            let a3 = g * a2;
+            let section = Self {
+                g: g as f32,
+                k: k as f32,
+                m0: m0 as f32,
+                m1: m1 as f32,
+                m2: m2 as f32,
+                a1: a1 as f32,
+                a2: a2 as f32,
+                a3: a3 as f32,
+            };
+            if section.g > 0.0 && section.k > 0.0 && section.a1.is_finite() { Ok(section) } else { Err(DesignError::Unstable) }
+        }
     }
 
     fn power(&self, phase: &Phase) -> f64 {
@@ -435,10 +527,10 @@ impl Crossfeed {
             CrossfeedMode::Natural => (700.0, 0.45),
             CrossfeedMode::Strong => (650.0, 0.70),
         };
-        let fs = f64::from(sample_rate.max(MIN_SAMPLE_RATE));
-        let alpha = (1.0 - libm::exp(-2.0 * PI * cutoff_hz / fs)).clamp(1e-5, 0.999) as f32;
-        let direct = (1.0 / (1.0 + feed)) as f32;
-        let cross = (feed / (1.0 + feed)) as f32;
+        let fs = sample_rate.max(MIN_SAMPLE_RATE) as f32;
+        let alpha = one_minus_exp_neg_f32(core::f32::consts::TAU * cutoff_hz / fs).clamp(1e-5, 0.999);
+        let direct = 1.0 / (1.0 + feed);
+        let cross = feed / (1.0 + feed);
         Self { alpha, direct, cross, lp: [0.0; 2] }
     }
 }
@@ -449,6 +541,157 @@ const LOUDNESS_MAX_BASS_DB: f32 = 6.5;
 const LOUDNESS_MAX_TREBLE_DB: f32 = 3.0;
 const MIN_FADE_FRAMES: u32 = 64;
 const MAX_FADE_FRAMES: u32 = 1_920;
+const BUTTERWORTH_4_Q1: f32 = 0.541_196_1;
+const BUTTERWORTH_4_Q2: f32 = 1.306_563;
+const DSEE_MAX_RATE_HZ: u32 = 88_200;
+const DSEE_PRE_HP_HZ: f32 = 6_500.0;
+const DSEE_POST_HP_HZ: f32 = 12_200.0;
+const DSEE_PRE_LP_RATIO: f32 = 0.232;
+const DSEE_ENV_ATTACK_HZ: f32 = 300.0;
+const DSEE_ENV_HZ: f32 = 15.0;
+const DSEE_ENV_FLOOR: f32 = 0.06;
+const DSEE_BLEND: f32 = 0.089_125_1;
+const VINYL_DC_BLOCK_HZ: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug)]
+struct VinylState {
+    drive: f32,
+    norm: f32,
+    dc_alpha: f32,
+    dc_lp: [f32; 2],
+    arm: Option<Section>,
+    arm_state: [[f32; 2]; 2],
+}
+
+impl VinylState {
+    const OFF: Self = Self { drive: 0.0, norm: 1.0, dc_alpha: 0.0, dc_lp: [0.0; 2], arm: None, arm_state: [[0.0; 2]; 2] };
+
+    fn design(mode: VinylMode, arm_resonance: bool, sample_rate: u32) -> Self {
+        let (drive, arm_spec) = match mode {
+            VinylMode::Off => return Self::OFF,
+            VinylMode::Standard => (0.035, (42.0f32, 1.4f32, 0.8f32)),
+            VinylMode::Warm => (0.070, (48.0f32, 1.2f32, 1.5f32)),
+        };
+        let fs = sample_rate.max(MIN_SAMPLE_RATE) as f32;
+        let dc_alpha = one_minus_exp_neg_f32(core::f32::consts::TAU * VINYL_DC_BLOCK_HZ / fs).clamp(1e-6, 0.1);
+        let arm = if arm_resonance {
+            let band = Band { kind: Kind::Peak, frequency_hz: arm_spec.0, q: arm_spec.1, gain_db: arm_spec.2 };
+            Section::design(&band, sample_rate).ok()
+        } else {
+            None
+        };
+        Self { drive, norm: 1.0 / (1.0 + drive), dc_alpha, dc_lp: [0.0; 2], arm, arm_state: [[0.0; 2]; 2] }
+    }
+
+    const fn is_active(&self) -> bool {
+        self.drive > 0.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DseeState {
+    active: bool,
+    pre_hp: Section,
+    pre_lp: [Section; 2],
+    post_hp: [Section; 2],
+    pre_hp_state: [[f32; 2]; 2],
+    pre_lp_state: [[[f32; 2]; 2]; 2],
+    post_hp_state: [[[f32; 2]; 2]; 2],
+    env_attack_alpha: f32,
+    env_alpha: f32,
+    env: [f32; 2],
+}
+
+impl DseeState {
+    const OFF: Self = Self {
+        active: false,
+        pre_hp: Section::ZERO,
+        pre_lp: [Section::ZERO; 2],
+        post_hp: [Section::ZERO; 2],
+        pre_hp_state: [[0.0; 2]; 2],
+        pre_lp_state: [[[0.0; 2]; 2]; 2],
+        post_hp_state: [[[0.0; 2]; 2]; 2],
+        env_attack_alpha: 0.0,
+        env_alpha: 0.0,
+        env: [0.0; 2],
+    };
+
+    fn design(enabled: bool, sample_rate: u32) -> Self {
+        if !enabled || !(32_000..DSEE_MAX_RATE_HZ).contains(&sample_rate) {
+            return Self::OFF;
+        }
+        let fs = sample_rate as f32;
+        let pre_lp_hz = fs * DSEE_PRE_LP_RATIO;
+        let Some(pre_hp) = Section::design(
+            &Band { kind: Kind::HighPass, frequency_hz: DSEE_PRE_HP_HZ, q: core::f32::consts::FRAC_1_SQRT_2, gain_db: 0.0 },
+            sample_rate,
+        )
+        .ok() else {
+            return Self::OFF;
+        };
+        let Some(lp0) = Section::design(
+            &Band { kind: Kind::LowPass, frequency_hz: pre_lp_hz, q: BUTTERWORTH_4_Q1, gain_db: 0.0 },
+            sample_rate,
+        )
+        .ok() else {
+            return Self::OFF;
+        };
+        let Some(lp1) = Section::design(
+            &Band { kind: Kind::LowPass, frequency_hz: pre_lp_hz, q: BUTTERWORTH_4_Q2, gain_db: 0.0 },
+            sample_rate,
+        )
+        .ok() else {
+            return Self::OFF;
+        };
+        let Some(hp0) = Section::design(
+            &Band { kind: Kind::HighPass, frequency_hz: DSEE_POST_HP_HZ, q: BUTTERWORTH_4_Q1, gain_db: 0.0 },
+            sample_rate,
+        )
+        .ok() else {
+            return Self::OFF;
+        };
+        let Some(hp1) = Section::design(
+            &Band { kind: Kind::HighPass, frequency_hz: DSEE_POST_HP_HZ, q: BUTTERWORTH_4_Q2, gain_db: 0.0 },
+            sample_rate,
+        )
+        .ok() else {
+            return Self::OFF;
+        };
+        let env_attack_alpha = one_minus_exp_neg_f32(core::f32::consts::TAU * DSEE_ENV_ATTACK_HZ / fs).clamp(1e-4, 0.9);
+        let env_alpha = one_minus_exp_neg_f32(core::f32::consts::TAU * DSEE_ENV_HZ / fs).clamp(1e-5, 0.5);
+        Self {
+            active: true,
+            pre_hp,
+            pre_lp: [lp0, lp1],
+            post_hp: [hp0, hp1],
+            pre_hp_state: [[0.0; 2]; 2],
+            pre_lp_state: [[[0.0; 2]; 2]; 2],
+            post_hp_state: [[[0.0; 2]; 2]; 2],
+            env_attack_alpha,
+            env_alpha,
+            env: [0.0; 2],
+        }
+    }
+
+    fn reset_state(&mut self) {
+        self.pre_hp_state = [[0.0; 2]; 2];
+        self.pre_lp_state = [[[0.0; 2]; 2]; 2];
+        self.post_hp_state = [[[0.0; 2]; 2]; 2];
+        self.env = [0.0; 2];
+    }
+}
+
+fn dc_phase_spec(mode: DcPhaseMode) -> Option<(f32, f32)> {
+    match mode {
+        DcPhaseMode::Off => None,
+        DcPhaseMode::TypeALow => Some((30.0, 0.85)),
+        DcPhaseMode::TypeAStd => Some((50.0, 0.85)),
+        DcPhaseMode::TypeAHigh => Some((85.0, 0.85)),
+        DcPhaseMode::TypeBLow => Some((24.0, 0.50)),
+        DcPhaseMode::TypeBStd => Some((42.0, 0.50)),
+        DcPhaseMode::TypeBHigh => Some((72.0, 0.50)),
+    }
+}
 
 fn fade_frames(sample_rate: u32) -> u32 {
     (sample_rate / 100).clamp(MIN_FADE_FRAMES, MAX_FADE_FRAMES)
@@ -476,6 +719,11 @@ struct Chain {
     preamp: f32,
     dsp: DspSettings,
     crossfeed: Crossfeed,
+    engine: SoundEngineSettings,
+    dc_phase: Option<Section>,
+    dc_phase_state: [[f32; 2]; 2],
+    vinyl: VinylState,
+    dsee: DseeState,
 }
 
 const TONE_BAND_SPECS: [(Kind, f32, f32); 5] = [
@@ -527,6 +775,17 @@ impl Chain {
             swap_channels: false,
         },
         crossfeed: Crossfeed::OFF,
+        engine: SoundEngineSettings {
+            dc_phase: DcPhaseMode::Off,
+            vinyl: VinylMode::Off,
+            vinyl_arm_resonance: true,
+            dsee: false,
+            oversampling: kumi_icd::OversamplingMode::Off,
+        },
+        dc_phase: None,
+        dc_phase_state: [[0.0; 2]; 2],
+        vinyl: VinylState::OFF,
+        dsee: DseeState::OFF,
     };
 
     fn active_section_count(&self) -> usize {
@@ -535,6 +794,8 @@ impl Chain {
             + self.tone_sections.iter().filter(|s| s.is_some()).count()
             + usize::from(self.subsonic.is_some())
             + usize::from(self.mono_bass.is_some())
+            + usize::from(self.dc_phase.is_some())
+            + usize::from(self.vinyl.arm.is_some())
     }
 
     #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
@@ -597,6 +858,78 @@ impl Chain {
     }
 
     #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
+    #[inline(never)]
+    fn run_vinyl(vinyl: &mut VinylState, buf: &mut [[f32; 2]]) {
+        if let Some(arm) = vinyl.arm {
+            let (sl, sr) = vinyl.arm_state.split_at_mut(1);
+            Self::run_stereo_section(arm, &mut sl[0], &mut sr[0], buf);
+        }
+        let drive = vinyl.drive;
+        let norm = vinyl.norm;
+        let alpha = vinyl.dc_alpha;
+        let [mut lp_l, mut lp_r] = vinyl.dc_lp;
+        for slot in buf.iter_mut() {
+            let xl = slot[0];
+            let xr = slot[1];
+            let xcl = xl.clamp(-1.5, 1.5);
+            let xcr = xr.clamp(-1.5, 1.5);
+            let raw_l = mul_add(drive, xcl * xcl, xl) * norm;
+            let raw_r = mul_add(drive, xcr * xcr, xr) * norm;
+            lp_l = mul_add(alpha, raw_l - lp_l, lp_l);
+            lp_r = mul_add(alpha, raw_r - lp_r, lp_r);
+            slot[0] = raw_l - lp_l;
+            slot[1] = raw_r - lp_r;
+        }
+        let clean = |v: f32| if !v.is_finite() || v.abs() < STATE_FLOOR { 0.0 } else { v };
+        vinyl.dc_lp = [clean(lp_l), clean(lp_r)];
+    }
+
+    #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
+    #[inline(never)]
+    fn run_dsee(dsee: &mut DseeState, buf: &mut [[f32; 2]]) {
+        let n = buf.len().min(CHUNK);
+        let mut side = [[0.0f32; 2]; CHUNK];
+        let mut env_buf = [[0.0f32; 2]; CHUNK];
+        side[..n].copy_from_slice(&buf[..n]);
+        {
+            let (sl, sr) = dsee.pre_hp_state.split_at_mut(1);
+            Self::run_stereo_section(dsee.pre_hp, &mut sl[0], &mut sr[0], &mut side[..n]);
+        }
+        let attack_alpha = dsee.env_attack_alpha;
+        let env_alpha = dsee.env_alpha;
+        let [mut env_l, mut env_r] = dsee.env;
+        for i in 0..n {
+            let al = side[i][0].abs();
+            let ar = side[i][1].abs();
+            let alpha_l = if al > env_l { attack_alpha } else { env_alpha };
+            let alpha_r = if ar > env_r { attack_alpha } else { env_alpha };
+            env_l = mul_add(alpha_l, al - env_l, env_l);
+            env_r = mul_add(alpha_r, ar - env_r, env_r);
+            env_buf[i] = [env_l, env_r];
+        }
+        let clean = |v: f32| if !v.is_finite() || v.abs() < STATE_FLOOR { 0.0 } else { v };
+        dsee.env = [clean(env_l), clean(env_r)];
+        for stage in 0..2 {
+            let (sl, sr) = dsee.pre_lp_state.split_at_mut(1);
+            Self::run_stereo_section(dsee.pre_lp[stage], &mut sl[0][stage], &mut sr[0][stage], &mut side[..n]);
+        }
+        for i in 0..n {
+            let bl = side[i][0];
+            let br = side[i][1];
+            side[i][0] = bl * (bl / (env_buf[i][0] + DSEE_ENV_FLOOR)).clamp(-1.0, 1.0);
+            side[i][1] = br * (br / (env_buf[i][1] + DSEE_ENV_FLOOR)).clamp(-1.0, 1.0);
+        }
+        for stage in 0..2 {
+            let (sl, sr) = dsee.post_hp_state.split_at_mut(1);
+            Self::run_stereo_section(dsee.post_hp[stage], &mut sl[0][stage], &mut sr[0][stage], &mut side[..n]);
+        }
+        for i in 0..n {
+            buf[i][0] = mul_add(DSEE_BLEND, side[i][0], buf[i][0]);
+            buf[i][1] = mul_add(DSEE_BLEND, side[i][1], buf[i][1]);
+        }
+    }
+
+    #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
     fn process_linear(&mut self, chunk: &[i32], buf: &mut [[f32; 2]]) {
         const INV_SCALE: f32 = 1.0 / 2_147_483_648.0;
         let base_gain = self.preamp * self.base_preamp * self.tone_preamp * self.loudness_preamp * INV_SCALE;
@@ -638,6 +971,10 @@ impl Chain {
             let Some(section) = self.loudness_sections[shelf] else { continue };
             let (sl, sr) = self.loudness_state.split_at_mut(1);
             Self::run_stereo_section(section, &mut sl[0][shelf], &mut sr[0][shelf], buf);
+        }
+        if let Some(dc_phase) = self.dc_phase {
+            let (sl, sr) = self.dc_phase_state.split_at_mut(1);
+            Self::run_stereo_section(dc_phase, &mut sl[0], &mut sr[0], buf);
         }
         if mono {
             for slot in buf.iter_mut() {
@@ -688,6 +1025,12 @@ impl Chain {
                 let clean = |v: f32| if !v.is_finite() || v.abs() < STATE_FLOOR { 0.0 } else { v };
                 self.crossfeed.lp = [clean(lp_l), clean(lp_r)];
             }
+        }
+        if self.vinyl.is_active() {
+            Self::run_vinyl(&mut self.vinyl, buf);
+        }
+        if self.dsee.active {
+            Self::run_dsee(&mut self.dsee, buf);
         }
     }
 }
@@ -960,6 +1303,84 @@ impl Equalizer {
             self.active.mono_bass_state = [[0.0; 2]; 2];
         }
         self.active.mono_bass = mb;
+        self.rebuild_sound_engine(sample_rate);
+    }
+
+    #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.cold"))]
+    fn rebuild_sound_engine(&mut self, sample_rate: u32) {
+        let engine = self.active.engine;
+        let dc_phase = dc_phase_spec(engine.dc_phase).and_then(|(frequency_hz, q)| {
+            Section::design(&Band { kind: Kind::AllPass, frequency_hz, q, gain_db: 0.0 }, sample_rate).ok()
+        });
+        if dc_phase.is_none() || self.active.dc_phase.is_none() {
+            self.active.dc_phase_state = [[0.0; 2]; 2];
+        }
+        self.active.dc_phase = dc_phase;
+
+        let prev_vinyl = self.active.vinyl;
+        let mut next_vinyl = VinylState::design(engine.vinyl, engine.vinyl_arm_resonance, sample_rate);
+        if prev_vinyl.is_active() && next_vinyl.is_active() {
+            next_vinyl.dc_lp = prev_vinyl.dc_lp;
+            if prev_vinyl.arm.is_some() && next_vinyl.arm.is_some() {
+                next_vinyl.arm_state = prev_vinyl.arm_state;
+            }
+        }
+        self.active.vinyl = next_vinyl;
+
+        let prev_dsee = self.active.dsee;
+        let mut next_dsee = DseeState::design(engine.dsee, sample_rate);
+        if prev_dsee.active && next_dsee.active {
+            next_dsee.pre_hp_state = prev_dsee.pre_hp_state;
+            next_dsee.pre_lp_state = prev_dsee.pre_lp_state;
+            next_dsee.post_hp_state = prev_dsee.post_hp_state;
+            next_dsee.env = prev_dsee.env;
+        }
+        self.active.dsee = next_dsee;
+    }
+
+    #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.cold"))]
+    pub fn configure_sound_engine(&mut self, engine: SoundEngineSettings, sample_rate: u32) -> Result<(), DesignError> {
+        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+            return Err(DesignError::SampleRate);
+        }
+        let rate_changed = sample_rate != self.sample_rate;
+        let same_dsp = engine.dc_phase == self.active.engine.dc_phase
+            && engine.vinyl == self.active.engine.vinyl
+            && engine.vinyl_arm_resonance == self.active.engine.vinyl_arm_resonance
+            && engine.dsee == self.active.engine.dsee;
+        if !rate_changed && same_dsp {
+            self.active.engine = engine;
+            return Ok(());
+        }
+        if rate_changed {
+            self.clear_transition();
+        } else {
+            self.begin_transition();
+        }
+        self.active.engine = engine;
+        self.sample_rate = sample_rate;
+        self.analyzer.configure_rate(sample_rate);
+        if rate_changed {
+            self.active.dc_phase_state = [[0.0; 2]; 2];
+            self.active.vinyl = VinylState::OFF;
+            self.active.dsee = DseeState::OFF;
+            self.rebuild_tone_and_extras(sample_rate);
+        } else {
+            self.rebuild_sound_engine(sample_rate);
+        }
+        Ok(())
+    }
+
+    pub fn sound_engine(&self) -> SoundEngineSettings {
+        self.active.engine
+    }
+
+    pub fn limiter_enabled(&self) -> bool {
+        self.active.dsp.limiter || self.active.extras.auto_level
+    }
+
+    pub fn add_clipped(&mut self, count: u32) {
+        self.clipped = self.clipped.wrapping_add(count);
     }
 
     #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.cold"))]
@@ -1099,6 +1520,9 @@ impl Equalizer {
             || self.active.subsonic.is_some()
             || self.active.mono_bass.is_some()
             || self.active.extras.auto_level
+            || self.active.dc_phase.is_some()
+            || self.active.vinyl.is_active()
+            || self.active.dsee.active
     }
 
     pub fn is_transitioning(&self) -> bool {
@@ -1135,6 +1559,10 @@ impl Equalizer {
         self.active.mono_bass_state = [[0.0; 2]; 2];
         self.active.loudness_state = [[[0.0; 2]; 2]; 2];
         self.active.crossfeed.lp = [0.0; 2];
+        self.active.dc_phase_state = [[0.0; 2]; 2];
+        self.active.vinyl.dc_lp = [0.0; 2];
+        self.active.vinyl.arm_state = [[0.0; 2]; 2];
+        self.active.dsee.reset_state();
         self.agc_applied = 1.0;
         self.analyzer.reset_stream();
     }
@@ -1183,8 +1611,8 @@ impl Equalizer {
             active: true,
             peak_left_centi_db: level_centi_db(peak_l),
             peak_right_centi_db: level_centi_db(peak_r),
-            rms_left_centi_db: level_centi_db(libm::sqrtf(sum_sq_l * inv)),
-            rms_right_centi_db: level_centi_db(libm::sqrtf(sum_sq_r * inv)),
+            rms_left_centi_db: level_centi_db(sqrt_f32(sum_sq_l * inv)),
+            rms_right_centi_db: level_centi_db(sqrt_f32(sum_sq_r * inv)),
             clipped_samples: self.clipped,
             limiter_hits: self.limiter_hits,
         }
@@ -2165,5 +2593,306 @@ mod tests {
         assert!(!b.spectrum_busy());
         assert_eq!(expected, got.unwrap());
         assert!(steps >= 20, "expected fine-grained incremental steps, got {steps}");
+    }
+
+    #[test]
+    fn f32_section_design_and_exp_match_f64_reference() {
+        for &rate in &[44_100u32, 48_000, 192_000, 384_000] {
+            for &kind in &[Kind::Peak, Kind::LowShelf, Kind::HighShelf, Kind::LowPass, Kind::HighPass] {
+                for &freq in &[25.0f32, 200.0, 1_000.0, 6_000.0, 16_000.0] {
+                    for &gain in &[-12.0f32, 0.0, 6.0, 12.0] {
+                        let band = Band { kind, frequency_hz: freq, q: 0.707, gain_db: gain };
+                        let ref_sec = Section::design(&band, rate).unwrap();
+                        let fast_sec = Section::design_f32(&band, rate).unwrap();
+                        for &probe in &[20.0f32, 100.0, 1_000.0, 8_000.0, 18_000.0] {
+                            let d_ref = gain_to_db(ref_sec.magnitude(probe, rate));
+                            let d_fast = gain_to_db(fast_sec.magnitude(probe, rate));
+                            assert!(
+                                (d_ref - d_fast).abs() < 0.001,
+                                "mismatch {kind:?} f0={freq} g={gain} fs={rate} @{probe}: ref={d_ref} fast={d_fast}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for &x in &[1e-4f32, 0.01, 0.1, 0.55, 1.5, 4.0] {
+            let expected = (1.0 - libm::exp(-f64::from(x))) as f32;
+            let got = one_minus_exp_neg_f32(x);
+            assert!((got - expected).abs() < 1e-5, "exp mismatch at {x}: got={got} expected={expected}");
+        }
+    }
+
+    fn dft_component(samples: &[f32], freq_hz: f64, sample_rate: f64) -> (f64, f64) {
+        let n = samples.len();
+        let mut re = 0.0f64;
+        let mut im = 0.0f64;
+        for (i, &s) in samples.iter().enumerate() {
+            let w = 0.5 * (1.0 - libm::cos(2.0 * PI * i as f64 / n as f64));
+            let angle = 2.0 * PI * freq_hz * i as f64 / sample_rate;
+            re += f64::from(s) * w * libm::cos(angle);
+            im -= f64::from(s) * w * libm::sin(angle);
+        }
+        let scale = 4.0 / n as f64;
+        (re * scale, im * scale)
+    }
+
+    fn dft_mag_db(samples: &[f32], freq_hz: f64, sample_rate: f64) -> f64 {
+        let (re, im) = dft_component(samples, freq_hz, sample_rate);
+        let mag = libm::sqrt(re * re + im * im);
+        20.0 * libm::log10(mag.max(1e-12))
+    }
+
+    #[test]
+    fn dc_phase_linearizer_is_magnitude_flat_and_rotates_phase_180_at_f0() {
+        let modes = [
+            (DcPhaseMode::TypeALow, 30.0f64),
+            (DcPhaseMode::TypeAStd, 50.0),
+            (DcPhaseMode::TypeAHigh, 85.0),
+            (DcPhaseMode::TypeBLow, 24.0),
+            (DcPhaseMode::TypeBStd, 42.0),
+            (DcPhaseMode::TypeBHigh, 72.0),
+        ];
+        for (mode, f0) in modes {
+            for &rate in &[44_100u32, 48_000, 192_000, 384_000] {
+                let mut eq = Equalizer::new();
+                eq.configure(&[], 0.0, rate).unwrap();
+                eq.configure_sound_engine(SoundEngineSettings { dc_phase: mode, ..SoundEngineSettings::default() }, rate)
+                    .unwrap();
+                assert!(!eq.is_bypassed());
+                let sec = eq.active.dc_phase.unwrap();
+                for &probe in &[20.0f32, 40.0, 80.0, 150.0, 1_000.0, 10_000.0] {
+                    let db = gain_to_db(sec.magnitude(probe, rate));
+                    assert!(db.abs() < 0.02, "{mode:?} @{rate}Hz probe={probe}: {db} dB");
+                }
+            }
+            let rate = 48_000u32;
+            let mut eq = Equalizer::new();
+            eq.configure(&[], 0.0, rate).unwrap();
+            eq.configure_sound_engine(SoundEngineSettings { dc_phase: mode, ..SoundEngineSettings::default() }, rate).unwrap();
+            let settle = 24_000usize;
+            let measure = 24_000usize;
+            let total = settle + measure;
+            let amp = 0.5 * 2_147_483_648.0f64;
+            let mut pcm = std::vec![0i32; total * 2];
+            for i in 0..total {
+                let s = (amp * libm::sin(2.0 * PI * f0 * i as f64 / f64::from(rate))) as i32;
+                pcm[i * 2] = s;
+                pcm[i * 2 + 1] = s;
+            }
+            let orig: std::vec::Vec<f32> = (settle..total).map(|i| pcm[i * 2] as f32 / 2_147_483_648.0).collect();
+            eq.process_stereo(&mut pcm);
+            let proc: std::vec::Vec<f32> = (settle..total).map(|i| pcm[i * 2] as f32 / 2_147_483_648.0).collect();
+            let (or, oi) = dft_component(&orig, f0, f64::from(rate));
+            let (pr, pi) = dft_component(&proc, f0, f64::from(rate));
+            let delta = (libm::atan2(pi, pr) - libm::atan2(oi, or)).abs();
+            let deg = (delta * 180.0 / PI - 180.0).abs();
+            assert!(deg < 3.0, "{mode:?} phase shift at {f0} Hz was off by {deg} deg");
+        }
+        let mut off = Equalizer::new();
+        off.configure(&[], 0.0, 48_000).unwrap();
+        off.configure_sound_engine(SoundEngineSettings::default(), 48_000).unwrap();
+        assert!(off.is_bypassed());
+    }
+
+    #[test]
+    fn vinyl_processor_generates_clean_h2_with_zero_dc_and_arm_resonance() {
+        for (mode, expected_h2_full, arm_hz, expected_arm_db) in
+            [(VinylMode::Standard, -35.2f64, 42.0f64, 0.8f64), (VinylMode::Warm, -29.2f64, 48.0f64, 1.5f64)]
+        {
+            let rate = 48_000u32;
+            let mut eq = Equalizer::new();
+            eq.configure(&[], 0.0, rate).unwrap();
+            eq.configure_sound_engine(
+                SoundEngineSettings { vinyl: mode, vinyl_arm_resonance: true, ..SoundEngineSettings::default() },
+                rate,
+            )
+            .unwrap();
+            let settle = 48_000usize;
+            let measure = 24_000usize;
+            let total = settle + measure;
+            let amp = libm::pow(10.0, -0.1 / 20.0) * 2_147_483_648.0;
+            let mut pcm = std::vec![0i32; total * 2];
+            for i in 0..total {
+                let s = (amp * libm::sin(2.0 * PI * 1_000.0 * i as f64 / f64::from(rate))) as i32;
+                pcm[i * 2] = s;
+                pcm[i * 2 + 1] = s;
+            }
+            eq.process_stereo(&mut pcm);
+            assert_eq!(eq.clipped_samples(), 0, "{mode:?} clipped at -0.1 dBFS");
+            let out: std::vec::Vec<f32> = (settle..total).map(|i| pcm[i * 2] as f32 / 2_147_483_648.0).collect();
+            let dc = out.iter().map(|&v| f64::from(v)).sum::<f64>() / out.len() as f64;
+            assert!(dc.abs() < 1e-4, "{mode:?} DC offset too high: {dc}");
+            let h1 = dft_mag_db(&out, 1_000.0, f64::from(rate));
+            let h2 = dft_mag_db(&out, 2_000.0, f64::from(rate)) - h1;
+            let h3 = dft_mag_db(&out, 3_000.0, f64::from(rate)) - h1;
+            assert!((h2 - expected_h2_full).abs() < 1.5, "{mode:?} H2={h2:.2} expected {expected_h2_full}");
+            assert!(h3 < -110.0, "{mode:?} H3 too high: {h3:.2} dBc");
+
+            let run_bass = |arm_resonance: bool| {
+                let mut eq_arm = Equalizer::new();
+                eq_arm.configure(&[], 0.0, rate).unwrap();
+                eq_arm
+                    .configure_sound_engine(
+                        SoundEngineSettings { vinyl: mode, vinyl_arm_resonance: arm_resonance, ..SoundEngineSettings::default() },
+                        rate,
+                    )
+                    .unwrap();
+                let quiet_amp = 0.1 * 2_147_483_648.0;
+                let mut bass = std::vec![0i32; total * 2];
+                for i in 0..total {
+                    let s = (quiet_amp * libm::sin(2.0 * PI * arm_hz * i as f64 / f64::from(rate))) as i32;
+                    bass[i * 2] = s;
+                    bass[i * 2 + 1] = s;
+                }
+                eq_arm.process_stereo(&mut bass);
+                let out_bass: std::vec::Vec<f32> = (settle..total).map(|i| bass[i * 2] as f32 / 2_147_483_648.0).collect();
+                dft_mag_db(&out_bass, arm_hz, f64::from(rate))
+            };
+            let measured = run_bass(true) - run_bass(false);
+            assert!(
+                (measured - expected_arm_db).abs() < 0.15,
+                "{mode:?} arm boost @{arm_hz}Hz = {measured:.2} dB expected {expected_arm_db}"
+            );
+        }
+    }
+
+    #[test]
+    fn dsee_synthesizes_clean_hf_harmonics_suppresses_aliasing_and_bypasses_hires() {
+        let rate = 44_100u32;
+        let run_tone = |freq: f64| {
+            let mut eq = Equalizer::new();
+            eq.configure(&[], 0.0, rate).unwrap();
+            eq.configure_sound_engine(SoundEngineSettings { dsee: true, ..SoundEngineSettings::default() }, rate).unwrap();
+            let settle = 16_000usize;
+            let measure = 16_384usize;
+            let total = settle + measure;
+            let amp = 0.5 * 2_147_483_648.0;
+            let mut pcm = std::vec![0i32; total * 2];
+            for i in 0..total {
+                let s = (amp * libm::sin(2.0 * PI * freq * i as f64 / f64::from(rate))) as i32;
+                pcm[i * 2] = s;
+                pcm[i * 2 + 1] = s;
+            }
+            eq.process_stereo(&mut pcm);
+            (settle..total).map(|i| pcm[i * 2] as f32 / 2_147_483_648.0).collect::<std::vec::Vec<f32>>()
+        };
+        let out_8k = run_tone(8_000.0);
+        let h2_16k = dft_mag_db(&out_8k, 16_000.0, f64::from(rate));
+        let alias_3f = dft_mag_db(&out_8k, 44_100.0 - 24_000.0, f64::from(rate));
+        let lf = dft_mag_db(&out_8k, 1_000.0, f64::from(rate));
+        assert!((-38.0..=-28.0).contains(&h2_16k), "8k->16k harmonic out of band: {h2_16k:.2} dBFS");
+        assert!(alias_3f < -115.0, "3f alias too high: {alias_3f:.2} dBFS");
+        assert!(lf < -90.0, "low-frequency leakage too high: {lf:.2} dBFS");
+
+        let out_14k = run_tone(14_000.0);
+        let alias_14k = dft_mag_db(&out_14k, 44_100.0 - 28_000.0, f64::from(rate));
+        assert!(alias_14k < -62.0, "14k alias too high: {alias_14k:.2} dBFS");
+
+        let out_16k = run_tone(16_000.0);
+        let alias_16k = dft_mag_db(&out_16k, 44_100.0 - 32_000.0, f64::from(rate));
+        assert!(alias_16k < -88.0, "16k alias too high: {alias_16k:.2} dBFS");
+
+        for &hires in &[88_200u32, 96_000, 192_000] {
+            let mut eq = Equalizer::new();
+            eq.configure(&[], 0.0, hires).unwrap();
+            eq.configure_sound_engine(SoundEngineSettings { dsee: true, ..SoundEngineSettings::default() }, hires).unwrap();
+            assert!(eq.is_bypassed(), "DSEE must auto-bypass at {hires} Hz");
+        }
+    }
+
+    #[test]
+    fn dsee_tone_burst_has_bounded_attack_without_overshoot() {
+        let rate = 44_100u32;
+        let mut eq = Equalizer::new();
+        eq.configure(&[], 0.0, rate).unwrap();
+        eq.configure_sound_engine(SoundEngineSettings { dsee: true, ..SoundEngineSettings::default() }, rate).unwrap();
+
+        let silence = 1_024usize;
+        let burst = 2_048usize;
+        let mut input = std::vec![0i32; (silence + burst) * 2];
+        let amp = 0.5 * 2_147_483_647.0;
+        for i in 0..burst {
+            let s = (amp * libm::sin(2.0 * PI * 9_000.0 * i as f64 / f64::from(rate))) as i32;
+            input[(silence + i) * 2] = s;
+            input[(silence + i) * 2 + 1] = s;
+        }
+        let mut output = input.clone();
+        eq.process_stereo(&mut output);
+        let mut max_attack_diff = 0.0f32;
+        let mut max_steady_diff = 0.0f32;
+        for i in 0..256 {
+            let d = ((output[(silence + i) * 2] - input[(silence + i) * 2]) as f32 / 2_147_483_648.0).abs();
+            max_attack_diff = max_attack_diff.max(d);
+        }
+        for i in (burst - 512)..burst {
+            let d = ((output[(silence + i) * 2] - input[(silence + i) * 2]) as f32 / 2_147_483_648.0).abs();
+            max_steady_diff = max_steady_diff.max(d);
+        }
+        assert!(max_steady_diff > 0.005, "expected steady DSEE contribution, got {max_steady_diff}");
+        assert!(
+            max_attack_diff <= max_steady_diff * 1.6,
+            "DSEE attack overshoot too high: attack={max_attack_diff:.4} vs steady={max_steady_diff:.4}"
+        );
+    }
+
+    #[test]
+    fn oversampler_has_unity_dc_symmetric_impulse_and_deep_image_suppression() {
+        for mode in [kumi_icd::OversamplingMode::X2Soft, kumi_icd::OversamplingMode::X4Soft, kumi_icd::OversamplingMode::X4Sharp]
+        {
+            let factor = mode.factor();
+            let mut os = Oversampler::new();
+            os.configure(mode, 44_100);
+            assert_eq!(os.factor(), factor);
+
+            let dc_in = [[0.5f32, -0.25f32]; 96];
+            let mut dc_out = [[0.0f32; 2]; 96 * 4];
+            let n = os.process_f32(&dc_in, &mut dc_out);
+            assert_eq!(n, 96 * factor);
+            for sample in &dc_out[n - 16..n] {
+                assert!((sample[0] - 0.5).abs() < 1e-5, "{mode:?} DC L={}", sample[0]);
+                assert!((sample[1] + 0.25).abs() < 1e-5, "{mode:?} DC R={}", sample[1]);
+            }
+
+            os.reset();
+            let mut imp_in = [[0.0f32; 2]; 80];
+            imp_in[0] = [1.0, 1.0];
+            let mut imp_out = [[0.0f32; 2]; 80 * 4];
+            let n_imp = os.process_f32(&imp_in, &mut imp_out);
+            let peak_idx = (0..n_imp).max_by(|&a, &b| imp_out[a][0].total_cmp(&imp_out[b][0])).unwrap();
+            for d in 1..=peak_idx.min(n_imp - 1 - peak_idx) {
+                assert!(
+                    (imp_out[peak_idx - d][0] - imp_out[peak_idx + d][0]).abs() < 1e-5,
+                    "{mode:?} asymmetric impulse at d={d}: {} vs {}",
+                    imp_out[peak_idx - d][0],
+                    imp_out[peak_idx + d][0]
+                );
+            }
+
+            os.reset();
+            let in_len = 2_048usize;
+            let mut tone_in = std::vec![[0.0f32; 2]; in_len];
+            for (i, slot) in tone_in.iter_mut().enumerate() {
+                let s = 0.5 * libm::sin(2.0 * PI * 10_000.0 * i as f64 / 44_100.0) as f32;
+                *slot = [s, s];
+            }
+            let mut tone_out = std::vec![[0.0f32; 2]; in_len * factor];
+            os.process_f32(&tone_in, &mut tone_out);
+            let steady: std::vec::Vec<f32> = tone_out[256..].iter().map(|s| s[0]).collect();
+            let fs_out = 44_100.0 * factor as f64;
+            let fund = dft_mag_db(&steady, 10_000.0, fs_out);
+            let mirror1 = dft_mag_db(&steady, 34_100.0, fs_out);
+            assert!((fund - 20.0 * libm::log10(0.5)).abs() < 0.05, "{mode:?} passband err: {fund}");
+            assert!(mirror1 - fund < -83.0, "{mode:?} mirror @34.1k too high: {:.1} dBc", mirror1 - fund);
+            if factor == 4 {
+                for &img in &[54_100.0, 78_200.0, 98_200.0] {
+                    let m = dft_mag_db(&steady, img, fs_out);
+                    assert!(m - fund < -82.0, "{mode:?} mirror @{img}Hz too high: {:.1} dBc", m - fund);
+                }
+            }
+        }
+        assert_eq!(Oversampler::effective_factor_for(kumi_icd::OversamplingMode::X4Soft, 176_400), 1);
+        assert_eq!(Oversampler::effective_factor_for(kumi_icd::OversamplingMode::X4Soft, 96_000), 2);
+        assert_eq!(Oversampler::effective_factor_for(kumi_icd::OversamplingMode::X4Soft, 48_000), 4);
     }
 }

@@ -20,7 +20,7 @@
 ---
 
 > Source-available firmware and Android app for the iKKO Snap case of the iKKO MindOne.
-> Read [Status](#status-120) and [Flashing](docs/FLASHING.md) before touching hardware.
+> Read [Status](#status-130) and [Flashing](docs/FLASHING.md) before touching hardware.
 > Host emulation and real-hardware acceptance are tracked separately.
 
 Kumi replaces the stock firmware of the iKKO Snap case with an independent Rust `no_std` firmware,
@@ -31,13 +31,13 @@ CLI (`kumi`), and a companion Android app (`Kumi`) with a physical-keyboard auto
 Chip support, board support, hardware-independent Rust crates, and the product layer stay separate
 so core logic can be tested on the host and reused on other SpaceTouch SPV5048 hardware.
 
-## Install prebuilt releases (`1.2.0`)
+## Install prebuilt releases (`1.3.0`)
 
-Signed firmware bundles (`kumi-<ver>.kumi`), signed Android APKs (`kumi-app-<ver>.apk`), and
-`SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/iasnezhkov/kumi/releases)
+Signed firmware bundles (`kumi-<ver>.kumi`), signed Android APKs (`kumi-app-<ver>.apk`), desktop CLI
+archives, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/iasnezhkov/kumi/releases)
 (see [CHANGELOG.md](CHANGELOG.md) for release notes).
 
-1. Install `kumi-app-1.2.0.apk` on MindOne (stock Android 15 or LineageOS 23/24, no root needed).
+1. Install `kumi-app-1.3.0.apk` on MindOne (stock Android 15 or LineageOS 23/24, no root needed).
 2. Connect the Snap case and follow the guided installer in the **Case** tab. The app backs up the
    full 4 MiB stock flash with double-read verification before writing, and can restore stock
    firmware bit for bit at any time through the immutable boot ROM (`0666:0888`).
@@ -47,62 +47,71 @@ Signed firmware bundles (`kumi-<ver>.kumi`), signed Android APKs (`kumi-app-<ver
 ## What Kumi provides
 
 - **Audio &amp; DSP (`CS43198` + RV32F):** UAC2 asynchronous playback (44.1–384 kHz PCM, DoP64/128,
-  Native DSD64/128/256), 24-band post-DSP RTA spectrum, EBU R128 LUFS / True-Peak metering with
-  optional Auto-Level AGC, two-layer 10-band parametric EQ (fixed Headphone Base / AutoEQ + 4 flash
-  slots + 5-band Tone + Subsonic high-pass + Mono-Bass crossover), ISO 226 dynamic loudness,
-  crossfeed, soft peak limiter, fixed 2 Vrms Line-Out mode, Class-H / 1 Vrms LV output stage,
-  pre-stop CS43198 soft-ramp mute, HPLOAD DC/AC headphone impedance measurement, and L/R/Phase test
-  tones.
-- **Keyboard &amp; HID:** Standard USB HID keyboard, consumer control, and mouse classes (works
-  without any companion app running, including on desktop OSes via a USB-C adapter), 4-layer QMK
-  keymaps with tap-hold, one-shot modifiers, Caps Word, 8 combos, 8 macros, HID mouse keys,
-  stay-awake toggle, and in-firmware double-tap media gestures (`2x Shift` / `2x Backspace` /
-  `2x Space` with configurable `180 / 240 / 320 ms` tap window).
-- **Bootloader &amp; recovery (`stage0`):** 360 MHz DC-DC and 90 MHz Quad-SPI XIP flash read
-  (~30 ms verify + load, ~1.3 s cold start), Ed25519-verified A/B slots, persisted monotonic
+  Native DSD64/128/256), 120-step CS43198 hardware volume (`-60..0 dB`, `0.5 dB` steps, per-tier
+  memory), HPLOAD auto-impedance measurement with auto-gain (`LowPowerLv` 1 Vrms / `AdaptiveHv` /
+  `FixedHv` 2 Vrms), monotonic hearing-safety caps, and auto-EQ slot switching. Sound Engine DSP adds
+  DC Phase Linearizer (6 Class A/B phase profiles), Vinyl Processor (2nd-harmonic warmth + optional
+  12 Hz Arm Resonance), Classic DSEE upper-treble harmonic exciter, and linear-phase `2×`/`4×` PCM
+  oversampling paired with CS43198 NOS. Also includes 24-band post-DSP RTA spectrum, EBU R128 LUFS /
+  True-Peak metering with optional Auto-Level AGC, two-layer 10-band parametric EQ (Headphone Base /
+  AutoEQ + 4 flash slots + 5-band Tone + Subsonic high-pass + Mono-Bass crossover), ISO 226 dynamic
+  loudness, crossfeed, soft peak limiter, fixed 2 Vrms Line-Out mode, pre-stop soft-ramp mute, and
+  L/R/Phase test tones.
+- **Keyboard, HOLD &amp; HID:** Standard USB HID keyboard and consumer control (plus optional HID mouse
+  keys via CLI/protocol), working without any companion app on Android, macOS, Windows, Linux, and
+  iOS. Includes 4-layer QMK keymaps with tap-hold, one-shot modifiers, Caps Word, 8 combos, 8 macros,
+  hardware HOLD / Pocket Lock (`LAlt + Enter`, `TransportOnly` or `FullLock` without waking the
+  screen), instant hardware jack-unplug auto-pause (24 ms HID Pause), stay-awake toggle, and
+  in-firmware double-tap media gestures (`2x Shift` / `2x Backspace` / `2x Space` with configurable
+  `180 / 240 / 320 ms` tap window).
+- **Bootloader &amp; recovery (`stage0`):** 360 MHz DC-DC and 90 MHz Quad-SPI XIP flash read with
+  unrolled 4-word copy and `BootState` handoff, Ed25519-verified A/B slots, persisted monotonic
   `min_generation` anti-rollback, `FLAG_LAB` release isolation, crash-only recovery escalation,
-  automatic rollback, and crash record preservation.
+  automatic rollback (preserving pre-upgrade settings across unconfirmed trials), and crash records.
 - **Security ([OPSP-1](docs/SECURITY-PROFILE.md)):** Four-tier authorization model with Ed25519
-  host pairing (up to 4 paired hosts), physical `LShift + Backspace` (2 s) presence gate for
-  BootROM entry and unpairing, rotatable SipHash-2-4 USB `iSerialNumber`, release-slot lockdown
-  (`dev/*` disabled), and settings v8 with CRC over the format byte. The SPV5048 boot ROM itself has
-  no hardware Secure Boot; [SECURITY-PROFILE.md](docs/SECURITY-PROFILE.md) documents that hardware
-  boundary explicitly.
-- **Companion app (`app/`) &amp; Kumi Strip IME:** Material 3 UI in 13 languages, guided Stock to
-  Kumi installer with per-case stock backups (up to 8 cases), Stable / Developer (RC) update
-  channels with fail-closed APK verification, live RTA / LUFS / stereo VU meters, 16 built-in EQ
-  presets + AutoEQ bases, 5 hardware 36-key presets, **Kumi Strip** bottom autocomplete bar (20
+  host pairing (up to 4 paired hosts), `auth/lock` session clearing, physical `LShift + Backspace`
+  (2 s) presence gate for BootROM entry and unpairing, rotatable SipHash-2-4 USB `iSerialNumber`,
+  release-slot lockdown (`dev/*` disabled), and settings v9 with CRC over the format byte. The
+  SPV5048 boot ROM itself has no hardware Secure Boot; [SECURITY-PROFILE.md](docs/SECURITY-PROFILE.md)
+  documents that hardware boundary explicitly.
+- **Companion app (`app/`) &amp; Kumi Strip IME:** Pure monochrome AMOLED + warm gold Material 3 UI in
+  13 languages, Sony-style global sound mode presets (`Direct` with one-tap previous-state restore,
+  `Hi-Fi NOS`, `Walkman`, `Commute`, plus 3 user snapshots), guided Stock to Kumi installer with
+  per-case stock backups (up to 8 cases), Stable / Developer (RC) update channels with fail-closed
+  APK verification, live RTA / LUFS / stereo VU meters, 16 built-in EQ presets + AutoEQ bases, 5
+  hardware 36-key presets, automatic **Kumi Strip** keyboard switching on case attach/detach (20
   typing languages, offline and pinned downloadable dictionaries, typing haptics, RAM-only clipboard
-  with 1 h TTL), **System Shortcuts** (Home screen type-to-search overlay, optional Backspace-as-Back
-  with 4-layer text-field guards, Speed Keys), and an in-process simulated demo case.
+  with 1 h TTL), opt-in charger-plug playback resume, **System Shortcuts** (Home screen type-to-search
+  overlay, optional Backspace-as-Back with 4-layer text-field guards, Speed Keys), and an in-process
+  simulated demo case.
 
 ## Design principles
 
 1. **Keep recovery available.** Development runs from RAM through the immutable boot ROM service
    mode (`0666:0888`). Flash writes follow power-fail-resumable plans gated by hardware checks
    ([Flashing](docs/FLASHING.md)) and always preserve a verified stock backup.
-2. **One protocol definition.** Types, 62 endpoints (+ ping), and 4 topics live once in `kumi-icd`.
+2. **One protocol definition.** Types, 74 endpoints (+ ping), and 4 topics live once in `kumi-icd`.
    Firmware, CLI, Android JNI bridge, and WebUSB clients share that schema and check compatibility
    by endpoint key.
-3. **Standard USB classes first.** Keyboard, media keys, mouse, and audio use standard HID and UAC2.
-   Only configuration uses a vendor bulk interface (`FF/4B/01`) with MS OS 2.0 (WinUSB) descriptors
-   and opt-in WebUSB BOS (`--features webusb`).
+3. **Standard USB classes first.** Keyboard, media keys, and audio use standard HID and UAC2.
+   Only configuration uses a vendor bulk interface (`FF/4B/01`) with MS OS 2.0 (WinUSB
+   `DeviceInterfaceGUIDs`) descriptors and opt-in WebUSB BOS (`--features webusb`).
 4. **Measured, not assumed.** Hardware notes carry evidence and confidence labels. Logic has host
    and Unicorn emulator test suites; hardware acceptance is tracked separately.
 5. **No vendor binaries or keys.** This repository holds our own source code, hardware notes, and
    checksums. It never includes vendor firmware images, flash dumps, or signing keys.
 
-## Status (`1.2.0`)
+## Status (`1.3.0`)
 
 | Component | Scope | State |
 |---|---|---|
-| Protocol (`kumi-icd`) | Version 1 wire schema, 62 endpoints + ping, 4 topics | Host-tested |
-| Bootloader (`firmware/stage0`) | Ed25519 A/B slots, monotonic anti-rollback, crash-only escalation, rollback | Hardware-verified (~1.3 s cold start) |
-| Runtime (`firmware/runtime`) | Embassy USB HS, UAC2/DSD + DSP/RTA/LUFS, CS43198, HID/QMK, OPSP-1 pairing, DVFS + WFI, settings v8 | Hardware- and emulator-verified |
+| Protocol (`kumi-icd`) | Version 1 wire schema, 74 endpoints + ping, 4 topics | Host- and emulator-tested |
+| Bootloader (`firmware/stage0`) | Ed25519 A/B slots, monotonic anti-rollback, crash-only escalation, fast XIP load, rollback | Hardware- and emulator-verified |
+| Runtime (`firmware/runtime`) | Embassy USB HS, UAC2/DSD + Sound Engine DSP/RTA/LUFS, CS43198 120-step vol &amp; HPLOAD auto-gain, HID/QMK/HOLD, OPSP-1 pairing, DVFS + WFI, settings v9 (`54 KiB` stack HWM / `80 KiB` free in RPC/HID emulator vector pass) | Emulator-verified (v1.3.0 features awaiting live hardware pass) |
 | Core crates (`crates/`) | 19 Rust crates (`kumi-dsp`, `kumi-keymap`, `kumi-audio`, `kumi-control`, `kumi-install`, `kumi-flasher`, `kumi-jni`, etc.) | Host-tested (`no_std` where applicable) |
-| SDK &amp; CLI (`kumi-client`, `kumi-cli`) | Direct `libusb`, Android `adb` bridge, emulator server, virtual case ([SDK](docs/SDK.md)) | Host- and hardware-verified |
+| SDK &amp; CLI (`kumi-client`, `kumi-cli`) | Direct `libusb`, Android `adb` bridge, AutoEQ import/export, `doctor`, shell completions, emulator server, virtual case ([SDK](docs/SDK.md)) | Host- and hardware-verified |
 | Bundle tooling (`kumi-pack`) | Signed `.kumi` bundle packing, inspection, strict Ed25519 verification | Host-tested |
-| Android app (`app/`) | Kumi companion app, Kumi Strip IME (20 typing / 13 UI languages), System Shortcuts | Hardware-verified on Android 15–17 |
+| Android app (`app/`) | Kumi companion app, Sound Presets, Kumi Strip IME (20 typing / 13 UI languages, auto-switch), System Shortcuts | Unit-, lint-, and emulator-verified on Android 15–17 |
 
 When loaded into RAM from the boot ROM without `stage0`, flash-backed features (persistent settings,
 boot confirmation, A/B updates) report unavailable via `device/info` capabilities.
@@ -195,9 +204,9 @@ and builds `.kumi` bundles:
 cargo run --release -p kumi-install --bin kumi-pack -- stage0 \
   firmware/target/riscv32imc-unknown-none-elf/release/kumi-stage0 stage0.bin <public key>
 cargo run --release -p kumi-install --bin kumi-pack -- image \
-  firmware/target/riscv32imc-unknown-none-elf/release/kumi-fw image.bin ~/kumi-dev.key 1.2.0 1000000
+  firmware/target/riscv32imc-unknown-none-elf/release/kumi-fw image.bin ~/kumi-dev.key 1.3.0 100300099
 cargo run --release -p kumi-install --bin kumi-pack -- bundle \
-  stage0.bin image.bin ~/kumi-dev.key 1.2.0 kumi-1.2.0.kumi
+  stage0.bin image.bin ~/kumi-dev.key 1.3.0 kumi-1.3.0.kumi
 cargo run --release -p kumi-install --bin kumi-pack -- inspect image.bin <public key>
 ```
 
@@ -215,7 +224,7 @@ cargo run --release -p kumi-install --bin kumi-pack -- inspect image.bin <public
 | [SDK](docs/SDK.md) | Rust client and flasher crates, transports, errors, events, examples |
 | [Roadmap](docs/ROADMAP.md) | Milestones, hardware feature status, comparison with stock firmware |
 | [Android app](app/README.md) | Companion app architecture, Kumi Strip IME, dictionaries, Gradle build |
-| [Changelog](CHANGELOG.md) | Release history from `1.0.0` to `1.2.0` |
+| [Changelog](CHANGELOG.md) | Release history from `1.0.0` to `1.3.0` |
 | [Contributing](CONTRIBUTING.md) | Issue reports, patch rules, pre-submit checks |
 
 ## Companion repositories

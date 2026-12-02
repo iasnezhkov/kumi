@@ -431,4 +431,28 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
     assert_eq!(call::<SetOutputSettings>(&mut c, &mut p, &full_scale), Ok(Ok(())));
     p.tier1_ok = false;
     assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Audio), Ok(Ok(())));
+
+    assert_eq!(
+        call::<SetSoundEngine>(
+            &mut c,
+            &mut p,
+            &SoundEngineSettings { dc_phase: DcPhaseMode::TypeAStd, dsee: true, ..SoundEngineSettings::default() }
+        ),
+        Ok(Ok(()))
+    );
+    assert_eq!(
+        call::<SetHwVolume>(&mut c, &mut p, &HwVolumeSettings { hw_volume_centi_db: -1_500, ..HwVolumeSettings::default() }),
+        Ok(Ok(()))
+    );
+    let intercept = HwVolumeSettings { intercept_consumer_volume: true, ..c.hw_volume() };
+    assert_eq!(call::<SetHwVolume>(&mut c, &mut p, &intercept), Ok(Err(CaseError::PresenceRequired)));
+    let stricter_jack = JackSettings { tier_limit_centi_db: [-900, 0, 0], ..c.jack_settings() };
+    assert_eq!(call::<SetJackSettings>(&mut c, &mut p, &stricter_jack), Ok(Ok(())));
+    let looser_jack = JackSettings { tier_limit_centi_db: [-300, 0, 0], ..c.jack_settings() };
+    assert_eq!(call::<SetJackSettings>(&mut c, &mut p, &looser_jack), Ok(Err(CaseError::PresenceRequired)));
+    let no_unplug_pause = JackSettings { auto_pause_on_unplug: false, ..c.jack_settings() };
+    assert_eq!(call::<SetJackSettings>(&mut c, &mut p, &no_unplug_pause), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<ResetSettings>(&mut c, &mut p, &SettingsScope::Audio), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<SetHoldSettings>(&mut c, &mut p, &HoldSettings::default()), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(call::<SetHoldMode>(&mut c, &mut p, &HoldMode::TransportOnly), Ok(Err(CaseError::PresenceRequired)));
 }

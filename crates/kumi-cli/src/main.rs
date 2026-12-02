@@ -18,9 +18,10 @@ use kumi_client::wire::{FrameError, FrameLink, FrameTransport};
 use kumi_client::{Client, ClientError};
 use kumi_icd::{
     AuthVerifyRequest, COMBO_SLOTS, CaseError, CaseHotkey, ComboSlotUpdate, CrashReason, DevFault, DevFlashTest, DevI2c, DevPeek,
-    DevPoke, DevUnlock, DevUnlockRequest, EventMask, FaultKind, HOST_LABEL_LEN, I2cRequest, KeyAction, KeyCombo, KeyConfig,
-    KeymapEntry, MACRO_MAX_STEPS, MACRO_SLOTS, MAX_PAIRED_HOSTS, MAX_UNLOCK_SECONDS, MacroProgram, MacroSlotUpdate, MacroStep,
-    MouseAction, OutputSettings, PairHostRequest, PeekRequest, PokeRequest, RebootTarget, SettingsScope, WORD_BLOCK,
+    DevPoke, DevUnlock, DevUnlockRequest, EventMask, FaultKind, HOST_LABEL_LEN, HoldChord, HoldMode, I2cRequest, KeyAction,
+    KeyCombo, KeyConfig, KeymapEntry, MACRO_MAX_STEPS, MACRO_SLOTS, MAX_PAIRED_HOSTS, MAX_UNLOCK_SECONDS, MacroProgram,
+    MacroSlotUpdate, MacroStep, MouseAction, OutputSettings, PairHostRequest, PeekRequest, PokeRequest, RebootTarget,
+    SettingsScope, WORD_BLOCK,
 };
 use serde_json::{Value, json};
 
@@ -39,12 +40,14 @@ commands:
                       remap one key: ACTION is key:USAGE, mods:MASK, combo:USAGE+MASK, consumer:CODE,
                       hold:LAYER, toggle:LAYER, taphold-mod:TAP+MASK, taphold-layer:TAP+LAYER, oneshot:MASK,
                       macro:SLOT, capsword, mouse:up|down|left|right|lclick|rclick|mclick|wheel-up|wheel-down,
-                      case:eq|filter|crossfeed|limiter|mono|mute|lineout|loudness|capsword, off or pass
+                      case:eq|filter|crossfeed|limiter|mono|mute|lineout|loudness|capsword|vol+|vol-|hold, off or pass
   keys clear          remove every remapping
   keys config [set [--tapping-term MS] [--one-shot-timeout MS] [--combo-term MS]]
                       read or update Tap-Hold (80..1000 ms), One-Shot (250..10000 ms) and Combo (15..200 ms) timing
   keys media [set [--enable on|off] [--window MS] [--idle-guard MS] [--double-shift USAGE] [--double-backspace USAGE] [--double-space USAGE]]
                       read or update hardware double-tap media gestures
+  keys hold [set [--mode off|transport|full] [--chord alt-enter|alt-backspace|shift-enter|off] [--hold-ms MS] | mode off|transport|full]
+                      read or update hardware HOLD pocket-lock settings and live lock state
   keys macro [SLOT] | keys macro set SLOT [USAGE[+MODS] ...] | keys macro clear SLOT
                       inspect or program hardware macros (slots 0..7, up to 16 steps each)
   keys combo [SLOT] | keys combo set SLOT KEY_A KEY_B ACTION | keys combo clear SLOT
@@ -53,6 +56,12 @@ commands:
   output set [--filter fast-ll|fast-pc|slow-ll|slow-pc|nos] [--limit DB] [--balance DB] [--dsd-direct on|off]
   dac-extras          show CS43198 HPF, de-emphasis, line-out, Class-H power mode, auto-UAC and stay-awake
   dac-extras set [--hpf on|off] [--deemp on|off] [--line-out on|off] [--class-h adaptive-hv|low-power|fixed-hv] [--auto-uac on|off] [--stay-awake on|off]
+  jack                show HPLOAD auto-impedance, auto-gain, auto-EQ, unplug auto-pause and live auto status
+  jack set [--auto-impedance on|off] [--auto-gain on|off] [--auto-eq on|off] [--auto-pause on|off] [--low-max OHMS] [--high-min OHMS] [--low-limit DB] [--mid-limit DB] [--high-limit DB] [--low-eq SLOT|off] [--mid-eq SLOT|off] [--high-eq SLOT|off]
+  volume              show 120-step CS43198 hardware volume (-60..0 dB) and effective output trim
+  volume set [--db DB] [--step DB] [--per-tier on|off] [--intercept on|off]
+  engine              show Sound Engine settings (DC Phase, Vinyl, DSEE, 2x/4x PCM Oversampling)
+  engine set [--dc-phase off|a-low|a-std|a-high|b-low|b-std|b-high] [--vinyl off|std|warm] [--arm-resonance on|off] [--dsee on|off] [--oversampling off|2x-soft|4x-soft|4x-sharp]
   dsp                 show audiophile DSP settings (crossfeed, soft limiter, mono, phase invert, loudness, channel swap)
   dsp set [--crossfeed off|subtle|natural|strong] [--limiter on|off] [--mono on|off] [--invert-phase on|off] [--loudness on|off] [--swap-channels on|off]
   dsp-extras          show Auto-level (LUFS), subsonic filter and mono-bass settings
@@ -503,6 +512,9 @@ fn key_action(argument: Option<&str>) -> Result<KeyAction, Failure> {
             "lineout" => CaseHotkey::ToggleLineOut,
             "loudness" => CaseHotkey::ToggleLoudness,
             "capsword" => CaseHotkey::ToggleCapsWord,
+            "vol+" => CaseHotkey::HwVolumeUp,
+            "vol-" => CaseHotkey::HwVolumeDown,
+            "hold" => CaseHotkey::CycleHold,
             _ => return Err(usage()),
         }),
         _ => return Err(usage()),
@@ -1141,14 +1153,76 @@ fn keys_media(client: &mut Connection, args: &[String]) -> Result<Value, Failure
     }
 }
 
+fn parse_hold_mode(value: &str) -> Result<HoldMode, Failure> {
+    match value {
+        "off" => Ok(HoldMode::Off),
+        "transport" => Ok(HoldMode::TransportOnly),
+        "full" => Ok(HoldMode::FullLock),
+        _ => Err(Failure { code: 2, message: "hold mode must be off, transport or full".into() }),
+    }
+}
+
+fn keys_hold(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    let shape = "keys hold [set [--mode off|transport|full] [--chord alt-enter|alt-backspace|shift-enter|off] [--hold-ms MS] | mode off|transport|full]";
+    match args.first().map(String::as_str) {
+        None => {
+            let settings = client.hold_settings().map_err(|e| case_failure("keys/hold/get", e))?;
+            let status = client.hold_status().map_err(|e| case_failure("keys/hold/status", e))?;
+            Ok(json!({ "settings": settings, "status": status }))
+        }
+        Some("mode") => {
+            let Some(value) = args.get(1) else { return Err(Failure { code: 2, message: shape.into() }) };
+            let mode = parse_hold_mode(value)?;
+            client.set_hold_mode(mode).map_err(|e| case_failure("keys/hold/mode", e))?;
+            Ok(json!({ "mode": mode }))
+        }
+        Some("set") => {
+            let mut next = client.hold_settings().map_err(|e| case_failure("keys/hold/get", e))?;
+            let rest = &args[1..];
+            if rest.is_empty() {
+                return Err(Failure { code: 2, message: shape.into() });
+            }
+            let mut i = 0;
+            while i < rest.len() {
+                let Some(value) = rest.get(i + 1) else { return Err(Failure { code: 2, message: shape.into() }) };
+                match rest[i].as_str() {
+                    "--mode" => next.default_mode = parse_hold_mode(value)?,
+                    "--chord" => {
+                        next.chord = match value.as_str() {
+                            "alt-enter" => HoldChord::AltEnter,
+                            "alt-backspace" => HoldChord::AltBackspace,
+                            "shift-enter" => HoldChord::ShiftEnter,
+                            "off" | "disabled" => HoldChord::Disabled,
+                            _ => return Err(Failure { code: 2, message: shape.into() }),
+                        };
+                    }
+                    "--hold-ms" => {
+                        next.chord_hold_ms = value
+                            .parse::<u16>()
+                            .map_err(|_| Failure { code: 2, message: format!("invalid --hold-ms: {value}") })?;
+                    }
+                    _ => return Err(Failure { code: 2, message: shape.into() }),
+                }
+                i += 2;
+            }
+            if !next.is_valid() {
+                return Err(Failure { code: 2, message: "hold settings out of valid range (hold-ms 600..3000)".into() });
+            }
+            client.set_hold_settings(next).map_err(|e| case_failure("keys/hold/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(Failure { code: 2, message: shape.into() }),
+    }
+}
+
 fn completions_script(shell: &str) -> Result<&'static str, Failure> {
-    const SUBS: &str = "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions";
+    const SUBS: &str = "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras jack volume engine dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions";
     match shell {
         "bash" => Ok(concat!(
             "_kumi_completions() {\n",
             "  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n",
             "  if [[ $COMP_CWORD -eq 1 ]]; then\n",
-            "    COMPREPLY=( $(compgen -W \"--usb --usb-device --format --version --help info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions\" -- \"$cur\") )\n",
+            "    COMPREPLY=( $(compgen -W \"--usb --usb-device --adb --emulator --format --version --help info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras jack volume engine dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions\" -- \"$cur\") )\n",
             "  fi\n",
             "}\n",
             "complete -F _kumi_completions kumi\n",
@@ -1157,16 +1231,19 @@ fn completions_script(shell: &str) -> Result<&'static str, Failure> {
             "#compdef kumi\n",
             "_kumi() {\n",
             "  local -a cmds\n",
-            "  cmds=(info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions)\n",
-            "  _arguments '--usb[Use USB transport]' '--usb-device[Select BUS:ADDR]:device:' '--format[Output format]:format:(json text)' '--version[Print version]' '1:command:($cmds)' '*::arg:'\n",
+            "  cmds=(info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras jack volume engine dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions)\n",
+            "  _arguments '--usb[Use USB transport]' '--usb-device[Select BUS:ADDR]:device:' '--adb[Use ADB transport]:serial:' '--emulator[Use emulator transport]:config:_files' '--format[Output format]:format:(json text)' '--version[Print version]' '1:command:($cmds)' '*::arg:'\n",
             "}\n",
             "_kumi \"$@\"\n",
         )),
         "fish" => Ok(concat!(
             "complete -c kumi -f -n '__fish_use_subcommand' -a '",
-            "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions",
+            "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras jack volume engine dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions",
             "'\n",
             "complete -c kumi -l usb -d 'Use USB transport'\n",
+            "complete -c kumi -l usb-device -x -d 'Select BUS:ADDR'\n",
+            "complete -c kumi -l adb -x -d 'Use ADB transport'\n",
+            "complete -c kumi -l emulator -r -d 'Use emulator transport'\n",
             "complete -c kumi -l format -xa 'json text' -d 'Output format'\n",
             "complete -c kumi -l version -d 'Print version'\n",
         )),
@@ -1202,6 +1279,10 @@ fn doctor(transport: &Transport) -> Result<Value, Failure> {
             let auth = client.auth_status().ok();
             let slots = client.slots().ok();
             let audio = client.audio_status().ok();
+            let jack_auto = client.jack_auto_status().ok();
+            let hw_volume = client.hw_volume().ok();
+            let sound_engine = client.sound_engine().ok();
+            let hold = client.hold_status().ok();
             json!({
                 "connected": info.is_some(),
                 "info": info,
@@ -1210,6 +1291,10 @@ fn doctor(transport: &Transport) -> Result<Value, Failure> {
                 "paired_hosts": auth.as_ref().map(|a| a.hosts.len()),
                 "slots": slots,
                 "audio": audio,
+                "jack_auto": jack_auto,
+                "hw_volume": hw_volume,
+                "sound_engine": sound_engine,
+                "hold": hold,
             })
         }
         Err(err) => json!({ "connected": false, "error": err }),
@@ -1353,6 +1438,9 @@ fn run(args: &[String]) -> Result<(OutputFormat, Value), Failure> {
         "dev" => developer(&mut client, argument)?,
         "output" => audio::output(&mut client, &options.command[1..])?,
         "dac-extras" => audio::dac_extras(&mut client, &options.command[1..])?,
+        "jack" => audio::jack(&mut client, &options.command[1..])?,
+        "volume" => audio::volume(&mut client, &options.command[1..])?,
+        "engine" => audio::engine(&mut client, &options.command[1..])?,
         "dsp" => audio::dsp(&mut client, &options.command[1..])?,
         "dsp-extras" => audio::dsp_extras(&mut client, &options.command[1..])?,
         "spectrum" => json!(client.audio_spectrum().map_err(|e| case_failure("audio/spectrum", e))?),
@@ -1390,6 +1478,7 @@ fn run(args: &[String]) -> Result<(OutputFormat, Value), Failure> {
             }
             Some("config") => keys_config(&mut client, &options.command[2..])?,
             Some("media") => keys_media(&mut client, &options.command[2..])?,
+            Some("hold") => keys_hold(&mut client, &options.command[2..])?,
             Some("macro") => keys_macro(&mut client, &options.command[2..])?,
             Some("combo") => keys_combo(&mut client, &options.command[2..])?,
             other => {
@@ -1502,6 +1591,9 @@ mod tests {
         assert_eq!(key_action(Some("case:lineout")).unwrap(), KeyAction::CaseControl(CaseHotkey::ToggleLineOut));
         assert_eq!(key_action(Some("case:loudness")).unwrap(), KeyAction::CaseControl(CaseHotkey::ToggleLoudness));
         assert_eq!(key_action(Some("case:capsword")).unwrap(), KeyAction::CaseControl(CaseHotkey::ToggleCapsWord));
+        assert_eq!(key_action(Some("case:vol+")).unwrap(), KeyAction::CaseControl(CaseHotkey::HwVolumeUp));
+        assert_eq!(key_action(Some("case:vol-")).unwrap(), KeyAction::CaseControl(CaseHotkey::HwVolumeDown));
+        assert_eq!(key_action(Some("case:hold")).unwrap(), KeyAction::CaseControl(CaseHotkey::CycleHold));
         assert_eq!(key_action(Some("capsword")).unwrap(), KeyAction::CapsWord);
         assert_eq!(key_action(Some("mouse:up")).unwrap(), KeyAction::Mouse(MouseAction::MoveUp));
         assert_eq!(key_action(Some("mouse:lclick")).unwrap(), KeyAction::Mouse(MouseAction::LeftClick));

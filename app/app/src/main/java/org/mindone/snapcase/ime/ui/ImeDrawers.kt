@@ -120,7 +120,7 @@ private fun EmojiDrawer(
                             .height(26.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(
-                                if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             )
                             .clickable { category = id }
                             .padding(horizontal = 5.dp),
@@ -322,7 +322,7 @@ private fun DrawerTabChip(label: String, selected: Boolean, onClick: () -> Unit)
         modifier = Modifier
             .height(26.dp)
             .clip(RoundedCornerShape(7.dp))
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
@@ -331,7 +331,7 @@ private fun DrawerTabChip(label: String, selected: Boolean, onClick: () -> Unit)
             text = label,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -66,12 +66,6 @@ object KumiKeymapPresets {
                 KeymapEntry(1, 0x08, KeyAction.Key(0x4E)),
                 KeymapEntry(1, 0x15, KeyAction.Mouse(MouseAction.WheelUp)),
                 KeymapEntry(1, 0x09, KeyAction.Mouse(MouseAction.WheelDown)),
-                KeymapEntry(1, 0x0C, KeyAction.Mouse(MouseAction.MoveUp)),
-                KeymapEntry(1, 0x0D, KeyAction.Mouse(MouseAction.MoveLeft)),
-                KeymapEntry(1, 0x0E, KeyAction.Mouse(MouseAction.MoveDown)),
-                KeymapEntry(1, 0x0F, KeyAction.Mouse(MouseAction.MoveRight)),
-                KeymapEntry(1, 0x28, KeyAction.Mouse(MouseAction.LeftClick)),
-                KeymapEntry(1, 0x2A, KeyAction.Mouse(MouseAction.RightClick)),
             ),
             combos = listOf(
                 KeyCombo(0x07, 0x09, KeyAction.CapsWord),

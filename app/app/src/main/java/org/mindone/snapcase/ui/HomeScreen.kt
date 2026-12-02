@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -207,6 +208,7 @@ fun HomeScreen(
 private fun StockUpgradeHeroCard(pkg: FirmwarePackage, onUpgrade: () -> Unit, onDemo: () -> Unit) {
     Card(
         Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -240,6 +242,7 @@ private fun AppUpdateBannerCard(asset: AppReleaseAsset, onOpen: () -> Unit) {
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -281,6 +284,7 @@ private fun CaseCard(link: CaseLink, version: String?, audioActive: Boolean, onD
     if (link == CaseLink.ABSENT) {
         Card(
             Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             Column(
@@ -305,8 +309,12 @@ private fun CaseCard(link: CaseLink, version: String?, audioActive: Boolean, onD
     }
     Card(
         Modifier.fillMaxWidth(),
+        border = BorderStroke(
+            1.dp,
+            if (good) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         colors = CardDefaults.cardColors(
-            containerColor = if (good) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = if (good) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         ),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {

@@ -701,7 +701,10 @@
     "ToggleMute",
     "ToggleLineOut",
     "ToggleLoudness",
-    "ToggleCapsWord"
+    "ToggleCapsWord",
+    "HwVolumeUp",
+    "HwVolumeDown",
+    "CycleHold"
   ],
   "class_h_modes": [
     "AdaptiveHv",
@@ -757,6 +760,15 @@
     "SlowLowLatency",
     "SlowPhaseCompensated",
     "NonOversampling"
+  ],
+  "dc_phase_modes": [
+    "Off",
+    "TypeALow",
+    "TypeAStd",
+    "TypeAHigh",
+    "TypeBLow",
+    "TypeBStd",
+    "TypeBHigh"
   ],
   "device_info": {
     "build": "ci-17",
@@ -911,6 +923,13 @@
     "audio/eq/select",
     "audio/mic/get",
     "audio/mic/set",
+    "audio/jack/get",
+    "audio/jack/set",
+    "audio/jack/status",
+    "audio/volume/get",
+    "audio/volume/set",
+    "audio/engine/get",
+    "audio/engine/set",
     "keys/map/get",
     "keys/map/set",
     "keys/map/clear",
@@ -922,6 +941,10 @@
     "keys/config/set",
     "keys/media/get",
     "keys/media/set",
+    "keys/hold/get",
+    "keys/hold/set",
+    "keys/hold/status",
+    "keys/hold/mode",
     "keys/status",
     "settings/save",
     "settings/reset",
@@ -1046,8 +1069,40 @@
     "LowShelf",
     "HighShelf",
     "LowPass",
-    "HighPass"
+    "HighPass",
+    "AllPass"
   ],
+  "hold_chords": [
+    "AltEnter",
+    "AltBackspace",
+    "ShiftEnter",
+    "Disabled"
+  ],
+  "hold_modes": [
+    "Off",
+    "TransportOnly",
+    "FullLock"
+  ],
+  "hold_settings": {
+    "chord": "AltEnter",
+    "chord_hold_ms": 1000,
+    "default_mode": "TransportOnly"
+  },
+  "hold_status": {
+    "blocked_events": 4,
+    "mode": "TransportOnly"
+  },
+  "hw_volume_settings": {
+    "hw_volume_centi_db": 0,
+    "intercept_consumer_volume": false,
+    "remember_per_tier": true,
+    "step_centi_db": 50,
+    "tier_volume_centi_db": [
+      null,
+      null,
+      null
+    ]
+  },
   "i2c_nack": {
     "Ok": {
       "acked": false,
@@ -1082,6 +1137,49 @@
       "right_ohms": 49,
       "right_status": 13
     }
+  },
+  "impedance_tiers": [
+    "Unknown",
+    "Low",
+    "Mid",
+    "High"
+  ],
+  "jack_auto_status": {
+    "effective_class_h": "LowPowerLv",
+    "effective_eq": 0,
+    "effective_hw_volume_centi_db": -1200,
+    "effective_limit_centi_db": -600,
+    "last_impedance": {
+      "hp_status": 2,
+      "left_ac_ohms": 36,
+      "left_ohms": 32,
+      "left_status": 13,
+      "load_stat": 0,
+      "right_ac_ohms": 36,
+      "right_ohms": 32,
+      "right_status": 13
+    },
+    "manual_class_h_override": false,
+    "manual_eq_override": false,
+    "tier": "Low"
+  },
+  "jack_settings": {
+    "auto_eq": false,
+    "auto_gain": true,
+    "auto_impedance": true,
+    "auto_pause_on_unplug": true,
+    "high_min_ohms": 150,
+    "low_max_ohms": 32,
+    "tier_eq_slots": [
+      null,
+      null,
+      null
+    ],
+    "tier_limit_centi_db": [
+      -600,
+      0,
+      0
+    ]
   },
   "jacks": [
     "Empty",
@@ -1254,24 +1352,32 @@
         "request": "9580d87bb96bbd5b",
         "response": "c9788cb60c09f753"
       },
+      "audio/engine/get": {
+        "request": "20b5dae4d8884df8",
+        "response": "943af6400829d11a"
+      },
+      "audio/engine/set": {
+        "request": "e8f9cf7c72b45572",
+        "response": "ea957da58e2e671b"
+      },
       "audio/eq/base/get": {
         "request": "7c0b2bbb9ed7777f",
-        "response": "f90b9e33263622bc"
+        "response": "b65da25d4b50f88e"
       },
       "audio/eq/base/set": {
-        "request": "b531226c96423808",
+        "request": "ea1ed645f5000a54",
         "response": "56effc4796a6cdbe"
       },
       "audio/eq/get": {
         "request": "22d9eded2f7a0e5d",
-        "response": "a6a0e63c993b4edb"
+        "response": "016448384a888ead"
       },
       "audio/eq/select": {
         "request": "0b200becceb06458",
         "response": "f41f9be0c6974207"
       },
       "audio/eq/set": {
-        "request": "fe650bd30068dbee",
+        "request": "ddc0c19a248f0664",
         "response": "3ef645f1333fc182"
       },
       "audio/eq/tone/get": {
@@ -1285,6 +1391,18 @@
       "audio/impedance": {
         "request": "e35293b8ac1c609a",
         "response": "961e67fbc42db50e"
+      },
+      "audio/jack/get": {
+        "request": "ab0de30c06c5d73e",
+        "response": "e794787b1e575bae"
+      },
+      "audio/jack/set": {
+        "request": "a3b2d837ddee8aa5",
+        "response": "c9a759d6df00037b"
+      },
+      "audio/jack/status": {
+        "request": "d116c828913b5409",
+        "response": "5694f1fd81bfbf1e"
       },
       "audio/meters": {
         "request": "150e3b78ec9f7bb1",
@@ -1317,6 +1435,14 @@
       "audio/test-tone": {
         "request": "49a572077d992f62",
         "response": "cc60d7caa8664e8c"
+      },
+      "audio/volume/get": {
+        "request": "4cab6ce2cbc3ff38",
+        "response": "ef55e93e49c7ed6b"
+      },
+      "audio/volume/set": {
+        "request": "53e409580d1c6929",
+        "response": "e6f1700e0f4d2762"
       },
       "auth/challenge": {
         "request": "5afa2f30dc09b12f",
@@ -1392,10 +1518,10 @@
       },
       "keys/combo/get": {
         "request": "f62e9dd1620d76db",
-        "response": "5aa240174ea7804f"
+        "response": "a1638a4a8e6521b7"
       },
       "keys/combo/set": {
-        "request": "f0e4033b4abb4b70",
+        "request": "333bd30f47a672b9",
         "response": "c2f8ca6bfa8c71ad"
       },
       "keys/config/get": {
@@ -1405,6 +1531,22 @@
       "keys/config/set": {
         "request": "7ab9fdb5c535832e",
         "response": "32846dc0d4c1adbd"
+      },
+      "keys/hold/get": {
+        "request": "29e273f51acd1f5b",
+        "response": "5c5deeaa8f6f5506"
+      },
+      "keys/hold/mode": {
+        "request": "0978060d89fff4c7",
+        "response": "a2812af54108a663"
+      },
+      "keys/hold/set": {
+        "request": "882c73ea3f658ec5",
+        "response": "c325846304b57ecd"
+      },
+      "keys/hold/status": {
+        "request": "77359c5a23fc2417",
+        "response": "6396a6366581212e"
       },
       "keys/macro/get": {
         "request": "aca7641819b487b3",
@@ -1420,10 +1562,10 @@
       },
       "keys/map/get": {
         "request": "2b9e53fabeb3175f",
-        "response": "546706eed071415d"
+        "response": "b5ef65b3aea69bc6"
       },
       "keys/map/set": {
-        "request": "a03ca4c46487c421",
+        "request": "4350bd5b2206f14f",
         "response": "f29a18f3eac3f765"
       },
       "keys/media/get": {
@@ -1495,7 +1637,7 @@
     "topics": {
       "audio/status/changed": "0b7c0347e271b7f1",
       "dev/uart/mirror": "4d0d3621b288b0a0",
-      "keys/events": "2b1a766bab313ee4",
+      "keys/events": "008618523a86d175",
       "log": "b74a1b4ef5d4dc2b",
       "postcard-rpc/logging": "14c77a72f04987a3",
       "postcard-rpc/schema/data": "c6752c27435c6be7"
@@ -1633,6 +1775,12 @@
     "filter": "SlowPhaseCompensated",
     "volume_limit_centi_db": -300
   },
+  "oversampling_modes": [
+    "Off",
+    "X2Soft",
+    "X4Soft",
+    "X4Sharp"
+  ],
   "pair_host_request": {
     "label": "MindOne",
     "pubkey": [
@@ -1739,6 +1887,13 @@
         "version": null
       }
     ]
+  },
+  "sound_engine_settings": {
+    "dc_phase": "TypeAStd",
+    "dsee": true,
+    "oversampling": "X4Soft",
+    "vinyl": "Standard",
+    "vinyl_arm_resonance": true
   },
   "stages": [
     {
@@ -1877,5 +2032,10 @@
   ],
   "unlock": {
     "seconds": 300
-  }
+  },
+  "vinyl_modes": [
+    "Off",
+    "Standard",
+    "Warm"
+  ]
 }

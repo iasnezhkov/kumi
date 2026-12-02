@@ -113,7 +113,6 @@ fun KumiHomeScreen(
     catalog: StateFlow<CatalogState>,
     math: EqMath,
     onOpenAudio: () -> Unit,
-    onOpenDap: () -> Unit = {},
     onOpenEq: (Int) -> Unit,
     onOpenKeys: () -> Unit,
     onOpenIme: () -> Unit,
@@ -162,7 +161,6 @@ fun KumiHomeScreen(
     }
 
     val shSound = stringResource(R.string.kumi_tab_audio)
-    val shPlayer = stringResource(R.string.kumi_dap_title)
     val shEq = stringResource(R.string.eq_title)
     val shKeys = stringResource(R.string.kumi_tab_keys)
     val shCase = stringResource(R.string.kumi_tab_case)
@@ -175,7 +173,6 @@ fun KumiHomeScreen(
     val homeKeys = rememberMnemonicKeys(
         specs = listOf(
             ShortcutSpec("sound", shSound, KeyEvent.KEYCODE_S),
-            ShortcutSpec("player", shPlayer, KeyEvent.KEYCODE_P),
             ShortcutSpec("eq", shEq, KeyEvent.KEYCODE_E),
             ShortcutSpec("keys", shKeys, KeyEvent.KEYCODE_K),
             ShortcutSpec("case", shCase, KeyEvent.KEYCODE_C),
@@ -194,7 +191,6 @@ fun KumiHomeScreen(
         shortcuts = if (good) {
             listOfNotNull(
                 homeKeys.pair("sound"),
-                homeKeys.pair("player"),
                 homeKeys.pair("eq"),
                 homeKeys.pair("keys"),
                 homeKeys.pair("case"),
@@ -223,7 +219,6 @@ fun KumiHomeScreen(
         }
         when (homeKeys.idFor(code)) {
             "sound" -> if (state.connected) { onOpenAudio(); true } else false
-            "player" -> if (state.connected) { onOpenDap(); true } else false
             "eq" -> if (state.connected) { onOpenEq(activeEq ?: lastEqSlot); true } else false
             "keys" -> { onOpenKeys(); true }
             "case" -> { caseOpenTarget(); true }
@@ -276,14 +271,6 @@ fun KumiHomeScreen(
                         text = stringResource(jackShortName(audio.jack)),
                         containerColor = if (audio.jack == Jack.Empty) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = if (audio.jack == Jack.Empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-                IconButton(onClick = onOpenDap, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        painterResource(R.drawable.ic_graphic_eq),
-                        contentDescription = shPlayer,
-                        tint = if (stream != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
                     )
                 }
             } else {
@@ -529,10 +516,15 @@ private fun HomeAlertBanner(
     onDismiss: () -> Unit,
     onRestart: () -> Unit,
 ) {
+    val severe = state.error != null || state.diagnostics?.safeMode == true
     Surface(
-        color = if (state.error != null || state.diagnostics?.safeMode == true) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = if (state.error != null || state.diagnostics?.safeMode == true) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+        color = if (severe) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = if (severe) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            1.dp,
+            if (severe) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
+        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -600,6 +592,7 @@ private fun HomeUpdateCard(
         onClick = onOpenUpdates,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -650,6 +643,7 @@ private fun HomePairingCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -831,6 +825,7 @@ private fun HomeLoudnessBadge(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.78f),
         shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier,
     ) {
         Text(
@@ -1205,8 +1200,8 @@ fun ResponseCurve(
     toneEq: ToneEqSettings? = null,
 ) {
     val line = MaterialTheme.colorScheme.primary
-    val baseLine = MaterialTheme.colorScheme.secondary
-    val spectrumBar = MaterialTheme.colorScheme.tertiary
+    val baseLine = MaterialTheme.colorScheme.onSurfaceVariant
+    val spectrumBar = MaterialTheme.colorScheme.secondary
     val grid = MaterialTheme.colorScheme.outlineVariant
     val spectrumVisual = rememberSmoothedSpectrum(liveSpectrum)
     val curveDb = remember(profile, eqBase, toneEq) {

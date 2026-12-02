@@ -95,6 +95,13 @@ endpoints! {
     | SelectEq             | EqSelection      | Ack               | "audio/eq/select"       |
     | GetMic               | ()               | MicResult         | "audio/mic/get"         |
     | SetMic               | MicSettings      | Ack               | "audio/mic/set"         |
+    | GetJackSettings      | ()               | JackSettings      | "audio/jack/get"        |
+    | SetJackSettings      | JackSettings     | Ack               | "audio/jack/set"        |
+    | GetJackAutoStatus    | ()               | JackAutoStatus    | "audio/jack/status"     |
+    | GetHwVolume          | ()               | HwVolumeSettings  | "audio/volume/get"      |
+    | SetHwVolume          | HwVolumeSettings | Ack               | "audio/volume/set"      |
+    | GetSoundEngine       | ()               | SoundEngineSettings | "audio/engine/get"    |
+    | SetSoundEngine       | SoundEngineSettings | Ack            | "audio/engine/set"      |
     | GetKeymap            | KeymapPage       | KeymapResult      | "keys/map/get"          |
     | SetKey               | KeymapEntry      | Ack               | "keys/map/set"          |
     | ClearKeymap          | ()               | Ack               | "keys/map/clear"        |
@@ -106,6 +113,10 @@ endpoints! {
     | SetKeyConfig         | KeyConfig        | Ack               | "keys/config/set"       |
     | GetMediaGestures     | ()               | MediaGestures     | "keys/media/get"        |
     | SetMediaGestures     | MediaGestures    | Ack               | "keys/media/set"        |
+    | GetHoldSettings      | ()               | HoldSettings      | "keys/hold/get"         |
+    | SetHoldSettings      | HoldSettings     | Ack               | "keys/hold/set"         |
+    | GetHoldStatus        | ()               | HoldStatus        | "keys/hold/status"      |
+    | SetHoldMode          | HoldMode         | Ack               | "keys/hold/mode"        |
     | GetKeyboardStatus    | ()               | KeyboardStatus    | "keys/status"           |
     | SaveSettings         | ()               | Ack               | "settings/save"         |
     | ResetSettings        | SettingsScope    | Ack               | "settings/reset"        |

@@ -113,7 +113,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        appViewModel.nowPlaying.refresh()
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -125,7 +124,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         runCatching { unregisterReceiver(usbReceiver) }
         if (!isChangingConfigurations) {
-            appViewModel.nowPlaying.pause()
             appViewModel.releaseUsbForBackground()
         }
         super.onStop()
@@ -208,8 +206,7 @@ fun SnapApp(
         val req = pendingDeepLink ?: return@LaunchedEffect
         when (req.screen) {
             "home" -> screen = Screen.HOME
-            "audio" -> screen = Screen.KUMI_AUDIO
-            "dap" -> screen = Screen.KUMI_DAP
+            "audio", "dap" -> screen = Screen.KUMI_AUDIO
             "eq" -> {
                 req.eqSlot?.let { eqSlot = it }
                 eqReturn = Screen.HOME
@@ -290,22 +287,7 @@ fun SnapApp(
         }
     }
     val needsMeters = home == HomeKind.KUMI && streaming &&
-        (screen == Screen.HOME || screen == Screen.KUMI_AUDIO || screen == Screen.KUMI_EQ || (screen == Screen.KUMI_DAP && settings.dapRtaEnabled))
-    var lastObservedJack by remember { mutableStateOf<Jack?>(null) }
-    val currentJack = kumiState.audio?.jack
-    LaunchedEffect(currentJack, settings.dapAutoOpenOnJack, home, busy) {
-        val prev = lastObservedJack
-        lastObservedJack = currentJack
-        if (settings.dapAutoOpenOnJack &&
-            home == HomeKind.KUMI &&
-            !busy &&
-            screen != Screen.TESTER &&
-            prev == Jack.Empty &&
-            (currentJack == Jack.Headphones || currentJack == Jack.Headset)
-        ) {
-            screen = Screen.KUMI_DAP
-        }
-    }
+        (screen == Screen.HOME || screen == Screen.KUMI_AUDIO || screen == Screen.KUMI_EQ)
     LaunchedEffect(lifecycleOwner, needsMeters) {
         if (!needsMeters) {
             return@LaunchedEffect
@@ -461,7 +443,6 @@ fun SnapApp(
                             catalog = viewModel.catalog.state,
                             math = viewModel.eqMath,
                             onOpenAudio = { screen = Screen.KUMI_AUDIO },
-                            onOpenDap = { screen = Screen.KUMI_DAP },
                             onOpenEq = { slot ->
                                 eqSlot = slot
                                 eqReturn = Screen.HOME
@@ -486,9 +467,10 @@ fun SnapApp(
                     } else {
                         stockHome()
                     }
-                    Screen.KUMI_AUDIO -> KumiAudioScreen(
+                    Screen.KUMI_AUDIO, Screen.KUMI_DAP -> KumiAudioScreen(
                         kumi = viewModel.kumi,
                         math = viewModel.eqMath,
+                        prefs = viewModel.prefs,
                         onBack = { screen = Screen.HOME },
                         onOpenEq = { slot ->
                             eqSlot = slot
@@ -496,19 +478,6 @@ fun SnapApp(
                             screen = Screen.KUMI_EQ
                         },
                         onLineOutToggled = viewModel::applyLineOutVolume,
-                    )
-                    Screen.KUMI_DAP -> KumiDapScreen(
-                        kumi = viewModel.kumi,
-                        nowPlaying = viewModel.nowPlaying,
-                        rtaEnabled = settings.dapRtaEnabled,
-                        onToggleRta = { viewModel.prefs.setDapRtaEnabled(!settings.dapRtaEnabled) },
-                        onOpenEq = { slot ->
-                            eqSlot = slot
-                            eqReturn = Screen.KUMI_DAP
-                            screen = Screen.KUMI_EQ
-                        },
-                        onLineOutToggled = viewModel::applyLineOutVolume,
-                        onBack = { screen = Screen.HOME },
                     )
                     Screen.LEGACY -> stockHome()
                     Screen.KEYS -> KeysScreen(viewModel.prefs)

@@ -9,7 +9,7 @@ code the `kumi` CLI and the Android app run — never a second implementation:
 | Crate | What it gives an app |
 |---|---|
 | `kumi-icd` | `no_std` protocol schema (`postcard-rpc` endpoints, topics, types, limits, and frame helpers) shared between firmware and hosts |
-| `kumi-client` | typed client for all 45 endpoints and topics of the [protocol](PROTOCOL.md), native USB (`--usb` via `libusb` / IOKit), adb bridge, virtual case for tests, and signed A/B updates; re-exports `kumi-icd` as `kumi_client::kumi_icd` |
+| `kumi-client` | typed client for all 74 endpoints and 4 topics of the [protocol](PROTOCOL.md), native USB (`--usb` via `libusb` / IOKit), adb bridge, virtual case for tests, and signed A/B updates; re-exports `kumi-icd` as `kumi_client::kumi_icd` |
 | `kumi-flasher` | installing Kumi, returning to stock, backing up the full 4 MiB flash, and rebooting out of the boot ROM service mode (`0666:0888`) over any `kumi_buxx::Link` — zero JNI dependency |
 | `kumi-jni` | Android `cdylib` (`libkumi_jni.so`) exposing a JSON bridge (`kumi_jni::api`), EQ response math (`kumi-dsp`), and a simulated case (`kumi_jni::sim`) over the same crates; re-exports `kumi-flasher` as `kumi_jni::installer` |
 
@@ -21,28 +21,32 @@ kumi-client = { path = "../kumi/crates/kumi-client" }
 kumi-flasher = { path = "../kumi/crates/kumi-flasher" }
 ```
 
-## What works on a real case (`1.0.0`)
+## Client capabilities (`1.3.0`)
 
 Verified live on a flash-booted SPV5048 case (everyday `"slot"` with
-90 MHz Quad-SPI XIP `stage0` and A/B rollback slots)
+90 MHz Quad-SPI XIP `stage0` and A/B rollback slots) and in the RV32 Unicorn emulator
 over both direct desktop USB (`kumi --usb`) and Android USB Host:
 
 | Feature | Client call | State |
 |---|---|---|
-| identity, serial (eFuse) and capabilities | `device_info` | works (`build: "slot"` everyday, `"slot-lab"` lab) |
+| identity, rotatable SipHash serial and capabilities | `device_info`, `rotate_serial` | works (`build: "slot"` everyday, `"slot-lab"` lab) |
+| OPSP-1 host pairing & session auth | `auth_status`, `auth_pair`, `auth_challenge`, `auth_verify`, `auth_revoke`, `auth_unpair`, `auth_lock`, `presence` | works (Ed25519 challenge-response, up to 4 paired hosts) |
 | diagnostics, crash record and hardware telemetry | `diagnostics`, `telemetry` | works (64-bit WFI %, 4-tier DVFS MHz, 1.4 V DC-DC mV, jack ADC) |
 | DAC output, volume limit, balance, DSD direct | `output`, `set_output` | works (click-free 0.5 dB ramp) |
-| DAC extras (Class-H + 1 Vrms LV, HPF, de-emphasis, auto-UAC, Line-Out) | `dac_extras`, `set_dac_extras` | works (persists across sleep and updates) |
-| real-time DSP (crossfeed, ISO 226 dynamic loudness, limiter, mono, L↔R swap, phase invert) | `dsp`, `set_dsp` | works (RV32F audio pipeline) |
-| 10-band parametric EQ (4 flash slots) | `eq`, `set_eq`, `select_eq` | works (44.1–384 kHz PCM) |
-| live stereo Peak / RMS meters & test tones | `audio_meters`, `play_test_tone` | works (L / R / Phase 1 kHz) |
-| headphone DC + 1 kHz AC impedance check (CS43198 HPLOAD) | `measure_impedance` | works (DC 49 Ω + 1 kHz AC measured live, automatic `AUDIO_PLL` & I2S gating) |
-| 4-layer keymap, Tap-Hold, One-Shot, Caps Word, 8 key combos, HID mouse keys, 9 case hotkeys & 8 macros | `keymap`, `set_key`, `combo_slot`, `set_combo`, `macro_slot`, `set_macro`, `key_config`, `set_key_config` | works (persists in flash `FORMAT=4`, runs on every host) |
+| DAC extras (Class-H + 1 Vrms LV, HPF, de-emphasis, auto-UAC, Line-Out, stay-awake) | `dac_extras`, `set_dac_extras` | works (persists across sleep and updates) |
+| HPLOAD auto-impedance, auto-gain, auto-EQ, unplug auto-pause & 120-step HW volume | `jack_settings`, `set_jack_settings`, `jack_auto_status`, `hw_volume`, `set_hw_volume` | emulator-verified (1.3.0 hardware pass pending) |
+| Sound Engine DSP (DC Phase, Vinyl + Arm Resonance, DSEE, `2×`/`4×` PCM oversampling) | `sound_engine`, `set_sound_engine` | emulator-verified (1.3.0 hardware pass pending) |
+| real-time DSP (crossfeed, ISO 226 dynamic loudness, limiter, mono, L↔R swap, phase invert, Auto-Level, subsonic, mono-bass) | `dsp`, `set_dsp`, `dsp_extras`, `set_dsp_extras` | works (RV32F audio pipeline) |
+| two-layer 10-band parametric EQ (Headphone Base + 4 flash slots + 5-band Tone) | `eq`, `set_eq`, `select_eq`, `eq_base`, `set_eq_base`, `tone_eq`, `set_tone_eq` | works (44.1–384 kHz PCM) |
+| live stereo Peak/RMS meters, 24-band RTA/LUFS spectrum & test tones | `audio_meters`, `audio_spectrum`, `play_test_tone` | works (L / R / Phase 1 kHz, clamped to effective volume limit) |
+| headphone DC + 1 kHz AC impedance check (CS43198 HPLOAD) | `measure_impedance` | works (DC + 1 kHz AC, automatic `AUDIO_PLL` & I2S gating) |
+| 4-layer keymap, Tap-Hold, One-Shot, Caps Word, 8 combos, 12 case hotkeys, 8 macros & media gestures | `keymap`, `set_key`, `combo_slot`, `set_combo`, `macro_slot`, `set_macro`, `key_config`, `set_key_config`, `media_gestures`, `set_media_gestures` | works (persists in flash `FORMAT=9`, runs on every host) |
+| hardware HOLD / Pocket Lock (`TransportOnly`, `FullLock`) | `hold_settings`, `set_hold_settings`, `hold_status`, `set_hold_mode` | emulator-verified (1.3.0 hardware pass pending) |
 | key tester and event stream | `subscribe`, `events`, `take_events` | works |
-| explicit save & factory defaults reset | `save_settings`, `reset_settings` | works (double-buffered power-fail-safe journal, lossless V1–V3 migration) |
+| explicit save & factory defaults reset | `save_settings`, `reset_settings` | works (double-buffered power-fail-safe journal, lossless V1–V8 migration, trial v9 -> v8 preservation) |
 | signed A/B firmware updates & slot switching | `install_update`, `slots`, `confirm_boot`, `reboot(Normal \| OtherSlot \| BootRom)` | works (30 s auto-confirm & rollback) |
 | stock backup, install and return to stock | `kumi_flasher::{backup, install, restore_stock, reboot}` | works (`GateEvidence::recorded()`, verified twice) |
-| firmware build modes & developer mode | `dev_unlock`, `dev_peek`, `dev_poke`, `dev_i2c`, `audio_bench_*` | one everyday firmware (`"slot"`) includes timed read diagnostics (`dev_unlock` + `dev_peek` + telemetry + crash logs); optional `--features lab` (`"slot-lab"`) or RAM-loaded `brom run-elf` (`"ram"`) unlocks raw MMIO `poke` / I2C / audio bench |
+| firmware build modes & developer mode | `dev_unlock`, `dev_peek`, `dev_poke`, `dev_i2c`, `audio_bench_*` | release `"slot"` disables `dev/*` (`Unsupported`); `--features lab` (`"slot-lab"`) or RAM-loaded `brom run-elf` (`"ram"`) unlocks raw diagnostics |
 
 Always branch on `device_info().capabilities`, not on a hardcoded table: each firmware advertises
 what it can serve.

@@ -10,6 +10,10 @@ pub const EQ_MAX_BANDS: usize = 10;
 pub const METER_FLOOR_CENTI_DB: i16 = -9_600;
 pub const SPECTRUM_BANDS: usize = 24;
 pub const LUFS_FLOOR_CENTI: i16 = -7_000;
+pub const IMPEDANCE_TIERS: usize = 3;
+pub const HW_VOLUME_MIN_CENTI_DB: i16 = -6_000;
+pub const HW_VOLUME_MAX_CENTI_DB: i16 = 0;
+pub const HW_VOLUME_STEP_CENTI_DB: i16 = 50;
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Jack {
@@ -77,6 +81,7 @@ pub enum FilterKind {
     HighShelf,
     LowPass,
     HighPass,
+    AllPass,
 }
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,4 +385,181 @@ impl MicSettings {
 
 pub fn eq_selection_is_valid(selection: crate::EqSelection) -> bool {
     selection.is_none_or(|slot| slot < EQ_SLOTS)
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImpedanceTier {
+    #[default]
+    Unknown,
+    Low,
+    Mid,
+    High,
+}
+
+impl ImpedanceTier {
+    pub const fn index(self) -> Option<usize> {
+        match self {
+            Self::Unknown => None,
+            Self::Low => Some(0),
+            Self::Mid => Some(1),
+            Self::High => Some(2),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JackSettings {
+    pub auto_impedance: bool,
+    pub auto_gain: bool,
+    pub auto_eq: bool,
+    pub auto_pause_on_unplug: bool,
+    pub low_max_ohms: u16,
+    pub high_min_ohms: u16,
+    pub tier_limit_centi_db: [i16; IMPEDANCE_TIERS],
+    pub tier_eq_slots: [Option<u8>; IMPEDANCE_TIERS],
+}
+
+impl Default for JackSettings {
+    fn default() -> Self {
+        Self {
+            auto_impedance: true,
+            auto_gain: true,
+            auto_eq: false,
+            auto_pause_on_unplug: true,
+            low_max_ohms: 32,
+            high_min_ohms: 150,
+            tier_limit_centi_db: [-600, 0, 0],
+            tier_eq_slots: [None; IMPEDANCE_TIERS],
+        }
+    }
+}
+
+impl JackSettings {
+    pub fn is_valid(&self) -> bool {
+        (8..=100).contains(&self.low_max_ohms)
+            && self.high_min_ohms > self.low_max_ohms
+            && self.high_min_ohms <= 600
+            && self.tier_limit_centi_db.iter().all(|&v| (HW_VOLUME_MIN_CENTI_DB..=0).contains(&v))
+            && self.tier_eq_slots.iter().all(|s| s.is_none_or(|slot| slot < EQ_SLOTS))
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JackAutoStatus {
+    pub last_impedance: Option<ImpedanceReport>,
+    pub tier: ImpedanceTier,
+    pub effective_class_h: ClassHMode,
+    pub effective_limit_centi_db: i16,
+    pub effective_eq: Option<u8>,
+    pub effective_hw_volume_centi_db: i16,
+    pub manual_class_h_override: bool,
+    pub manual_eq_override: bool,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HwVolumeSettings {
+    pub hw_volume_centi_db: i16,
+    pub step_centi_db: u8,
+    pub remember_per_tier: bool,
+    pub intercept_consumer_volume: bool,
+    pub tier_volume_centi_db: [Option<i16>; IMPEDANCE_TIERS],
+}
+
+impl Default for HwVolumeSettings {
+    fn default() -> Self {
+        Self {
+            hw_volume_centi_db: 0,
+            step_centi_db: HW_VOLUME_STEP_CENTI_DB as u8,
+            remember_per_tier: true,
+            intercept_consumer_volume: false,
+            tier_volume_centi_db: [None; IMPEDANCE_TIERS],
+        }
+    }
+}
+
+impl HwVolumeSettings {
+    pub fn is_valid(&self) -> bool {
+        let ok_vol = |v: i16| (HW_VOLUME_MIN_CENTI_DB..=HW_VOLUME_MAX_CENTI_DB).contains(&v) && v % HW_VOLUME_STEP_CENTI_DB == 0;
+        ok_vol(self.hw_volume_centi_db)
+            && matches!(self.step_centi_db, 50 | 100 | 150 | 200)
+            && self.tier_volume_centi_db.iter().all(|v| v.is_none_or(ok_vol))
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DcPhaseMode {
+    #[default]
+    Off,
+    TypeALow,
+    TypeAStd,
+    TypeAHigh,
+    TypeBLow,
+    TypeBStd,
+    TypeBHigh,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VinylMode {
+    #[default]
+    Off,
+    Standard,
+    Warm,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OversamplingMode {
+    #[default]
+    Off,
+    X2Soft,
+    X4Soft,
+    X4Sharp,
+}
+
+impl OversamplingMode {
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub const fn factor(self) -> usize {
+        match self {
+            Self::Off => 1,
+            Self::X2Soft => 2,
+            Self::X4Soft | Self::X4Sharp => 4,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundEngineSettings {
+    pub dc_phase: DcPhaseMode,
+    pub vinyl: VinylMode,
+    pub vinyl_arm_resonance: bool,
+    pub dsee: bool,
+    pub oversampling: OversamplingMode,
+}
+
+impl Default for SoundEngineSettings {
+    fn default() -> Self {
+        Self {
+            dc_phase: DcPhaseMode::Off,
+            vinyl: VinylMode::Off,
+            vinyl_arm_resonance: true,
+            dsee: false,
+            oversampling: OversamplingMode::Off,
+        }
+    }
+}
+
+impl SoundEngineSettings {
+    pub const fn is_dsp_active(&self) -> bool {
+        !matches!(self.dc_phase, DcPhaseMode::Off) || !matches!(self.vinyl, VinylMode::Off) || self.dsee
+    }
+
+    pub const fn is_active(&self) -> bool {
+        self.is_dsp_active() || self.oversampling.is_active()
+    }
+
+    pub const fn is_valid(&self) -> bool {
+        true
+    }
 }

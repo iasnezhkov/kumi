@@ -390,6 +390,49 @@ fn main() {
     add::<GetEq>(&mut vectors, "eq_after", 0, Ok(Some(empty_eq)));
     add::<GetEq>(&mut vectors, "eq_bad_slot", EQ_SLOTS, Err(CaseError::InvalidArgument));
     let slot_locked = booted_image_size.is_some();
+    add::<GetJackSettings>(&mut vectors, "jack_default", (), defaults.jack_settings);
+    let jack_updated = JackSettings {
+        auto_impedance: true,
+        auto_gain: true,
+        auto_eq: false,
+        auto_pause_on_unplug: true,
+        tier_limit_centi_db: [-600, -300, -100],
+        ..defaults.jack_settings
+    };
+    add::<SetJackSettings>(&mut vectors, "jack_set", jack_updated, Ok(()));
+    add::<GetJackSettings>(&mut vectors, "jack_after", (), jack_updated);
+    add::<GetHwVolume>(&mut vectors, "hw_volume_default", (), defaults.hw_volume);
+    let hw_vol = HwVolumeSettings { hw_volume_centi_db: -1_250, step_centi_db: 50, ..defaults.hw_volume };
+    add::<SetHwVolume>(&mut vectors, "hw_volume_set", hw_vol, Ok(()));
+    add::<GetHwVolume>(&mut vectors, "hw_volume_after", (), hw_vol);
+    add::<GetSoundEngine>(&mut vectors, "sound_engine_default", (), defaults.sound_engine);
+    let engine = SoundEngineSettings {
+        dc_phase: DcPhaseMode::TypeAStd,
+        vinyl: VinylMode::Warm,
+        vinyl_arm_resonance: true,
+        dsee: true,
+        oversampling: OversamplingMode::X4Soft,
+    };
+    add::<SetSoundEngine>(&mut vectors, "sound_engine_set", engine, Ok(()));
+    add::<GetSoundEngine>(&mut vectors, "sound_engine_after", (), engine);
+    add::<GetHoldSettings>(&mut vectors, "hold_default", (), defaults.hold_settings);
+    add::<GetHoldStatus>(&mut vectors, "hold_status_default", (), HoldStatus { mode: HoldMode::Off, blocked_events: 0 });
+    let hold_cfg = HoldSettings { default_mode: HoldMode::FullLock, chord: HoldChord::AltEnter, chord_hold_ms: 1_200 };
+    if slot_locked {
+        add::<SetHoldSettings>(&mut vectors, "hold_settings_locked", hold_cfg, Err(CaseError::PresenceRequired));
+        add::<SetHoldMode>(&mut vectors, "hold_mode_locked", HoldMode::TransportOnly, Err(CaseError::PresenceRequired));
+    } else {
+        add::<SetHoldSettings>(&mut vectors, "hold_settings_set", hold_cfg, Ok(()));
+        add::<GetHoldSettings>(&mut vectors, "hold_settings_after", (), hold_cfg);
+        add::<SetHoldMode>(&mut vectors, "hold_mode_transport", HoldMode::TransportOnly, Ok(()));
+        add::<GetHoldStatus>(
+            &mut vectors,
+            "hold_status_transport",
+            (),
+            HoldStatus { mode: HoldMode::TransportOnly, blocked_events: 0 },
+        );
+        add::<SetHoldMode>(&mut vectors, "hold_mode_off", HoldMode::Off, Ok(()));
+    }
     add::<ResetSettings>(
         &mut vectors,
         "reset_audio",

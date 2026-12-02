@@ -19,6 +19,8 @@ import org.mindone.snapcase.ime.QuickLauncher
 import org.mindone.snapcase.ime.SpeedKeyBinding
 import org.mindone.snapcase.ime.TextSnippet
 import org.mindone.snapcase.kumi.CustomEqPreset
+import org.mindone.snapcase.kumi.CustomSoundPreset
+import org.mindone.snapcase.kumi.DirectRestoreState
 import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.BiquadDesigner
 import org.mindone.snapcase.protocol.EqSetting
@@ -46,6 +48,8 @@ data class AppSettings(
     val offerDismissed: String? = null,
     val pairingBannerDismissed: String? = null,
     val customEqPresets: List<CustomEqPreset> = emptyList(),
+    val customSoundPresets: List<CustomSoundPreset> = emptyList(),
+    val directRestore: DirectRestoreState? = null,
     val imeStripEnabled: Boolean = true,
     val imeAlwaysShowStrip: Boolean = true,
     val imeShowOnTypingOnly: Boolean = true,
@@ -101,6 +105,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             offerDismissed = prefs[OFFER_DISMISSED],
             pairingBannerDismissed = prefs[PAIRING_BANNER_DISMISSED],
             customEqPresets = CustomEqPreset.parseList(prefs[CUSTOM_EQ_PRESETS]),
+            customSoundPresets = CustomSoundPreset.parseList(prefs[CUSTOM_SOUND_PRESETS]),
+            directRestore = DirectRestoreState.parse(prefs[DIRECT_RESTORE]),
             imeStripEnabled = prefs[IME_STRIP_ENABLED] ?: true,
             imeAlwaysShowStrip = prefs[IME_ALWAYS_SHOW_STRIP] ?: true,
             imeShowOnTypingOnly = prefs[IME_SHOW_ON_TYPING_ONLY] ?: true,
@@ -232,6 +238,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         prefs[CUSTOM_EQ_PRESETS] = CustomEqPreset.serializeList(transform(CustomEqPreset.parseList(prefs[CUSTOM_EQ_PRESETS])))
     }
 
+    suspend fun updateCustomSoundPresets(transform: (List<CustomSoundPreset>) -> List<CustomSoundPreset>) = store.edit { prefs ->
+        prefs[CUSTOM_SOUND_PRESETS] = CustomSoundPreset.serializeList(transform(CustomSoundPreset.parseList(prefs[CUSTOM_SOUND_PRESETS])))
+    }
+
+    suspend fun setDirectRestore(value: DirectRestoreState?) = store.edit { prefs ->
+        if (value == null) prefs.remove(DIRECT_RESTORE) else prefs[DIRECT_RESTORE] = value.serialize()
+    }
+
     suspend fun setImeStripEnabled(value: Boolean) = store.edit { it[IME_STRIP_ENABLED] = value }
     suspend fun setImeAlwaysShowStrip(value: Boolean) = store.edit { it[IME_ALWAYS_SHOW_STRIP] = value }
     suspend fun setImeShowOnTypingOnly(value: Boolean) = store.edit { it[IME_SHOW_ON_TYPING_ONLY] = value }
@@ -320,6 +334,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val OFFER_DISMISSED = stringPreferencesKey("kumi_offer_dismissed")
         private val PAIRING_BANNER_DISMISSED = stringPreferencesKey("kumi_pairing_banner_dismissed")
         private val CUSTOM_EQ_PRESETS = stringPreferencesKey("kumi_custom_eq_presets")
+        private val CUSTOM_SOUND_PRESETS = stringPreferencesKey("kumi_custom_sound_presets")
+        private val DIRECT_RESTORE = stringPreferencesKey("kumi_direct_restore")
         private val IME_STRIP_ENABLED = booleanPreferencesKey("ime_strip_enabled")
         private val IME_ALWAYS_SHOW_STRIP = booleanPreferencesKey("ime_always_show_strip")
         private val IME_SHOW_ON_TYPING_ONLY = booleanPreferencesKey("ime_show_on_typing_only")

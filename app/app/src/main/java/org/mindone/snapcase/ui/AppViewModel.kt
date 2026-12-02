@@ -100,6 +100,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         hostKey = hostKeyStore,
         hostLabel = Build.MODEL.ifBlank { "MindOne" },
         onSerialRotated = prefs::retagStockBackupSerial,
+        onDirectRestoreChanged = prefs::setDirectRestore,
     )
 
     val catalog = ReleaseCatalog(
@@ -168,6 +169,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            prefs.rawSettings.map { it.directRestore }.distinctUntilChanged().collect {
+                kumi.seedDirectRestore(it)
             }
         }
         viewModelScope.launch {

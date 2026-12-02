@@ -20,6 +20,54 @@ pub enum CaseHotkey {
     ToggleLineOut,
     ToggleLoudness,
     ToggleCapsWord,
+    HwVolumeUp,
+    HwVolumeDown,
+    CycleHold,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HoldMode {
+    #[default]
+    Off,
+    TransportOnly,
+    FullLock,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HoldChord {
+    #[default]
+    AltEnter,
+    AltBackspace,
+    ShiftEnter,
+    Disabled,
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldSettings {
+    pub default_mode: HoldMode,
+    pub chord: HoldChord,
+    pub chord_hold_ms: u16,
+}
+
+impl Default for HoldSettings {
+    fn default() -> Self {
+        Self { default_mode: HoldMode::TransportOnly, chord: HoldChord::AltEnter, chord_hold_ms: 1_000 }
+    }
+}
+
+impl HoldSettings {
+    pub const MIN_CHORD_MS: u16 = 600;
+    pub const MAX_CHORD_MS: u16 = 3_000;
+
+    pub fn is_valid(&self) -> bool {
+        !matches!(self.default_mode, HoldMode::Off) && (Self::MIN_CHORD_MS..=Self::MAX_CHORD_MS).contains(&self.chord_hold_ms)
+    }
+}
+
+#[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HoldStatus {
+    pub mode: HoldMode,
+    pub blocked_events: u32,
 }
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq)]

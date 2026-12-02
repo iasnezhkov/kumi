@@ -94,6 +94,27 @@ class ContractTest {
         val mediaGestures = MediaGestures.from(fixture.getJSONObject("media_gestures"))
         assertTrue(mediaGestures.valid && mediaGestures.enabled && mediaGestures.doubleSpaceUsage == 205)
         assertTrue(same(mediaGestures.toJson(), fixture.getJSONObject("media_gestures")))
+        val jackSettings = JackSettings.from(fixture.getJSONObject("jack_settings"))
+        assertTrue(jackSettings.valid && jackSettings.autoImpedance && jackSettings.autoPauseOnUnplug)
+        assertTrue(same(jackSettings.toJson(), fixture.getJSONObject("jack_settings")))
+        val jackAuto = JackAutoStatus.from(fixture.getJSONObject("jack_auto_status"))
+        assertEquals(ImpedanceTier.Low, jackAuto.tier)
+        assertEquals(ClassHMode.LowPowerLv, jackAuto.effectiveClassH)
+        assertEquals(-600, jackAuto.effectiveLimitCentiDb)
+        val hwVol = HwVolumeSettings.from(fixture.getJSONObject("hw_volume_settings"))
+        assertTrue(hwVol.valid && hwVol.rememberPerTier && hwVol.stepCentiDb == 50)
+        assertTrue(same(hwVol.toJson(), fixture.getJSONObject("hw_volume_settings")))
+        val engine = SoundEngineSettings.from(fixture.getJSONObject("sound_engine_settings"))
+        assertEquals(DcPhaseMode.TypeAStd, engine.dcPhase)
+        assertEquals(VinylMode.Standard, engine.vinyl)
+        assertEquals(OversamplingMode.X4Soft, engine.oversampling)
+        assertTrue(same(engine.toJson(), fixture.getJSONObject("sound_engine_settings")))
+        val holdSettings = HoldSettings.from(fixture.getJSONObject("hold_settings"))
+        assertTrue(holdSettings.valid && holdSettings.chord == HoldChord.AltEnter)
+        assertTrue(same(holdSettings.toJson(), fixture.getJSONObject("hold_settings")))
+        val holdStatus = HoldStatus.from(fixture.getJSONObject("hold_status"))
+        assertEquals(HoldMode.TransportOnly, holdStatus.mode)
+        assertEquals(4L, holdStatus.blockedEvents)
         val telemetry = SystemTelemetry.from(Replies.caseResult(fixture.getJSONObject("system_telemetry")) as JSONObject)
         assertEquals(90, telemetry.cpuMhz)
         assertTrue(telemetry.dcdcActive)
@@ -177,6 +198,22 @@ class ContractTest {
         assertTrue(same(bridge.last("audio/eq/tone/set"), fixture.get("tone_eq")))
         client.setMediaGestures(MediaGestures.from(fixture.getJSONObject("media_gestures")))
         assertTrue(same(bridge.last("keys/media/set"), fixture.get("media_gestures")))
+        client.setJackSettings(JackSettings.from(fixture.getJSONObject("jack_settings")))
+        assertTrue(same(bridge.last("audio/jack/set"), fixture.get("jack_settings")))
+        client.setHwVolume(HwVolumeSettings.from(fixture.getJSONObject("hw_volume_settings")))
+        assertTrue(same(bridge.last("audio/volume/set"), fixture.get("hw_volume_settings")))
+        client.setSoundEngine(SoundEngineSettings.from(fixture.getJSONObject("sound_engine_settings")))
+        assertTrue(same(bridge.last("audio/engine/set"), fixture.get("sound_engine_settings")))
+        client.setHoldSettings(HoldSettings.from(fixture.getJSONObject("hold_settings")))
+        assertTrue(same(bridge.last("keys/hold/set"), fixture.get("hold_settings")))
+        client.setHoldMode(HoldMode.FullLock)
+        assertEquals(HoldMode.FullLock.name, bridge.last("keys/hold/mode"))
+        assertTrue(client.jackSettings().autoImpedance)
+        assertEquals(ImpedanceTier.Low, client.jackAutoStatus().tier)
+        assertTrue(client.hwVolume().rememberPerTier)
+        assertEquals(DcPhaseMode.TypeAStd, client.soundEngine().dcPhase)
+        assertEquals(HoldChord.AltEnter, client.holdSettings().chord)
+        assertEquals(HoldMode.TransportOnly, client.holdStatus().mode)
         assertTrue(client.audioSpectrum().active)
         assertTrue(client.dspExtras().autoLevel)
         assertTrue(client.eqBase().enabled)
@@ -498,6 +535,12 @@ class ContractTest {
                 "audio/eq/base/get" -> """{"ok":${fixture.getJSONObject("eq_base")}}"""
                 "audio/eq/tone/get" -> """{"ok":${fixture.getJSONObject("tone_eq")}}"""
                 "keys/media/get" -> """{"ok":${fixture.getJSONObject("media_gestures")}}"""
+                "audio/jack/get" -> """{"ok":${fixture.getJSONObject("jack_settings")}}"""
+                "audio/jack/status" -> """{"ok":${fixture.getJSONObject("jack_auto_status")}}"""
+                "audio/volume/get" -> """{"ok":${fixture.getJSONObject("hw_volume_settings")}}"""
+                "audio/engine/get" -> """{"ok":${fixture.getJSONObject("sound_engine_settings")}}"""
+                "keys/hold/get" -> """{"ok":${fixture.getJSONObject("hold_settings")}}"""
+                "keys/hold/status" -> """{"ok":${fixture.getJSONObject("hold_status")}}"""
                 "system/presence" -> """{"ok":${fixture.getJSONObject("presence_status")}}"""
                 "auth/status" -> """{"ok":${fixture.getJSONObject("auth_status")}}"""
                 "auth/pair" -> """{"ok":${fixture.getJSONObject("slot_index_result")}}"""
@@ -530,6 +573,12 @@ class ContractTest {
             "crossfeed_modes" to names(CrossfeedMode.entries),
             "case_hotkeys" to names(CaseHotkey.entries),
             "mouse_actions" to names(MouseAction.entries),
+            "impedance_tiers" to names(ImpedanceTier.entries),
+            "dc_phase_modes" to names(DcPhaseMode.entries),
+            "vinyl_modes" to names(VinylMode.entries),
+            "oversampling_modes" to names(OversamplingMode.entries),
+            "hold_modes" to names(HoldMode.entries),
+            "hold_chords" to names(HoldChord.entries),
         )
 
         val CHECKED_LISTS = setOf("dac_filters", "reboot_targets", "settings_scopes", "endpoints", "capability_names", "event_names", "topic_paths")

@@ -41,7 +41,7 @@ const SAVED_MCACHE: usize = 19;
 const REPORT_LEN: usize = 64;
 const PANIC_TEXT: usize = 54;
 
-static mut ENTRY_SNAPSHOT: [u8; AREA_SIZE] = [0; AREA_SIZE];
+static mut ENTRY_SNAPSHOT: u32 = 0;
 
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".rodata.kumi_key")]
@@ -421,12 +421,11 @@ fn finish(outcome: Outcome, report: &Report, flash_head: Option<u32>) -> (Outcom
 fn snapshot_entry() {
     let mut current = [0u8; AREA_SIZE];
     read_area(DIAG_RECORD_ADDRESS, &mut current);
-    unsafe { (&raw mut ENTRY_SNAPSHOT).write(current) };
+    unsafe { (&raw mut ENTRY_SNAPSHOT).write(crc32(&current)) };
 }
 
 fn entry_untouched(current: &[u8; AREA_SIZE]) -> bool {
-    let snapshot = unsafe { (&raw const ENTRY_SNAPSHOT).read() };
-    current[..] == snapshot[..]
+    crc32(current) == unsafe { (&raw const ENTRY_SNAPSHOT).read() }
 }
 
 fn dry_run() -> (Outcome, u8) {

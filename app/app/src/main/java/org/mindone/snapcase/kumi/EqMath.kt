@@ -118,6 +118,7 @@ object FastEqCurve {
             BandKind.HighShelf -> {
                 gRaw = warped * sqrt(a); kRaw = 1.0 / q; m0Raw = a * a; m1Raw = (1.0 - a) * a / q; m2Raw = 1.0 - a * a
             }
+            BandKind.AllPass -> return null
         }
         val g = gRaw.toFloat().toDouble()
         val k = kRaw.toFloat().toDouble()

@@ -87,6 +87,7 @@ fun CompactPageTabs(
         modifier = modifier.fillMaxWidth().height(36.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             Modifier.padding(3.dp).fillMaxWidth(),
@@ -99,6 +100,7 @@ fun CompactPageTabs(
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                     contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     shape = CircleShape,
+                    border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)) else null,
                     modifier = Modifier.weight(1f).height(30.dp).clip(CircleShape).clickable { onSelect(index) },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -208,7 +210,7 @@ fun TonalTile(
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             1.dp,
-            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant,
+            if (active) MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant,
         ),
         colors = CardDefaults.cardColors(containerColor = container, contentColor = contentColor),
     ) {
@@ -229,11 +231,19 @@ fun StatusPill(
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier,
 ) {
+    val border = when (containerColor) {
+        MaterialTheme.colorScheme.primary -> null
+        MaterialTheme.colorScheme.primaryContainer -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        MaterialTheme.colorScheme.secondaryContainer -> BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+        MaterialTheme.colorScheme.tertiaryContainer -> BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
+        MaterialTheme.colorScheme.errorContainer -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
     Surface(
         color = containerColor,
         contentColor = contentColor,
         shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = border,
         modifier = modifier,
     ) {
         Text(
@@ -353,6 +363,7 @@ fun DismissibleErrorBanner(
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(

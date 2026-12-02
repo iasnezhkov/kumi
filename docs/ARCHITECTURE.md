@@ -41,15 +41,12 @@ chip-independent crates serve any firmware, and the product layer is a complete 
 | `kumi-service` | request dispatcher: routes a decoded endpoint key to `kumi-control` or a firmware `Provider`, with postcard | done |
 | `kumi-install` | boot ROM model, ELF reader, stage0 and image packer with signing (`kumi-pack`), install plans from the live head that require gate evidence, restore plans, executor | done |
 | `kumi-buxx` | boot ROM service protocol with guarded flash writes, boot ROM model | done |
-| `kumi-audio` | M4 audio: audio PLL calibration and family switch, PCM profiles, CS43198 programs as data with a one-transaction-per-poll runner, I2C0 controller, I2S/DMA driver, PCM flow and feedback, UAC2 descriptors and class requests; register drivers over a `Registers` trait, no atomics ([Audio](AUDIO.md)) | host-tested; hardware bring-up pending (M4) |
-| `spv5048-pac`, `spv5048-hal` | registers from an SVD, drivers, MUSB driver for `embassy-usb` | planned (M1–M2) |
-| `usb-uac2` | USB Audio Class 2.0 for `embassy-usb`, which ships only UAC1 | planned (M4) |
-| `kumi-stage0` (`firmware/stage0`) | stage0 binary: stock entry path, flash identity check, journal-only writes plus its one disarm, dry-run, verify and G2b entries | emulator execution matches the captured G2 RAM dry-run report; the G2b session runs in the emulator; flash boot acceptance pending (G2b on hardware, G4) |
-| `kumi-fw` (`firmware/runtime`) | development application: Embassy MUSB High Speed (a Full Speed build switch), HID, vendor RPC, UART relay, remapping and layers, developer mode (`dev/fault`, `dev/flash/test`, peek, poke, I2C, UART mirror), the M4 audio bench | runs on the case from RAM (05.11); flash boot pending |
-| `kumi-client` | the SDK ([SDK](SDK.md)): typed calls and errors over a frame transport, events without a request, A/B update upload, the adb bridge link, an in-process virtual case served by the firmware's dispatcher | done |
-| `kumi-jni` | the Android app's bridge: boot ROM install, backup and restore plans (typed in `installer`, JSON in `api`), client calls, EQ response and auto preamp from `kumi-dsp`, a simulator running the real stage0 and runtime storage | done |
-| `kumi-cli` (`kumi`) | command line client for the host emulator (`tools/emulator_server.py`) and, over adb and the phone helper, the real case | done for both; a computer USB transport is planned (M2) |
-| UniFFI bindings | Kotlin/Swift/Python bindings on `kumi-client` | planned |
+| `kumi-audio` | UAC2/CS43198 audio: PLL calibration, PCM/DoP/Native-DSD profiles, CS43198 programs (400 kHz Soft-Ramp, Class-H, HPLOAD), I2C0, I2S/DMA, flow/feedback, UAC2 descriptors and class requests over `Registers` and `I2cBus` traits ([Audio](AUDIO.md)) | hardware- and host-tested (v1.3.0 HPLOAD/Sound Engine emulator-verified, live pass pending) |
+| `kumi-stage0` (`firmware/stage0`) | stage0 binary: 360 MHz DC-DC + 90 MHz Quad-SPI XIP load, Ed25519 A/B slots, `min_generation` anti-rollback, crash-only recovery escalation, `BootState` handoff | hardware- and emulator-verified |
+| `kumi-fw` (`firmware/runtime`) | main firmware: Embassy MUSB High Speed, HID + QMK + HOLD, vendor `postcard-rpc` (OPSP-1), UAC2 + Sound Engine DSP, UART relay, DVFS + WFI, double-buffered settings v9 | hardware- and emulator-verified (v1.3.0 features awaiting live hardware pass) |
+| `kumi-client` | the SDK ([SDK](SDK.md)): typed calls and errors over a frame transport, direct `libusb`, adb bridge, events, A/B update upload, in-process virtual case | done |
+| `kumi-jni` | the Android app's bridge: boot ROM install, backup and restore plans (typed in `installer`, JSON in `api`), client calls, EQ response and auto preamp from `kumi-dsp`, simulated case | done |
+| `kumi-cli` (`kumi`) | command line client for direct desktop USB (`--usb`), Android `adb`, and the host emulator (`tools/emulator_server.py`), plus AutoEQ, `doctor`, and shell completions | done |
 
 ## Settings
 

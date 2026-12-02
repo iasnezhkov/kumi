@@ -142,6 +142,8 @@ struct Firmware {
     entropy_pool: [u8; 32],
     entropy_counter: u32,
     serial_salt: u64,
+    hold_mode: HoldMode,
+    hold_blocked: u32,
 }
 
 impl Provider for Firmware {
@@ -372,6 +374,69 @@ impl Provider for Firmware {
         Ok(())
     }
 
+    fn jack_auto_status(&mut self, controls: &Controls) -> JackAutoStatus {
+        let jack = controls.jack_settings();
+        let report = ImpedanceReport {
+            left_ohms: Some(32),
+            right_ohms: Some(32),
+            left_ac_ohms: Some(36),
+            right_ac_ohms: Some(36),
+            left_status: 0x0d,
+            right_status: 0x0d,
+            hp_status: 0x02,
+            load_stat: 0x00,
+        };
+        let tier = if !jack.auto_impedance {
+            ImpedanceTier::Unknown
+        } else if 32 <= jack.low_max_ohms {
+            ImpedanceTier::Low
+        } else if 32 >= jack.high_min_ohms {
+            ImpedanceTier::High
+        } else {
+            ImpedanceTier::Mid
+        };
+        let effective_class_h = if controls.dac_extras().line_out {
+            ClassHMode::FixedHv
+        } else if jack.auto_impedance && jack.auto_gain {
+            match tier {
+                ImpedanceTier::Low => ClassHMode::LowPowerLv,
+                ImpedanceTier::Mid => ClassHMode::AdaptiveHv,
+                ImpedanceTier::High => ClassHMode::FixedHv,
+                ImpedanceTier::Unknown => controls.dac_extras().class_h,
+            }
+        } else {
+            controls.dac_extras().class_h
+        };
+        let tier_limit = tier
+            .index()
+            .map(|i| jack.tier_limit_centi_db[i])
+            .unwrap_or_else(|| jack.tier_limit_centi_db.into_iter().min().unwrap_or(0));
+        let effective_limit_centi_db = if controls.dac_extras().line_out || !jack.auto_impedance {
+            controls.output().volume_limit_centi_db
+        } else {
+            controls.output().volume_limit_centi_db.min(tier_limit)
+        };
+        JackAutoStatus {
+            last_impedance: if jack.auto_impedance { Some(report) } else { None },
+            tier,
+            effective_class_h,
+            effective_limit_centi_db,
+            effective_eq: controls.active_eq(),
+            effective_hw_volume_centi_db: controls.hw_volume().hw_volume_centi_db.min(effective_limit_centi_db),
+            manual_class_h_override: false,
+            manual_eq_override: false,
+        }
+    }
+
+    fn hold_status(&mut self) -> HoldStatus {
+        HoldStatus { mode: self.hold_mode, blocked_events: self.hold_blocked }
+    }
+
+    fn set_hold_mode(&mut self, mode: HoldMode) -> Ack {
+        self.hold_mode = mode;
+        Ok(())
+    }
+
     fn subscribe(&mut self, events: EventMask) -> EventsResult {
         self.events = events & (EventMask::KEYS | EventMask::LOG);
         self.pending_log = self.events.contains(EventMask::LOG);
@@ -481,6 +546,8 @@ impl Sim {
             entropy_pool: [0u8; 32],
             entropy_counter: 0,
             serial_salt,
+            hold_mode: HoldMode::Off,
+            hold_blocked: 0,
         };
         self.running = Some(Box::new(Running { controls: Controls::new(settings), firmware }));
         self.mode = Mode::Kumi;

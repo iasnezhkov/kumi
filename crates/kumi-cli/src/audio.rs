@@ -15,9 +15,10 @@ use kumi_icd::{
     AUDIO_MONITOR_FRAME, AUDIO_MONITOR_LOST_PACKETS, AUDIO_MONITOR_OVERRUNS, AUDIO_MONITOR_PACKETS, AUDIO_MONITOR_PAUSES,
     AUDIO_MONITOR_POLLS, AUDIO_MONITOR_PROBE_RATE, AUDIO_MONITOR_QUEUED, AUDIO_MONITOR_UNDERRUNS, AUDIO_MONITOR_WORDS,
     AUDIO_MONITOR_WRAPS, AudioBench, AudioBenchRequest, AudioBenchState, AudioChannel, AudioStart, AudioStream, CaseError,
-    ClassHMode, CrossfeedMode, DacExtras, DacFilter, DevAudio, DevI2c, DevPeek, DevPoke, DevUnlock, DevUnlockRequest, DspExtras,
-    DspSettings, EQ_MAX_BANDS, EQ_SLOTS, EqBand, EqProfile, EqSlotUpdate, FilterKind, I2cRequest, MicSettings, OutputSettings,
-    PeekRequest, PokeRequest, TestToneRequest, ToneEqSettings,
+    ClassHMode, CrossfeedMode, DacExtras, DacFilter, DcPhaseMode, DevAudio, DevI2c, DevPeek, DevPoke, DevUnlock,
+    DevUnlockRequest, DspExtras, DspSettings, EQ_MAX_BANDS, EQ_SLOTS, EqBand, EqProfile, EqSlotUpdate, FilterKind,
+    HW_VOLUME_MAX_CENTI_DB, HW_VOLUME_MIN_CENTI_DB, HwVolumeSettings, I2cRequest, JackSettings, MicSettings, OutputSettings,
+    OversamplingMode, PeekRequest, PokeRequest, SoundEngineSettings, TestToneRequest, ToneEqSettings, VinylMode,
 };
 use serde_json::{Value, json};
 
@@ -973,7 +974,7 @@ pub fn dac_extras(client: &mut Connection, args: &[String]) -> Result<Value, Fai
 }
 
 pub fn parse_eq_band(text: &str) -> Result<EqBand, Failure> {
-    let shape = "band must be KIND:FREQ_HZ:Q:GAIN_DB (KIND: peak|lowshelf|highshelf|lowpass|highpass)";
+    let shape = "band must be KIND:FREQ_HZ:Q:GAIN_DB (KIND: peak|lowshelf|highshelf|lowpass|highpass|allpass)";
     let parts: Vec<&str> = text.split(':').collect();
     if parts.len() != 4 {
         return Err(usage(shape));
@@ -984,6 +985,7 @@ pub fn parse_eq_band(text: &str) -> Result<EqBand, Failure> {
         "highshelf" => FilterKind::HighShelf,
         "lowpass" => FilterKind::LowPass,
         "highpass" => FilterKind::HighPass,
+        "allpass" => FilterKind::AllPass,
         _ => return Err(usage(shape)),
     };
     let frequency_hz = parts[1].parse::<u32>().map_err(|_| usage(shape))?;
@@ -1192,6 +1194,181 @@ pub fn mic(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
     }
 }
 
+fn parse_optional_slot(text: &str) -> Result<Option<u8>, Failure> {
+    if text == "off" || text == "none" {
+        return Ok(None);
+    }
+    Ok(Some(parse_eq_slot(text)?))
+}
+
+fn parse_u16_range(text: &str, min: u16, max: u16, label: &str) -> Result<u16, Failure> {
+    let value: u16 = text.parse().map_err(|_| usage(&format!("invalid {label}: {text}")))?;
+    if !(min..=max).contains(&value) {
+        return Err(usage(&format!("{label} must be between {min} and {max}")));
+    }
+    Ok(value)
+}
+
+fn parse_jack_update(mut next: JackSettings, args: &[String]) -> Result<JackSettings, Failure> {
+    let shape = "jack set [--auto-impedance on|off] [--auto-gain on|off] [--auto-eq on|off] [--auto-pause on|off] [--low-max OHMS] [--high-min OHMS] [--low-limit DB] [--mid-limit DB] [--high-limit DB] [--low-eq SLOT|off] [--mid-eq SLOT|off] [--high-eq SLOT|off]";
+    if args.is_empty() {
+        return Err(usage(shape));
+    }
+    let mut i = 0;
+    while i < args.len() {
+        let Some(value) = args.get(i + 1) else { return Err(usage(shape)) };
+        match args[i].as_str() {
+            "--auto-impedance" => next.auto_impedance = parse_bool(value, "--auto-impedance")?,
+            "--auto-gain" => next.auto_gain = parse_bool(value, "--auto-gain")?,
+            "--auto-eq" => next.auto_eq = parse_bool(value, "--auto-eq")?,
+            "--auto-pause" => next.auto_pause_on_unplug = parse_bool(value, "--auto-pause")?,
+            "--low-max" => next.low_max_ohms = parse_u16_range(value, 8, 100, "low-max")?,
+            "--high-min" => next.high_min_ohms = parse_u16_range(value, 9, 600, "high-min")?,
+            "--low-limit" => next.tier_limit_centi_db[0] = parse_centi_db(value, -6_000, 0, "low-limit")?,
+            "--mid-limit" => next.tier_limit_centi_db[1] = parse_centi_db(value, -6_000, 0, "mid-limit")?,
+            "--high-limit" => next.tier_limit_centi_db[2] = parse_centi_db(value, -6_000, 0, "high-limit")?,
+            "--low-eq" => next.tier_eq_slots[0] = parse_optional_slot(value)?,
+            "--mid-eq" => next.tier_eq_slots[1] = parse_optional_slot(value)?,
+            "--high-eq" => next.tier_eq_slots[2] = parse_optional_slot(value)?,
+            _ => return Err(usage(shape)),
+        }
+        i += 2;
+    }
+    if !next.is_valid() {
+        return Err(usage("jack settings out of valid range (low-max must be < high-min)"));
+    }
+    Ok(next)
+}
+
+pub fn jack(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    match args.first().map(String::as_str) {
+        None => {
+            let settings = client.jack_settings().map_err(|e| case_failure("audio/jack/get", e))?;
+            let status = client.jack_auto_status().map_err(|e| case_failure("audio/jack/status", e))?;
+            Ok(json!({ "settings": settings, "status": status }))
+        }
+        Some("set") => {
+            let current = client.jack_settings().map_err(|e| case_failure("audio/jack/get", e))?;
+            let next = parse_jack_update(current, &args[1..])?;
+            client.set_jack_settings(next).map_err(|e| case_failure("audio/jack/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage("jack [set ...]")),
+    }
+}
+
+fn parse_volume_update(mut next: HwVolumeSettings, args: &[String]) -> Result<HwVolumeSettings, Failure> {
+    let shape = "volume set [--db DB] [--step DB] [--per-tier on|off] [--intercept on|off]";
+    if args.is_empty() {
+        return Err(usage(shape));
+    }
+    let mut i = 0;
+    while i < args.len() {
+        let Some(value) = args.get(i + 1) else { return Err(usage(shape)) };
+        match args[i].as_str() {
+            "--db" => {
+                next.hw_volume_centi_db = parse_centi_db(value, HW_VOLUME_MIN_CENTI_DB, HW_VOLUME_MAX_CENTI_DB, "volume")?;
+            }
+            "--step" => {
+                let step = parse_centi_db(value, 50, 200, "step")?;
+                if step % 50 != 0 {
+                    return Err(usage("step must be a multiple of 0.5 dB (0.5..2.0 dB)"));
+                }
+                next.step_centi_db = step as u8;
+            }
+            "--per-tier" => next.remember_per_tier = parse_bool(value, "--per-tier")?,
+            "--intercept" => next.intercept_consumer_volume = parse_bool(value, "--intercept")?,
+            _ => return Err(usage(shape)),
+        }
+        i += 2;
+    }
+    if !next.is_valid() {
+        return Err(usage("volume settings out of valid range (-60..0 dB, 0.5 dB step)"));
+    }
+    Ok(next)
+}
+
+pub fn volume(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    match args.first().map(String::as_str) {
+        None => {
+            let settings = client.hw_volume().map_err(|e| case_failure("audio/volume/get", e))?;
+            let status = client.jack_auto_status().map_err(|e| case_failure("audio/jack/status", e))?;
+            Ok(json!({
+                "settings": settings,
+                "effective_db": f64::from(status.effective_hw_volume_centi_db) / 100.0,
+                "effective_limit_db": f64::from(status.effective_limit_centi_db) / 100.0,
+            }))
+        }
+        Some("set") => {
+            let current = client.hw_volume().map_err(|e| case_failure("audio/volume/get", e))?;
+            let next = parse_volume_update(current, &args[1..])?;
+            client.set_hw_volume(next).map_err(|e| case_failure("audio/volume/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage("volume [set --db DB --step DB --per-tier on|off --intercept on|off]")),
+    }
+}
+
+fn parse_engine_update(mut next: SoundEngineSettings, args: &[String]) -> Result<SoundEngineSettings, Failure> {
+    let shape = "engine set [--dc-phase off|a-low|a-std|a-high|b-low|b-std|b-high] [--vinyl off|std|warm] [--arm-resonance on|off] [--dsee on|off] [--oversampling off|2x-soft|4x-soft|4x-sharp]";
+    if args.is_empty() {
+        return Err(usage(shape));
+    }
+    let mut i = 0;
+    while i < args.len() {
+        let Some(value) = args.get(i + 1) else { return Err(usage(shape)) };
+        match args[i].as_str() {
+            "--dc-phase" => {
+                next.dc_phase = match value.as_str() {
+                    "off" => DcPhaseMode::Off,
+                    "a-low" => DcPhaseMode::TypeALow,
+                    "a-std" => DcPhaseMode::TypeAStd,
+                    "a-high" => DcPhaseMode::TypeAHigh,
+                    "b-low" => DcPhaseMode::TypeBLow,
+                    "b-std" => DcPhaseMode::TypeBStd,
+                    "b-high" => DcPhaseMode::TypeBHigh,
+                    _ => return Err(usage(shape)),
+                };
+            }
+            "--vinyl" => {
+                next.vinyl = match value.as_str() {
+                    "off" => VinylMode::Off,
+                    "std" | "standard" => VinylMode::Standard,
+                    "warm" => VinylMode::Warm,
+                    _ => return Err(usage(shape)),
+                };
+            }
+            "--arm-resonance" => next.vinyl_arm_resonance = parse_bool(value, "--arm-resonance")?,
+            "--dsee" => next.dsee = parse_bool(value, "--dsee")?,
+            "--oversampling" => {
+                next.oversampling = match value.as_str() {
+                    "off" => OversamplingMode::Off,
+                    "2x-soft" => OversamplingMode::X2Soft,
+                    "4x-soft" => OversamplingMode::X4Soft,
+                    "4x-sharp" => OversamplingMode::X4Sharp,
+                    _ => return Err(usage(shape)),
+                };
+            }
+            _ => return Err(usage(shape)),
+        }
+        i += 2;
+    }
+    Ok(next)
+}
+
+pub fn engine(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    match args.first().map(String::as_str) {
+        None => Ok(json!(client.sound_engine().map_err(|e| case_failure("audio/engine/get", e))?)),
+        Some("set") => {
+            let current = client.sound_engine().map_err(|e| case_failure("audio/engine/get", e))?;
+            let next = parse_engine_update(current, &args[1..])?;
+            client.set_sound_engine(next).map_err(|e| case_failure("audio/engine/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage("engine [set ...]")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1320,5 +1497,29 @@ mod tests {
         for bad in ["", "--auto-level maybe", "--target-lufs -5", "--subsonic 5", "--mono-bass 250", "--auto-level"] {
             assert_eq!(parse_dsp_extras_update(DspExtras::default(), &words(bad)).unwrap_err().code, 2, "{bad}");
         }
+        let jack = parse_jack_update(
+            JackSettings::default(),
+            &words("--auto-impedance on --auto-gain on --auto-eq on --auto-pause on --low-max 40 --high-min 160 --low-limit -9 --low-eq 1 --mid-eq off"),
+        )
+        .unwrap();
+        assert!(jack.auto_impedance && jack.auto_gain && jack.auto_eq && jack.auto_pause_on_unplug);
+        assert_eq!((jack.low_max_ohms, jack.high_min_ohms, jack.tier_limit_centi_db[0]), (40, 160, -900));
+        assert_eq!((jack.tier_eq_slots[0], jack.tier_eq_slots[1]), (Some(1), None));
+        let vol = parse_volume_update(HwVolumeSettings::default(), &words("--db -12.5 --step 1.0 --per-tier on --intercept on"))
+            .unwrap();
+        assert_eq!(
+            (vol.hw_volume_centi_db, vol.step_centi_db, vol.remember_per_tier, vol.intercept_consumer_volume),
+            (-1_250, 100, true, true)
+        );
+        assert_eq!(parse_volume_update(HwVolumeSettings::default(), &words("--step 0.25")).unwrap_err().code, 2);
+        let eng = parse_engine_update(
+            SoundEngineSettings::default(),
+            &words("--dc-phase a-std --vinyl warm --arm-resonance off --dsee on --oversampling 4x-sharp"),
+        )
+        .unwrap();
+        assert_eq!(
+            (eng.dc_phase, eng.vinyl, eng.vinyl_arm_resonance, eng.dsee, eng.oversampling),
+            (DcPhaseMode::TypeAStd, VinylMode::Warm, false, true, OversamplingMode::X4Sharp)
+        );
     }
 }

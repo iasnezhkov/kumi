@@ -32,6 +32,10 @@ data class KumiState(
     val dsp: DspSettings? = null,
     val dspExtras: DspExtras? = null,
     val dacExtras: DacExtras? = null,
+    val jackSettings: JackSettings? = null,
+    val jackAutoStatus: JackAutoStatus? = null,
+    val hwVolume: HwVolumeSettings? = null,
+    val soundEngine: SoundEngineSettings? = null,
     val meters: AudioMeters? = null,
     val eqBase: EqBaseSettings? = null,
     val toneEq: ToneEqSettings? = null,
@@ -43,6 +47,8 @@ data class KumiState(
     val keymap: List<KeymapEntry> = emptyList(),
     val keyConfig: KeyConfig? = null,
     val mediaGestures: MediaGestures? = null,
+    val holdSettings: HoldSettings? = null,
+    val holdStatus: HoldStatus? = null,
     val macros: List<MacroProgram?> = List(KumiLimits.MACRO_SLOTS) { null },
     val combos: List<KeyCombo?> = List(KumiLimits.COMBO_SLOTS) { null },
     val keyboard: KeyboardStatus? = null,
@@ -63,6 +69,7 @@ data class KumiState(
     val unlockedUntil: Long = 0,
     val peek: WordBlock? = null,
     val developer: DeveloperResult? = null,
+    val directRestore: DirectRestoreState? = null,
 ) {
     val ramOnly: Boolean
         get() = device?.capabilities?.let { !it.firmwareUpdate && !it.persistentSettings } == true && slots?.booted == null
@@ -88,6 +95,7 @@ class KumiSession(
     private val hostKey: HostKeyProvider? = null,
     private val hostLabel: String = DEFAULT_HOST_LABEL,
     private val onSerialRotated: suspend (String, String) -> Unit = { _, _ -> },
+    private val onDirectRestoreChanged: (DirectRestoreState?) -> Unit = {},
 ) : KumiAccess {
     private val _kind = MutableStateFlow(CaseKind.NONE)
     val kind: StateFlow<CaseKind> = _kind.asStateFlow()
@@ -429,6 +437,7 @@ class KumiSession(
                         log = it.log,
                         permissionDenied = it.permissionDenied,
                         error = it.error.takeIf { _ -> it.permissionDenied },
+                        directRestore = it.directRestore,
                     )
                 }
             }
@@ -501,6 +510,10 @@ class KumiSession(
             val dsp = if (readAudio) runCatching { c.dsp() }.getOrNull() else null
             val dspExtras = if (readAudio) runCatching { c.dspExtras() }.getOrNull() else null
             val dacExtras = if (readAudio) runCatching { c.dacExtras() }.getOrNull() else null
+            val jackSettings = if (readAudio) runCatching { c.jackSettings() }.getOrNull() else null
+            val jackAutoStatus = if (readAudio) runCatching { c.jackAutoStatus() }.getOrNull() else null
+            val hwVolume = if (readAudio) runCatching { c.hwVolume() }.getOrNull() else null
+            val soundEngine = if (readAudio) runCatching { c.soundEngine() }.getOrNull() else null
             val mic = if (caps.audioIn) runCatching { c.mic() }.getOrNull() else null
             val eq = if (readEq) (0 until EqProfile.SLOTS).map { runCatching { c.eq(it) }.getOrNull() } else List(EqProfile.SLOTS) { null }
             val eqBase = if (readEq) runCatching { c.eqBase() }.getOrNull() else null
@@ -508,6 +521,8 @@ class KumiSession(
             val keymap = if (caps.keymap) (0 until KeymapEntry.LAYERS).flatMap { runCatching { c.keymap(it) }.getOrDefault(emptyList()) } else emptyList()
             val keyConfig = if (caps.keymap) runCatching { c.keyConfig() }.getOrNull() else null
             val mediaGestures = if (caps.keymap) runCatching { c.mediaGestures() }.getOrNull() else null
+            val holdSettings = if (caps.keymap) runCatching { c.holdSettings() }.getOrNull() else null
+            val holdStatus = if (caps.keymap) runCatching { c.holdStatus() }.getOrNull() else null
             val macros = if (caps.keymap) (0 until KumiLimits.MACRO_SLOTS).map { runCatching { c.macroSlot(it) }.getOrNull() } else List(KumiLimits.MACRO_SLOTS) { null }
             val combos = if (caps.keymap) (0 until KumiLimits.COMBO_SLOTS).map { runCatching { c.comboSlot(it) }.getOrNull() } else List(KumiLimits.COMBO_SLOTS) { null }
             val events = runCatching { c.subscribe(EventMask.APP) }.getOrNull()
@@ -523,8 +538,10 @@ class KumiSession(
             _state.update {
                 it.copy(
                     connected = true, device = device, slots = slots, output = output, dsp = dsp, dspExtras = dspExtras,
-                    dacExtras = dacExtras, meters = meters, mic = mic, eqSlots = eq, eqBase = eqBase, toneEq = toneEq,
-                    keymap = keymap, keyConfig = keyConfig, mediaGestures = mediaGestures, macros = macros, combos = combos,
+                    dacExtras = dacExtras, jackSettings = jackSettings, jackAutoStatus = jackAutoStatus, hwVolume = hwVolume,
+                    soundEngine = soundEngine, meters = meters, mic = mic, eqSlots = eq, eqBase = eqBase, toneEq = toneEq,
+                    keymap = keymap, keyConfig = keyConfig, mediaGestures = mediaGestures, holdSettings = holdSettings,
+                    holdStatus = holdStatus, macros = macros, combos = combos,
                     audio = audio, keyboard = keyboard, diagnostics = diagnostics, telemetry = telemetry, events = events,
                     authStatus = authStatus, localHostFingerprint = localFingerprint,
                     loading = false,
@@ -549,16 +566,24 @@ class KumiSession(
                 c.pollTopics()
             }
             val prev = _state.value
+            val jackAutoStatus = if (prev.jackAutoStatus != null) runCatching { c.jackAutoStatus() }.getOrNull() else null
+            val holdStatus = if (prev.holdStatus != null) runCatching { c.holdStatus() }.getOrNull() else null
             val preserveEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
             val mergedAudio = if (preserveEq && prev.audio != null) audio.copy(eqActive = prev.audio.eqActive) else audio
             val clearTransient = prev.error != null && prev.errorKind == null
-            if (prev.audio != mergedAudio || prev.keyboard != keyboard || clearTransient) {
+            if (prev.audio != mergedAudio || prev.keyboard != keyboard ||
+                (jackAutoStatus != null && prev.jackAutoStatus != jackAutoStatus) ||
+                (holdStatus != null && prev.holdStatus != holdStatus) ||
+                clearTransient
+            ) {
                 _state.update {
                     val keepEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
                     val nextAudio = if (keepEq && it.audio != null) audio.copy(eqActive = it.audio.eqActive) else audio
                     it.copy(
                         audio = nextAudio,
                         keyboard = keyboard,
+                        jackAutoStatus = jackAutoStatus ?: it.jackAutoStatus,
+                        holdStatus = holdStatus ?: it.holdStatus,
                         error = if (clearTransient) null else it.error,
                         errorBridgeKind = if (clearTransient) null else it.errorBridgeKind,
                     )
@@ -698,11 +723,213 @@ class KumiSession(
         }
     }
 
+    fun setJackSettings(value: JackSettings): Job {
+        val before = _state.value.jackSettings
+        return change(
+            { it.copy(jackSettings = value) },
+            { c ->
+                c.setJackSettings(value)
+                runCatching { c.jackAutoStatus() }.getOrNull()?.let { st -> _state.update { it.copy(jackAutoStatus = st) } }
+            },
+            retry = { setJackSettings(value) },
+        ) { c ->
+            val jack = reread(c, KumiClient::jackSettings, before)
+            return@change { s -> s.copy(jackSettings = jack) }
+        }
+    }
+
+    fun setHwVolume(value: HwVolumeSettings): Job {
+        val before = _state.value.hwVolume
+        return change(
+            { s ->
+                s.copy(
+                    hwVolume = value,
+                    jackAutoStatus = s.jackAutoStatus?.copy(
+                        effectiveHwVolumeCentiDb = minOf(value.hwVolumeCentiDb, s.jackAutoStatus.effectiveLimitCentiDb),
+                    ),
+                )
+            },
+            { c ->
+                c.setHwVolume(value)
+                runCatching { c.jackAutoStatus() }.getOrNull()?.let { st -> _state.update { it.copy(jackAutoStatus = st) } }
+            },
+            retry = { setHwVolume(value) },
+        ) { c ->
+            val vol = reread(c, KumiClient::hwVolume, before)
+            return@change { s -> s.copy(hwVolume = vol) }
+        }
+    }
+
+    fun setSoundEngine(value: SoundEngineSettings): Job {
+        val before = _state.value.soundEngine
+        return change({ it.copy(soundEngine = value) }, { it.setSoundEngine(value) }) { c ->
+            val engine = reread(c, KumiClient::soundEngine, before)
+            return@change { s -> s.copy(soundEngine = engine) }
+        }
+    }
+
+    fun seedDirectRestore(value: DirectRestoreState?) {
+        _state.update { if (it.directRestore == null) it.copy(directRestore = value) else it }
+    }
+
+    fun toggleDirectSource(): Job {
+        val cur = _state.value
+        val restore = cur.directRestore
+        return if (KumiSoundPresets.DIRECT.config.matches(cur) && restore != null) {
+            applySoundPresetInternal(
+                config = restore.config,
+                eqTarget = restore.eqActive,
+                changeEq = true,
+                toneEnabled = restore.toneEqEnabled,
+                eqBaseEnabled = restore.eqBaseEnabled,
+                nextDirectRestore = null,
+            )
+        } else {
+            val captured = if (KumiSoundPresets.DIRECT.config.matches(cur)) restore else DirectRestoreState.capture(cur)
+            applySoundPresetInternal(
+                config = KumiSoundPresets.DIRECT.config,
+                eqTarget = null,
+                changeEq = true,
+                toneEnabled = false,
+                eqBaseEnabled = false,
+                nextDirectRestore = captured,
+            )
+        }
+    }
+
+    fun applySoundPreset(config: SoundPresetConfig): Job {
+        val cur = _state.value
+        val restore = cur.directRestore
+        return if (config.bypassEq) {
+            toggleDirectSource()
+        } else if (restore != null && KumiSoundPresets.DIRECT.config.matches(cur)) {
+            applySoundPresetInternal(
+                config = config,
+                eqTarget = restore.eqActive,
+                changeEq = true,
+                toneEnabled = restore.toneEqEnabled,
+                eqBaseEnabled = restore.eqBaseEnabled,
+                nextDirectRestore = null,
+            )
+        } else {
+            applySoundPresetInternal(
+                config = config,
+                eqTarget = null,
+                changeEq = false,
+                toneEnabled = null,
+                eqBaseEnabled = null,
+                nextDirectRestore = null,
+            )
+        }
+    }
+
+    private fun applySoundPresetInternal(
+        config: SoundPresetConfig,
+        eqTarget: Int?,
+        changeEq: Boolean,
+        toneEnabled: Boolean?,
+        eqBaseEnabled: Boolean?,
+        nextDirectRestore: DirectRestoreState?,
+    ): Job {
+        val before = _state.value
+        val nextDsp = before.dsp?.copy(
+            crossfeed = config.crossfeed,
+            loudness = config.loudness,
+            limiter = config.limiter,
+        )
+        val nextExtras = before.dspExtras?.copy(autoLevel = config.autoLevel)
+        val nextEngine = before.soundEngine?.copy(
+            dcPhase = config.dcPhase,
+            vinyl = config.vinyl,
+            vinylArmResonance = if (config.vinyl == VinylMode.Off) before.soundEngine.vinylArmResonance else config.vinylArmResonance,
+            dsee = config.dsee,
+            oversampling = config.oversampling,
+        )
+        val nextOutput = if (config.filter != null) before.output?.copy(filter = config.filter) else before.output
+        val nextTone = if (toneEnabled != null) before.toneEq?.copy(enabled = toneEnabled) else before.toneEq
+        val nextBase = if (eqBaseEnabled != null) before.eqBase?.copy(enabled = eqBaseEnabled) else before.eqBase
+        val validEqTarget = if (changeEq) eqTarget?.takeIf { before.eqSlots.getOrNull(it) != null } else before.audio?.eqActive
+        val eqNeedsWrite = changeEq && before.audio != null && before.audio.eqActive != validEqTarget
+        if (eqNeedsWrite) audioMutationGen.incrementAndGet()
+        return change(
+            optimistic = { s ->
+                s.copy(
+                    dsp = nextDsp ?: s.dsp,
+                    dspExtras = nextExtras ?: s.dspExtras,
+                    soundEngine = nextEngine ?: s.soundEngine,
+                    output = nextOutput ?: s.output,
+                    toneEq = nextTone ?: s.toneEq,
+                    eqBase = nextBase ?: s.eqBase,
+                    audio = if (eqNeedsWrite) s.audio?.copy(eqActive = validEqTarget) else s.audio,
+                    directRestore = nextDirectRestore,
+                )
+            },
+            send = { c ->
+                if (nextDsp != null && nextDsp != before.dsp) c.setDsp(nextDsp)
+                if (nextExtras != null && nextExtras != before.dspExtras) c.setDspExtras(nextExtras)
+                if (nextEngine != null && nextEngine != before.soundEngine) c.setSoundEngine(nextEngine)
+                if (nextOutput != null && nextOutput != before.output) c.setOutput(nextOutput)
+                if (nextTone != null && nextTone != before.toneEq) c.setToneEq(nextTone)
+                if (nextBase != null && nextBase != before.eqBase) c.setEqBase(nextBase)
+                if (eqNeedsWrite) c.selectEq(validEqTarget)
+            },
+            onSuccess = {
+                onDirectRestoreChanged(nextDirectRestore)
+            },
+        ) { c ->
+            val dsp = if (nextDsp != null) reread(c, KumiClient::dsp, before.dsp) else before.dsp
+            val extras = if (nextExtras != null) reread(c, KumiClient::dspExtras, before.dspExtras) else before.dspExtras
+            val engine = if (nextEngine != null) reread(c, KumiClient::soundEngine, before.soundEngine) else before.soundEngine
+            val output = if (nextOutput != null) reread(c, KumiClient::output, before.output) else before.output
+            val tone = if (nextTone != null) reread(c, KumiClient::toneEq, before.toneEq) else before.toneEq
+            val base = if (nextBase != null) reread(c, KumiClient::eqBase, before.eqBase) else before.eqBase
+            val audio = if (eqNeedsWrite) reread(c, KumiClient::audioStatus, before.audio) else before.audio
+            return@change { s ->
+                s.copy(
+                    dsp = dsp,
+                    dspExtras = extras,
+                    soundEngine = engine,
+                    output = output,
+                    toneEq = tone,
+                    eqBase = base,
+                    audio = audio,
+                    directRestore = before.directRestore,
+                )
+            }
+        }
+    }
+
+    fun setHoldSettings(value: HoldSettings): Job {
+        val before = _state.value.holdSettings
+        return change({ it.copy(holdSettings = value) }, { it.setHoldSettings(value) }, retry = { setHoldSettings(value) }) { c ->
+            val hold = reread(c, KumiClient::holdSettings, before)
+            return@change { s -> s.copy(holdSettings = hold) }
+        }
+    }
+
+    fun setHoldMode(mode: HoldMode): Job {
+        val before = _state.value.holdStatus
+        return change(
+            { s -> s.copy(holdStatus = (s.holdStatus ?: HoldStatus()).copy(mode = mode)) },
+            { c ->
+                c.setHoldMode(mode)
+                runCatching { c.holdStatus() }.getOrNull()?.let { st -> _state.update { it.copy(holdStatus = st) } }
+            },
+            retry = { setHoldMode(mode) },
+        ) { c ->
+            val status = reread(c, KumiClient::holdStatus, before)
+            return@change { s -> s.copy(holdStatus = status) }
+        }
+    }
+
     fun setDacExtras(value: DacExtras, onSuccess: () -> Unit = {}): Job {
         val before = _state.value.dacExtras
         return change(
             { it.copy(dacExtras = value) },
-            { it.setDacExtras(value) },
+            { c ->
+                c.setDacExtras(value)
+                runCatching { c.jackAutoStatus() }.getOrNull()?.let { st -> _state.update { it.copy(jackAutoStatus = st) } }
+            },
             retry = { setDacExtras(value, onSuccess) },
             onSuccess = onSuccess,
         ) { c ->
@@ -715,7 +942,10 @@ class KumiSession(
         val c = client ?: return@launch
         _state.update { it.copy(measuringImpedance = true, error = null, errorKind = null) }
         runCatching { c.measureImpedance() }
-            .onSuccess { report -> _state.update { it.copy(impedance = report, measuringImpedance = false) } }
+            .onSuccess { report ->
+                val auto = runCatching { c.jackAutoStatus() }.getOrNull()
+                _state.update { it.copy(impedance = report, jackAutoStatus = auto ?: it.jackAutoStatus, measuringImpedance = false) }
+            }
             .onFailure { error ->
                 _state.update { it.copy(measuringImpedance = false) }
                 fail(error)

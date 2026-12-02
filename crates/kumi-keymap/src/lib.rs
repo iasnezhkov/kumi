@@ -34,7 +34,12 @@ const LSHIFT_BIT: u8 = 0x02;
 const KEY_LSHIFT: u8 = 0xE1;
 const KEY_BACKSPACE: u8 = 0x2A;
 const KEY_SPACE: u8 = 0x2C;
+pub const CONSUMER_PAUSE: u16 = 0x00B1;
+pub const CONSUMER_VOL_UP: u16 = 0x00E9;
+pub const CONSUMER_VOL_DOWN: u16 = 0x00EA;
 const CONSUMER_PULSE_MS: u32 = 24;
+const VOLUME_REPEAT_DELAY_MS: u32 = 350;
+const VOLUME_REPEAT_INTERVAL_MS: u32 = 75;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyboardReport {
@@ -82,6 +87,7 @@ pub struct Keymap {
     consumer_defaults: [u16; CONSUMER_BITS],
     config: KeyConfig,
     media: MediaGestures,
+    intercept_consumer_volume: bool,
     macros: [Option<MacroProgram>; MACRO_SLOTS as usize],
     combos: [Option<KeyCombo>; COMBO_SLOTS as usize],
 }
@@ -100,9 +106,18 @@ impl Keymap {
                 double_backspace_usage: 0xB5,
                 double_space_usage: 0xCD,
             },
+            intercept_consumer_volume: false,
             macros: [const { None }; MACRO_SLOTS as usize],
             combos: [None; COMBO_SLOTS as usize],
         }
+    }
+
+    pub fn set_intercept_consumer_volume(&mut self, intercept: bool) {
+        self.intercept_consumer_volume = intercept;
+    }
+
+    pub fn intercept_consumer_volume(&self) -> bool {
+        self.intercept_consumer_volume
     }
 
     pub fn set_config(&mut self, config: KeyConfig) {
@@ -244,16 +259,27 @@ impl Keymap {
     }
 
     fn resolve(&self, source: u8, active: u8) -> Action {
+        let mut resolved = self.base_action(source);
         for layer in (0..LAYERS).rev() {
             if active & (1 << layer) == 0 {
                 continue;
             }
             match self.layers[layer][usize::from(source)] {
                 Action::Transparent => continue,
-                action => return action,
+                action => {
+                    resolved = action;
+                    break;
+                }
             }
         }
-        self.base_action(source)
+        if self.intercept_consumer_volume {
+            match resolved {
+                Action::Consumer(CONSUMER_VOL_UP) => return Action::CaseControl(CaseHotkey::HwVolumeUp),
+                Action::Consumer(CONSUMER_VOL_DOWN) => return Action::CaseControl(CaseHotkey::HwVolumeDown),
+                _ => {}
+            }
+        }
+        resolved
     }
 }
 
@@ -333,6 +359,7 @@ pub struct Engine {
     media_last_shift_tap_ms: Option<u32>,
     media_deferred: Option<(u8, u32)>,
     consumer_pulse: Option<(u16, u32)>,
+    volume_repeat: Option<(u8, CaseHotkey, u32)>,
 }
 
 impl Default for Engine {
@@ -367,11 +394,16 @@ impl Engine {
             media_last_shift_tap_ms: None,
             media_deferred: None,
             consumer_pulse: None,
+            volume_repeat: None,
         }
     }
 
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    pub fn release_all(&mut self) {
+        self.reset();
     }
 
     pub fn clear_toggled(&mut self) {
@@ -393,6 +425,7 @@ impl Engine {
             || self.mouse_tick_at.is_some()
             || self.consumer_pulse.is_some()
             || self.media_deferred.is_some()
+            || self.volume_repeat.is_some()
             || matches!(self.media_tap_candidate, Some((KEY_BACKSPACE | KEY_SPACE, _)))
     }
 
@@ -552,6 +585,9 @@ impl Engine {
                 if hotkey == CaseHotkey::ToggleCapsWord {
                     self.caps_word = !self.caps_word;
                 }
+                if matches!(hotkey, CaseHotkey::HwVolumeUp | CaseHotkey::HwVolumeDown) {
+                    self.volume_repeat = Some((source, hotkey, now_ms.wrapping_add(VOLUME_REPEAT_DELAY_MS)));
+                }
                 let _ = output.case_hotkeys.push(hotkey);
             }
             Action::OneShotMod(mods) => {
@@ -698,16 +734,35 @@ impl Engine {
         guard == 0 || self.last_typing_ms.is_none_or(|t| now_ms.wrapping_sub(t) >= guard)
     }
 
-    fn flush_deferred_media(&mut self, now_ms: u32) -> bool {
+    fn flush_deferred_media(&mut self, now_ms: u32, transport_only: bool) -> bool {
         let Some((source, _)) = self.media_deferred.take() else {
             return false;
         };
+        if transport_only {
+            return false;
+        }
         let _ = self.macro_steps.push_back((source, 0));
         let _ = self.step_macro(now_ms);
         true
     }
 
+    fn strip_for_transport(output: &mut Output) {
+        output.keyboard = KeyboardReport::default();
+        output.mouse = MouseReport::default();
+        output.case_hotkeys.retain(|&hk| matches!(hk, CaseHotkey::HwVolumeUp | CaseHotkey::HwVolumeDown));
+    }
+
     pub fn tick(&mut self, keymap: &Keymap, now_ms: u32) -> Option<Output> {
+        self.tick_inner(keymap, now_ms, false)
+    }
+
+    pub fn tick_transport_only(&mut self, keymap: &Keymap, now_ms: u32) -> Option<Output> {
+        let mut out = self.tick_inner(keymap, now_ms, true)?;
+        Self::strip_for_transport(&mut out);
+        Some(out)
+    }
+
+    fn tick_inner(&mut self, keymap: &Keymap, now_ms: u32, transport_only: bool) -> Option<Output> {
         let mut output = Output::default();
         let mut emit_mouse_motion = false;
         let mut emit_wheel = false;
@@ -719,13 +774,22 @@ impl Engine {
             self.consumer_pulse = None;
             changed = true;
         }
+        if let Some((src, hk, at)) = self.volume_repeat {
+            if !self.is_pressed(src) {
+                self.volume_repeat = None;
+            } else if now_ms.wrapping_sub(at) as i32 >= 0 {
+                let _ = output.case_hotkeys.push(hk);
+                self.volume_repeat = Some((src, hk, now_ms.wrapping_add(VOLUME_REPEAT_INTERVAL_MS)));
+                changed = true;
+            }
+        }
         let win = u32::from(keymap.media.window_ms);
         if let Some((source, pressed_at)) = self.media_tap_candidate
             && (source == KEY_BACKSPACE || source == KEY_SPACE)
             && now_ms.wrapping_sub(pressed_at) >= win
         {
             self.media_tap_candidate = None;
-            if self.is_pressed(source) {
+            if !transport_only && self.is_pressed(source) {
                 self.held[usize::from(source)] = Action::Key(source);
                 changed = true;
             }
@@ -733,14 +797,16 @@ impl Engine {
         if let Some((_, released_at)) = self.media_deferred
             && now_ms.wrapping_sub(released_at) >= win
         {
-            changed |= self.flush_deferred_media(now_ms);
+            changed |= self.flush_deferred_media(now_ms, transport_only);
         }
         if self.one_shot_armed && now_ms.wrapping_sub(self.one_shot_until_ms) as i32 >= 0 {
             self.one_shot_armed = false;
             self.one_shot_mods = 0;
             changed = true;
         }
-        changed |= self.step_macro(now_ms);
+        if !transport_only {
+            changed |= self.step_macro(now_ms);
+        }
         if let Some(at) = self.mouse_tick_at {
             if !self.has_held_mouse_motion() {
                 self.mouse_tick_at = None;
@@ -769,6 +835,19 @@ impl Engine {
     }
 
     pub fn process_at(&mut self, keymap: &Keymap, input: &Input, now_ms: u32) -> Output {
+        self.process_inner(keymap, input, now_ms, false)
+    }
+
+    pub fn process_transport_only(&mut self, keymap: &Keymap, input: &Input, now_ms: u32) -> Output {
+        let mut out = self.process_inner(keymap, input, now_ms, true);
+        self.macro_steps.clear();
+        self.macro_active = None;
+        self.macro_ready_at = None;
+        Self::strip_for_transport(&mut out);
+        out
+    }
+
+    fn process_inner(&mut self, keymap: &Keymap, input: &Input, now_ms: u32, transport_only: bool) -> Output {
         let config = keymap.config();
         let mut output = Output::default();
         let mut emit_mouse_motion = false;
@@ -783,7 +862,7 @@ impl Engine {
         if let Some((_, released_at)) = self.media_deferred
             && now_ms.wrapping_sub(released_at) >= media_win
         {
-            let _ = self.flush_deferred_media(now_ms);
+            let _ = self.flush_deferred_media(now_ms, transport_only);
         }
         if self.one_shot_armed && now_ms.wrapping_sub(self.one_shot_until_ms) as i32 >= 0 {
             self.one_shot_armed = false;
@@ -910,6 +989,9 @@ impl Engine {
             }
             self.set_pressed(source, false);
             self.consumer_order.retain(|s| *s != source);
+            if self.volume_repeat.is_some_and(|(s, _, _)| s == source) {
+                self.volume_repeat = None;
+            }
             if let Some((cand, pressed_at)) = self.media_tap_candidate
                 && cand == source
             {
@@ -956,7 +1038,7 @@ impl Engine {
             if let Some((def_src, _)) = self.media_deferred
                 && (newly_pressed.len() != 1 || newly_pressed[0] != def_src)
             {
-                let _ = self.flush_deferred_media(now_ms);
+                let _ = self.flush_deferred_media(now_ms, transport_only);
             }
             let any_non_media = newly_pressed.iter().any(|&s| s != KEY_LSHIFT && s != KEY_BACKSPACE && s != KEY_SPACE);
             if any_non_media {
@@ -1521,5 +1603,65 @@ mod tests {
         let _ = engine.process_at(&map, &keys(&[], 0), 9_030);
         let flushed = engine.tick(&map, 9_030 + 320).unwrap();
         assert_eq!(flushed.keyboard.keys[0], SPACE);
+    }
+
+    #[test]
+    fn hw_volume_hotkeys_repeat_while_held_and_intercept_consumer_volume() {
+        let mut map = keymap();
+        map.set(0, A, Action::CaseControl(CaseHotkey::HwVolumeUp)).unwrap();
+        map.set_intercept_consumer_volume(true);
+        let mut engine = Engine::new();
+
+        let p0 = engine.process_at(&map, &keys(&[A], 0), 1_000);
+        assert_eq!(p0.case_hotkeys.as_slice(), &[CaseHotkey::HwVolumeUp]);
+        assert!(engine.has_fast_timers());
+        assert!(engine.tick(&map, 1_300).is_none());
+        let r1 = engine.tick(&map, 1_350).unwrap();
+        assert_eq!(r1.case_hotkeys.as_slice(), &[CaseHotkey::HwVolumeUp]);
+        let r2 = engine.tick(&map, 1_425).unwrap();
+        assert_eq!(r2.case_hotkeys.as_slice(), &[CaseHotkey::HwVolumeUp]);
+        let _ = engine.process_at(&map, &keys(&[], 0), 1_440);
+        assert!(engine.tick(&map, 1_600).is_none());
+
+        let vol_down_in = Input { keyboard: KeyboardReport::default(), consumer_bits: 1 << 1 };
+        let intercepted = engine.process_at(&map, &vol_down_in, 2_000);
+        assert_eq!(intercepted.consumer, 0);
+        assert_eq!(intercepted.case_hotkeys.as_slice(), &[CaseHotkey::HwVolumeDown]);
+    }
+
+    #[test]
+    fn transport_only_allows_media_and_volume_while_blocking_typing_and_lineout() {
+        let mut map = keymap();
+        map.set_media_gestures(MediaGestures { enabled: true, ..MediaGestures::default() });
+        const D: u8 = 0x07;
+        map.set(0, A, Action::CaseControl(CaseHotkey::ToggleLineOut)).unwrap();
+        map.set(0, B, Action::CaseControl(CaseHotkey::HwVolumeUp)).unwrap();
+        map.set(0, C, Action::CaseControl(CaseHotkey::CycleFilter)).unwrap();
+        map.set(0, D, Action::CaseControl(CaseHotkey::CycleHold)).unwrap();
+        let mut engine = Engine::new();
+
+        let blocked = engine.process_transport_only(&map, &keys(&[A], 0), 100);
+        assert_eq!(blocked.keyboard, KeyboardReport::default());
+        assert!(blocked.case_hotkeys.is_empty());
+
+        let blocked_filter = engine.process_transport_only(&map, &keys(&[C], 0), 120);
+        assert!(blocked_filter.case_hotkeys.is_empty());
+        let blocked_hold = engine.process_transport_only(&map, &keys(&[D], 0), 140);
+        assert!(blocked_hold.case_hotkeys.is_empty());
+
+        let vol = engine.process_transport_only(&map, &keys(&[B], 0), 200);
+        assert_eq!(vol.keyboard, KeyboardReport::default());
+        assert_eq!(vol.case_hotkeys.as_slice(), &[CaseHotkey::HwVolumeUp]);
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 220);
+
+        let _ = engine.process_transport_only(&map, &keys(&[SPACE], 0), 2_000);
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 2_040);
+        assert!(engine.tick_transport_only(&map, 2_400).is_none());
+
+        let _ = engine.process_transport_only(&map, &keys(&[SPACE], 0), 3_000);
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 3_030);
+        let play = engine.process_transport_only(&map, &keys(&[SPACE], 0), 3_120);
+        assert_eq!(play.consumer, PLAY);
+        assert_eq!(play.keyboard, KeyboardReport::default());
     }
 }

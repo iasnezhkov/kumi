@@ -81,19 +81,7 @@ fun AppSettingsScreen(prefs: AppPreferences) {
             }
         }
         item {
-            SectionCard(stringResource(R.string.settings_player_title)) {
-                ToggleRow(
-                    title = stringResource(R.string.settings_dap_rta),
-                    subtitle = stringResource(R.string.settings_dap_rta_text),
-                    checked = settings.dapRtaEnabled,
-                    onCheckedChange = { prefs.setDapRtaEnabled(it) },
-                )
-                ToggleRow(
-                    title = stringResource(R.string.settings_dap_auto_open),
-                    subtitle = stringResource(R.string.settings_dap_auto_open_text),
-                    checked = settings.dapAutoOpenOnJack,
-                    onCheckedChange = { prefs.setDapAutoOpenOnJack(it) },
-                )
+            SectionCard(stringResource(R.string.kumi_tab_audio)) {
                 ToggleRow(
                     title = stringResource(R.string.settings_charger_resume),
                     subtitle = stringResource(R.string.settings_charger_resume_text),

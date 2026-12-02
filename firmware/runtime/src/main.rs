@@ -21,7 +21,7 @@ use kumi_audio::{board as pins, regs};
 use kumi_chip::power::CpuProfile;
 use kumi_control::SaveTrigger;
 use kumi_icd::{
-    Jack, RebootTarget, USB_PRODUCT_ID, USB_VENDOR_ID, VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_PROTOCOL,
+    HoldMode, Jack, RebootTarget, USB_PRODUCT_ID, USB_VENDOR_ID, VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_PROTOCOL,
     VENDOR_INTERFACE_SUBCLASS,
 };
 use kumi_keymap::{Engine, Input, Keymap};
@@ -100,6 +100,8 @@ pub extern "C" fn kumi_poll() {
     unsafe { asm!("nop", options(nomem, nostack)) };
 }
 
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
 fn mark(stage: u16) {
     board::mark(stage);
     #[cfg(feature = "lab")]
@@ -142,11 +144,15 @@ fn log_link(direction: u8, group: u8, command: u8, body: &[u8]) {
 #[inline(always)]
 fn log_link(_direction: u8, _group: u8, _command: u8, _body: &[u8]) {}
 
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
 fn settings_has_mouse(settings: &kumi_settings::StoredSettings) -> bool {
     settings.keymap.iter().any(|entry| matches!(entry.action, kumi_icd::KeyAction::Mouse(_)))
         || settings.combos.iter().flatten().any(|combo| matches!(combo.action, kumi_icd::KeyAction::Mouse(_)))
 }
 
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
 fn rebuild(keymap: &mut Keymap, shared: &app::Shared) {
     let controls = shared.controls.borrow();
     let settings = controls.settings();
@@ -155,6 +161,7 @@ fn rebuild(keymap: &mut Keymap, shared: &app::Shared) {
     keymap.clear_combos();
     keymap.set_config(settings.key_config);
     keymap.set_media_gestures(settings.media_gestures);
+    keymap.set_intercept_consumer_volume(settings.hw_volume.intercept_consumer_volume);
     for (slot, program) in settings.macros.iter().enumerate() {
         let _ = keymap.set_macro(slot as u8, program.clone());
     }
@@ -164,6 +171,161 @@ fn rebuild(keymap: &mut Keymap, shared: &app::Shared) {
     for entry in &settings.keymap {
         let _ = keymap.set(entry.layer, entry.source, entry.action);
     }
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+fn poll_cold<F: Future>(future: core::pin::Pin<&mut F>, context: &mut Context<'_>) {
+    let _ = future.poll(context);
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn poll_uart_rx(
+    receiver: &mut kumi_kbdlink::Receiver,
+    input: &mut Input,
+    engine: &mut Engine,
+    keymap: &Keymap,
+    shared: &app::Shared,
+    tx: &mut Deque<u8, 256>,
+    now_us: u64,
+    mono_ms: u32,
+    wakeup_grace_us: u64,
+    remote_wakeup_sent: &mut bool,
+    wakeup_grace_until_us: &mut u64,
+) -> bool {
+    let mut busy = false;
+    for _ in 0..32 {
+        let Some(byte) = board::uart_rx() else { break };
+        busy = true;
+        shared.mirror_byte(byte);
+        let bad_lengths = receiver.stats.bad_lengths;
+        if let Some(frame) = receiver.push(byte) {
+            log_link(b'R', frame.group, frame.command, frame.body);
+            #[cfg(feature = "lab")]
+            lab::link(true, frame.group, frame.command, frame.body);
+            let mut status = shared.status.get();
+            status.frames = status.frames.wrapping_add(1);
+            if frame.checksum() == kumi_kbdlink::Checksum::Mismatch {
+                status.bad_frames = status.bad_frames.wrapping_add(1);
+                #[cfg(feature = "lab")]
+                lab::link_error(lab::LINK_CHECKSUM, status.frames);
+            } else {
+                status.link_up = true;
+                if let kumi_kbdlink::Message::Hid(report) = kumi_kbdlink::decode(&frame) {
+                    let wake_host = |shared: &app::Shared, sent: &mut bool, grace_until: &mut u64| {
+                        shared.touch_activity();
+                        if shared.suspended.get() && shared.remote_wakeup_enabled.get() && !*sent {
+                            *sent = true;
+                            *grace_until = now_us.saturating_add(wakeup_grace_us);
+                            board::set_cpu_profile(CpuProfile::Idle90);
+                            board::keep_awake();
+                            usb::trigger_remote_wakeup();
+                        }
+                    };
+                    kumi_kbdlink::apply_hid(input, &report);
+                    shared.poll_presence(&input.keyboard, mono_ms);
+                    if shared.passthrough() {
+                        wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                        shared.report_passthrough(input);
+                    } else {
+                        match shared.poll_hold_chord(input, mono_ms) {
+                            app::HoldChordAction::Toggled => {
+                                engine.release_all();
+                                shared.clear_hid_outputs();
+                                status.active_layer = engine.top_layer();
+                                status.caps_word = engine.caps_word();
+                            }
+                            app::HoldChordAction::Swallow => {}
+                            action => {
+                                let replay = match action {
+                                    app::HoldChordAction::Replay(prev) => Some(prev),
+                                    _ => None,
+                                };
+                                for frame in replay.iter().chain(core::iter::once(&*input)) {
+                                    let has_kbd = frame.keyboard.modifiers != 0 || frame.keyboard.keys != [0; 6];
+                                    match shared.hold_mode() {
+                                        HoldMode::FullLock => {
+                                            if has_kbd || frame.consumer_bits != 0 {
+                                                shared.note_hold_blocked();
+                                            }
+                                        }
+                                        HoldMode::TransportOnly => {
+                                            let out = engine.process_transport_only(keymap, frame, mono_ms);
+                                            if shared.apply_case_hotkeys(&out.case_hotkeys) {
+                                                engine.release_all();
+                                                shared.clear_hid_outputs();
+                                            } else {
+                                                if out.consumer != 0 {
+                                                    wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                                                } else if out.case_hotkeys.is_empty() && has_kbd {
+                                                    shared.note_hold_blocked();
+                                                }
+                                                shared.report(&out);
+                                            }
+                                            status.active_layer = engine.top_layer();
+                                            status.caps_word = engine.caps_word();
+                                        }
+                                        HoldMode::Off => {
+                                            wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                                            let out = engine.process_at(keymap, frame, mono_ms);
+                                            if shared.apply_case_hotkeys(&out.case_hotkeys) {
+                                                engine.release_all();
+                                                shared.clear_hid_outputs();
+                                            } else {
+                                                shared.report(&out);
+                                            }
+                                            status.active_layer = engine.top_layer();
+                                            status.caps_word = engine.caps_word();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    status.controller_commands = status.controller_commands.wrapping_add(1);
+                }
+                let link = shared.uac.borrow().link();
+                #[cfg(feature = "lab")]
+                let link = lab::link_state(link);
+                let (sample_rate_hz, stream, pcm_bits) = link;
+                let eq_profile = shared.uac.borrow().eq_profile();
+                let state = kumi_kbdlink::CaseState {
+                    sample_rate_hz,
+                    stream,
+                    pcm_bits,
+                    legacy_volume: 0,
+                    capture_trim: 0,
+                    eq_profile,
+                    mode_c: 0,
+                    mode_d: 0,
+                    mode_e: 0,
+                    usb_mode: 0,
+                };
+                if let Some(reply) = kumi_kbdlink::reply(&frame, &state)
+                    && tx.capacity() - tx.len() >= reply.len()
+                {
+                    log_link(b'T', reply[1], reply[2], &reply[4..reply.len() - 2]);
+                    #[cfg(feature = "lab")]
+                    lab::link(false, reply[1], reply[2], &reply[4..reply.len() - 2]);
+                    for byte in reply {
+                        let _ = tx.push_back(byte);
+                    }
+                }
+            }
+            shared.status.set(status);
+        }
+        let mut status = shared.status.get();
+        status.bad_frames = status.bad_frames.wrapping_add(receiver.stats.bad_lengths.wrapping_sub(bad_lengths));
+        shared.status.set(status);
+        #[cfg(feature = "lab")]
+        if receiver.stats.bad_lengths != bad_lengths {
+            lab::link_error(lab::LINK_BAD_LENGTH, receiver.stats.bad_lengths);
+        }
+    }
+    busy
 }
 
 #[unsafe(no_mangle)]
@@ -220,7 +382,7 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     builder.handler(&mut lifecycle);
     let audio_function = board::raw_access()
         || !shared.controls.borrow().dac_extras().auto_uac_on_jack
-        || matches!(initial_jack, Jack::Headphones | Jack::Unknown);
+        || matches!(initial_jack, Jack::Headphones | Jack::Headset | Jack::Unknown);
     let mut audio_requests = uac::Requests(&shared, &state);
     if audio_function {
         builder.handler(&mut audio_requests);
@@ -329,6 +491,17 @@ where
     const IDLE_SLEEP_MS: u32 = 30_000;
     const AUTOSAVE_QUIET_MS: u32 = 250;
     let boot_us = board::monotonic_us();
+    {
+        let initial_jack = shared.uac.borrow().jack();
+        let (auto_imp, line_out) = {
+            let controls = shared.controls.borrow();
+            (controls.jack_settings().auto_impedance, controls.dac_extras().line_out)
+        };
+        if matches!(initial_jack, Jack::Headphones | Jack::Headset) && auto_imp && !line_out && audio_function {
+            let boot_ms = (boot_us / 1_000) as u32;
+            shared.uac.borrow_mut().arm_auto_impedance(boot_ms.wrapping_add(50));
+        }
+    }
     let mut last_sof_us = boot_us;
     let mut wakeup_grace_until_us = 0u64;
     let mut boot_grace = true;
@@ -342,12 +515,12 @@ where
     let mut counting = false;
     loop {
         board::kick_watchdog();
-        let _ = usb.as_mut().poll(&mut context);
-        let _ = commands.as_mut().poll(&mut context);
+        poll_cold(usb.as_mut(), &mut context);
+        poll_cold(commands.as_mut(), &mut context);
         if let Some(audio) = audio.as_mut() {
             audio.service_iso();
         }
-        let _ = reports.as_mut().poll(&mut context);
+        poll_cold(reports.as_mut(), &mut context);
         let mut loop_busy = false;
         let now = kumi_chip::regs::usb_frame();
         let now_us = board::monotonic_us();
@@ -400,7 +573,7 @@ where
         let _ = shared.persist_settings(shared.take_flush(), autosave_blocked);
         let want_audio = board::raw_access()
             || !shared.controls.borrow().dac_extras().auto_uac_on_jack
-            || matches!(shared.uac.borrow().jack(), Jack::Headphones | Jack::Unknown);
+            || matches!(shared.uac.borrow().jack(), Jack::Headphones | Jack::Headset | Jack::Unknown);
         let need_reenum = !board::raw_access()
             && (keymap.has_mouse_action() != mouse_function
                 || want_audio != audio_function
@@ -409,7 +582,9 @@ where
             && shared.developer().is_err()
             && shared.storage.borrow().is_confirmed()
             && !shared.storage.borrow().update_in_progress()
-            && !shared.audio.borrow().busy();
+            && !shared.audio.borrow().busy()
+            && !shared.unplug_pause_pending()
+            && !shared.has_pending_hid_reports();
         if !need_reenum {
             usb_reboot_at = None;
         } else if can_reenum {
@@ -444,90 +619,45 @@ where
             board::kick_watchdog();
             loop_busy = true;
         }
-        for _ in 0..32 {
-            let Some(byte) = board::uart_rx() else { break };
+        if board::uart_rx_ready()
+            && poll_uart_rx(
+                &mut receiver,
+                &mut input,
+                &mut engine,
+                &keymap,
+                shared,
+                &mut tx,
+                now_us,
+                mono_ms,
+                WAKEUP_GRACE_US,
+                &mut remote_wakeup_sent,
+                &mut wakeup_grace_until_us,
+            )
+        {
             loop_busy = true;
-            shared.mirror_byte(byte);
-            let bad_lengths = receiver.stats.bad_lengths;
-            if let Some(frame) = receiver.push(byte) {
-                log_link(b'R', frame.group, frame.command, frame.body);
-                #[cfg(feature = "lab")]
-                lab::link(true, frame.group, frame.command, frame.body);
-                let mut status = shared.status.get();
-                status.frames = status.frames.wrapping_add(1);
-                if frame.checksum() == kumi_kbdlink::Checksum::Mismatch {
-                    status.bad_frames = status.bad_frames.wrapping_add(1);
-                    #[cfg(feature = "lab")]
-                    lab::link_error(lab::LINK_CHECKSUM, status.frames);
-                } else {
-                    status.link_up = true;
-                    if let kumi_kbdlink::Message::Hid(report) = kumi_kbdlink::decode(&frame) {
-                        shared.touch_activity();
-                        if shared.suspended.get() && shared.remote_wakeup_enabled.get() && !remote_wakeup_sent {
-                            remote_wakeup_sent = true;
-                            wakeup_grace_until_us = now_us.saturating_add(WAKEUP_GRACE_US);
-                            board::set_cpu_profile(CpuProfile::Idle90);
-                            board::keep_awake();
-                            usb::trigger_remote_wakeup();
-                        }
-                        kumi_kbdlink::apply_hid(&mut input, &report);
-                        shared.poll_presence(&input.keyboard, mono_ms);
-                        if shared.passthrough() {
-                            shared.report_passthrough(&input);
-                        } else {
-                            let out = engine.process_at(&keymap, &input, mono_ms);
-                            shared.apply_case_hotkeys(&out.case_hotkeys);
-                            shared.report(&out);
-                            status.active_layer = engine.top_layer();
-                            status.caps_word = engine.caps_word();
-                        }
-                    } else {
-                        status.controller_commands = status.controller_commands.wrapping_add(1);
-                    }
-                    let link = shared.uac.borrow().link();
-                    #[cfg(feature = "lab")]
-                    let link = lab::link_state(link);
-                    let (sample_rate_hz, stream, pcm_bits) = link;
-                    let eq_profile = shared.uac.borrow().eq_profile();
-                    let state = kumi_kbdlink::CaseState {
-                        sample_rate_hz,
-                        stream,
-                        pcm_bits,
-                        legacy_volume: 0,
-                        capture_trim: 0,
-                        eq_profile,
-                        mode_c: 0,
-                        mode_d: 0,
-                        mode_e: 0,
-                        usb_mode: 0,
-                    };
-                    if let Some(reply) = kumi_kbdlink::reply(&frame, &state)
-                        && tx.capacity() - tx.len() >= reply.len()
-                    {
-                        log_link(b'T', reply[1], reply[2], &reply[4..reply.len() - 2]);
-                        #[cfg(feature = "lab")]
-                        lab::link(false, reply[1], reply[2], &reply[4..reply.len() - 2]);
-                        for byte in reply {
-                            let _ = tx.push_back(byte);
-                        }
-                    }
-                }
-                shared.status.set(status);
-            }
-            let mut status = shared.status.get();
-            status.bad_frames = status.bad_frames.wrapping_add(receiver.stats.bad_lengths.wrapping_sub(bad_lengths));
-            shared.status.set(status);
-            #[cfg(feature = "lab")]
-            if receiver.stats.bad_lengths != bad_lengths {
-                lab::link_error(lab::LINK_BAD_LENGTH, receiver.stats.bad_lengths);
-            }
         }
         shared.tick_mirror();
         let ms = shared.milliseconds.get();
         if mono_ms.wrapping_sub(jack_tick) >= 10 {
             jack_tick = mono_ms;
             if let Some(state) = jack.poll(&mut board::Mmio) {
+                let prev_jack = shared.uac.borrow().jack();
                 shared.uac.borrow_mut().set_jack(state);
+                let (jack_settings, line_out) = {
+                    let controls = shared.controls.borrow();
+                    (controls.jack_settings(), controls.dac_extras().line_out)
+                };
+                let was_plugged = matches!(prev_jack, Jack::Headphones | Jack::Headset);
+                let now_plugged = matches!(state, Jack::Headphones | Jack::Headset);
+                if was_plugged && state == Jack::Empty {
+                    shared.uac.borrow_mut().on_jack_unplug();
+                    shared.settings_revision.set(shared.settings_revision.get().wrapping_add(1));
+                    if jack_settings.auto_pause_on_unplug {
+                        shared.trigger_unplug_pause(mono_ms);
+                    }
+                } else if !was_plugged && now_plugged && jack_settings.auto_impedance && !line_out && audio_function {
+                    shared.uac.borrow_mut().arm_auto_impedance(mono_ms.wrapping_add(120));
+                }
                 loop_busy = true;
             }
         }
@@ -567,6 +697,19 @@ where
             shared.touch_activity();
         }
         let audio_busy = audio_active || audio.as_ref().is_some_and(uac::Stream::active);
+        if !audio_busy && !need_reenum && shared.uac.borrow().auto_impedance_due(mono_ms) {
+            match shared.audio.borrow_mut().measure_impedance() {
+                Ok(report) => {
+                    let controls = shared.controls.borrow();
+                    shared.uac.borrow_mut().apply_impedance_report(report, &controls);
+                    shared.settings_revision.set(shared.settings_revision.get().wrapping_add(1));
+                }
+                Err(_) => {
+                    shared.uac.borrow_mut().retry_auto_impedance(mono_ms);
+                }
+            }
+            loop_busy = true;
+        }
         #[cfg(feature = "lab")]
         let hold_awake = lab::hold_awake();
         #[cfg(not(feature = "lab"))]
@@ -595,34 +738,80 @@ where
             tx.pop_front();
             loop_busy = true;
         }
+        if shared.take_hold_release_pending() {
+            engine.release_all();
+            shared.clear_hid_outputs();
+            loop_busy = true;
+        }
         if shared.presence_chord_active() {
             shared.poll_presence(&input.keyboard, mono_ms);
         }
-        if shared.passthrough() {
+        if !shared.passthrough()
+            && shared.hold_chord_active()
+            && matches!(shared.poll_hold_chord(&input, mono_ms), app::HoldChordAction::Toggled)
+        {
+            loop_busy = true;
+            engine.release_all();
+            shared.clear_hid_outputs();
+            let mut status = shared.status.get();
+            status.active_layer = engine.top_layer();
+            status.caps_word = engine.caps_word();
+            shared.status.set(status);
+        }
+        if shared.tick_unplug_pause(mono_ms) {
+            loop_busy = true;
+        }
+        if shared.passthrough() || shared.hold_mode() == HoldMode::FullLock {
             keymap_dirty = false;
         } else if keymap_dirty {
             keymap_dirty = false;
             loop_busy = true;
-            let out = engine.process_at(&keymap, &input, mono_ms);
-            shared.apply_case_hotkeys(&out.case_hotkeys);
-            shared.report(&out);
+            let out = if shared.hold_mode() == HoldMode::TransportOnly {
+                engine.process_transport_only(&keymap, &input, mono_ms)
+            } else {
+                engine.process_at(&keymap, &input, mono_ms)
+            };
+            if shared.apply_case_hotkeys(&out.case_hotkeys) {
+                engine.release_all();
+                shared.clear_hid_outputs();
+            } else {
+                shared.report(&out);
+            }
             let mut status = shared.status.get();
             status.active_layer = engine.top_layer();
             status.caps_word = engine.caps_word();
             shared.status.set(status);
-        } else if let Some(out) = engine.tick(&keymap, mono_ms) {
-            loop_busy = true;
-            shared.apply_case_hotkeys(&out.case_hotkeys);
-            shared.report(&out);
-            let mut status = shared.status.get();
-            status.active_layer = engine.top_layer();
-            status.caps_word = engine.caps_word();
-            shared.status.set(status);
+        } else {
+            let ticked = if shared.hold_mode() == HoldMode::TransportOnly {
+                engine.tick_transport_only(&keymap, mono_ms)
+            } else {
+                engine.tick(&keymap, mono_ms)
+            };
+            if let Some(out) = ticked {
+                loop_busy = true;
+                if shared.apply_case_hotkeys(&out.case_hotkeys) {
+                    engine.release_all();
+                    shared.clear_hid_outputs();
+                } else {
+                    if shared.hold_mode() == HoldMode::TransportOnly && out.consumer != 0 {
+                        shared.touch_activity();
+                    }
+                    shared.report(&out);
+                }
+                let mut status = shared.status.get();
+                status.active_layer = engine.top_layer();
+                status.caps_word = engine.caps_word();
+                shared.status.set(status);
+            }
         }
         let can_sleep = !loop_busy
             && !audio_busy
             && usb_reboot_at.is_none()
             && !engine.has_fast_timers()
+            && !shared.presence_chord_active()
+            && !shared.hold_chord_active()
+            && !shared.unplug_pause_pending()
+            && !shared.uac.borrow().auto_impedance_pending()
             && (configured || suspended || !boot_grace)
             && tx.is_empty()
             && !shared.has_pending_work()

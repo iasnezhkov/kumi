@@ -458,6 +458,7 @@ fn overlaps(address: u32, length: u32, holes: &[(u32, u32)]) -> bool {
     holes.iter().any(|&(start, stop)| address < stop && end > start)
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn peekable(address: u32, words: u8) -> bool {
     if !address.is_multiple_of(4) || words == 0 || usize::from(words) > kumi_icd::WORD_BLOCK {
         return false;
@@ -466,6 +467,7 @@ pub fn peekable(address: u32, words: u8) -> bool {
     inside(address, length, &PEEK_REGIONS) && !overlaps(address, length, &PEEK_HOLES)
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn pokeable(address: u32, mask: u32) -> bool {
     address.is_multiple_of(4)
         && inside(address, 4, &POKE_REGIONS)
@@ -473,15 +475,18 @@ pub fn pokeable(address: u32, mask: u32) -> bool {
         && (!LAB || loaded_by_host() || slot_pokeable(address, mask))
 }
 
+#[unsafe(link_section = ".text.cold")]
 fn slot_pokeable(address: u32, mask: u32) -> bool {
     !overlaps(address, 4, &SLOT_POKE_HOLES)
         && SLOT_POKE_BITS.iter().all(|&(register, kept)| register != address || mask & kept == 0)
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn i2c_permitted(bus: u8, address: u8, write: &[u8], read: u8) -> bool {
     !LAB || loaded_by_host() || matches!((write.len(), read), (0, 0) | (1, 1)) || SLOT_I2C_WRITABLE.contains(&(bus, address))
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn peek(address: u32, words: u8) -> heapless::Vec<u32, { kumi_icd::WORD_BLOCK }> {
     (0..u32::from(words)).map(|i| kumi_audio::Registers::read(&mut Mmio, address + 4 * i)).collect()
 }
@@ -499,6 +504,7 @@ pub fn peek_flash(
     Ok(raw[..len].chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])).collect())
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn poke(address: u32, value: u32, mask: u32) -> u32 {
     let mut mmio = Mmio;
     if mask == u32::MAX {
@@ -509,6 +515,7 @@ pub fn poke(address: u32, value: u32, mask: u32) -> u32 {
     kumi_audio::Registers::read(&mut mmio, address)
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn i2c(bus: u8, address: u8, write: &[u8], buffer: &mut [u8]) -> Result<(), kumi_audio::i2c::I2cError> {
     use kumi_audio::i2c::{Controller, I2C0_BASE, I2C1_BASE, I2cBus, I2cError, MAX_PREFIX};
     let base = match bus {
@@ -584,6 +591,7 @@ fn uptime() -> u32 {
     unsafe { read_volatile(&raw const UPTIME_MS) }
 }
 
+#[unsafe(link_section = ".text.cold")]
 #[inline(never)]
 fn read_area(address: u32, area: &mut [u8; AREA_SIZE]) {
     for (i, word) in area.chunks_exact_mut(4).enumerate() {
@@ -591,6 +599,7 @@ fn read_area(address: u32, area: &mut [u8; AREA_SIZE]) {
     }
 }
 
+#[unsafe(link_section = ".text.cold")]
 #[inline(never)]
 fn store_diag(bytes: &[u8; AREA_SIZE]) {
     for (i, word) in bytes.chunks_exact(4).enumerate() {
@@ -598,6 +607,7 @@ fn store_diag(bytes: &[u8; AREA_SIZE]) {
     }
 }
 
+#[unsafe(link_section = ".text.cold")]
 pub fn last_crash_area() -> [u8; AREA_SIZE] {
     let mut area = [0u8; AREA_SIZE];
     read_area(LAST_CRASH_ADDRESS, &mut area);
@@ -630,6 +640,8 @@ pub fn crash(reason: kumi_diag::Reason, registers: kumi_diag::Registers, message
     store_diag(&bytes);
 }
 
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
 fn crash_report(area: &[u8; AREA_SIZE]) -> Option<kumi_icd::CrashReport> {
     let report = kumi_diag::read(area)?;
     let reason = match report.reason {

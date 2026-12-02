@@ -125,6 +125,20 @@ class KumiClient(private val bridge: KumiBridge, private val link: KumiLink, pri
 
     fun setMic(value: MicSettings) = ack("audio/mic/set", value.toJson())
 
+    fun jackSettings(): JackSettings = JackSettings.from(obj(call("audio/jack/get")))
+
+    fun setJackSettings(value: JackSettings) = ack("audio/jack/set", value.toJson())
+
+    fun jackAutoStatus(): JackAutoStatus = JackAutoStatus.from(obj(call("audio/jack/status")))
+
+    fun hwVolume(): HwVolumeSettings = HwVolumeSettings.from(obj(call("audio/volume/get")))
+
+    fun setHwVolume(value: HwVolumeSettings) = ack("audio/volume/set", value.toJson())
+
+    fun soundEngine(): SoundEngineSettings = SoundEngineSettings.from(obj(call("audio/engine/get")))
+
+    fun setSoundEngine(value: SoundEngineSettings) = ack("audio/engine/set", value.toJson())
+
     fun keymap(layer: Int): List<KeymapEntry> {
         val out = mutableListOf<KeymapEntry>()
         var start = 0
@@ -160,6 +174,14 @@ class KumiClient(private val bridge: KumiBridge, private val link: KumiLink, pri
     fun mediaGestures(): MediaGestures = MediaGestures.from(obj(call("keys/media/get")))
 
     fun setMediaGestures(value: MediaGestures) = ack("keys/media/set", value.toJson())
+
+    fun holdSettings(): HoldSettings = HoldSettings.from(obj(call("keys/hold/get")))
+
+    fun setHoldSettings(value: HoldSettings) = ack("keys/hold/set", value.toJson())
+
+    fun holdStatus(): HoldStatus = HoldStatus.from(obj(call("keys/hold/status")))
+
+    fun setHoldMode(mode: HoldMode) = ack("keys/hold/mode", mode.name)
 
     fun keyboardStatus(): KeyboardStatus = KeyboardStatus.from(obj(call("keys/status")))
 

@@ -2,9 +2,10 @@
 use embedded_storage::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use heapless::Vec;
 use kumi_icd::{
-    COMBO_SLOTS, ClassHMode, CrossfeedMode, DacExtras, DacFilter, DspExtras, DspSettings, EqBand, EqBaseSettings, EqProfile,
-    FilterKind, KeyAction, KeyCombo, KeyConfig, KeymapEntry, MACRO_SLOTS, MacroProgram, MacroStep, MediaGestures, MicSettings,
-    OutputSettings, ToneEqSettings,
+    COMBO_SLOTS, ClassHMode, CrossfeedMode, DacExtras, DacFilter, DcPhaseMode, DspExtras, DspSettings, EqBand, EqBaseSettings,
+    EqProfile, FilterKind, HoldChord, HoldMode, HoldSettings, HwVolumeSettings, JackSettings, KeyAction, KeyCombo, KeyConfig,
+    KeymapEntry, MACRO_SLOTS, MacroProgram, MacroStep, MediaGestures, MicSettings, OutputSettings, OversamplingMode,
+    SoundEngineSettings, ToneEqSettings, VinylMode,
 };
 use kumi_layout::{SECTOR, SETTINGS};
 use kumi_settings::*;
@@ -148,6 +149,31 @@ fn sample() -> StoredSettings {
         media_gestures: MediaGestures::default(),
         paired_hosts,
         serial_salt: 0x0102_0304_0506_0708,
+        jack_settings: JackSettings {
+            auto_impedance: true,
+            auto_gain: true,
+            auto_eq: true,
+            auto_pause_on_unplug: true,
+            low_max_ohms: 36,
+            high_min_ohms: 160,
+            tier_limit_centi_db: [-600, -200, 0],
+            tier_eq_slots: [Some(0), Some(1), None],
+        },
+        hw_volume: HwVolumeSettings {
+            hw_volume_centi_db: -1_250,
+            step_centi_db: 50,
+            remember_per_tier: true,
+            intercept_consumer_volume: true,
+            tier_volume_centi_db: [Some(-1_500), Some(-800), None],
+        },
+        sound_engine: SoundEngineSettings {
+            dc_phase: DcPhaseMode::TypeAStd,
+            vinyl: VinylMode::Standard,
+            vinyl_arm_resonance: true,
+            dsee: true,
+            oversampling: OversamplingMode::X4Soft,
+        },
+        hold_settings: HoldSettings { default_mode: HoldMode::FullLock, chord: HoldChord::AltEnter, chord_hold_ms: 1_200 },
     }
 }
 
@@ -294,6 +320,10 @@ fn the_format_one_record_layout_is_pinned() {
         combos: [None; COMBO_SLOTS as usize],
         paired_hosts: Vec::new(),
         serial_salt: 0,
+        jack_settings: JackSettings::default(),
+        hw_volume: HwVolumeSettings::default(),
+        sound_engine: SoundEngineSettings::default(),
+        hold_settings: HoldSettings::default(),
         ..sample()
     };
     let expected_v2 = StoredSettings {
@@ -304,6 +334,10 @@ fn the_format_one_record_layout_is_pinned() {
         combos: [None; COMBO_SLOTS as usize],
         paired_hosts: Vec::new(),
         serial_salt: 0,
+        jack_settings: JackSettings::default(),
+        hw_volume: HwVolumeSettings::default(),
+        sound_engine: SoundEngineSettings::default(),
+        hold_settings: HoldSettings::default(),
         ..sample()
     };
     let expected_v3 = StoredSettings {
@@ -313,6 +347,10 @@ fn the_format_one_record_layout_is_pinned() {
         combos: [None; COMBO_SLOTS as usize],
         paired_hosts: Vec::new(),
         serial_salt: 0,
+        jack_settings: JackSettings::default(),
+        hw_volume: HwVolumeSettings::default(),
+        sound_engine: SoundEngineSettings::default(),
+        hold_settings: HoldSettings::default(),
         ..sample()
     };
     assert_eq!(decode(1, &v1_sample), Some(expected_v1));
@@ -388,11 +426,16 @@ fn flipping_format_byte_is_caught_by_crc() {
 }
 
 #[test]
-fn v6_and_v7_records_migrate_cleanly_to_v8_with_empty_hosts_and_zero_salt() {
+fn v6_v7_and_v8_records_migrate_cleanly_to_v9_with_defaults() {
     let mut out = [0u8; MAX_RECORD];
     let def = StoredSettings::default();
-    let v8_len = encode(&def, &mut out).unwrap();
-    let v6_default = &out[..v8_len - 2];
+    let v9_len = encode(&def, &mut out).unwrap();
+    let mut tail = [0u8; 64];
+    let tail_v9 =
+        postcard::to_slice(&(def.jack_settings, def.hw_volume, def.sound_engine, def.hold_settings), &mut tail).unwrap().len();
+    let v8_default = &out[..v9_len - tail_v9];
+    assert_eq!(decode(8, v8_default), Some(def.clone()));
+    let v6_default = &v8_default[..v8_default.len() - 2];
     assert_eq!(decode(6, v6_default), Some(def.clone()));
     assert_eq!(decode(7, v6_default), Some(def));
 }
@@ -429,4 +472,93 @@ fn full_capacity_v8_record_survives_round_trip_and_power_loss_mid_write() {
     s.save(&base).unwrap();
     s.save(&full).unwrap();
     assert_eq!(s.load(), full);
+}
+
+fn write_raw_record(flash: &mut Flash, half_index: usize, format: u8, seq: u32, payload: &[u8]) {
+    let half_bytes = (SETTINGS.size / 2) as usize;
+    let offset = half_index * half_bytes;
+    let mut head = [0u8; 20];
+    head[0..4].copy_from_slice(b"KSET");
+    head[4] = format;
+    head[8..12].copy_from_slice(&seq.to_le_bytes());
+    head[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    let covered = if format >= 7 { &head[4..16] } else { &head[8..16] };
+    let crc = kumi_layout::crc32_update(kumi_layout::crc32_update(0xFFFF_FFFF, covered), payload) ^ 0xFFFF_FFFF;
+    head[16..20].copy_from_slice(&crc.to_le_bytes());
+    flash.data[offset..offset + SECTOR as usize].fill(0xFF);
+    flash.data[offset..offset + 20].copy_from_slice(&head);
+    flash.data[offset + 20..offset + 20 + payload.len()].copy_from_slice(payload);
+}
+
+fn encode_v8(settings: &StoredSettings) -> std::vec::Vec<u8> {
+    let mut out = [0u8; MAX_RECORD];
+    let v9_len = encode(settings, &mut out).unwrap();
+    let mut tail = [0u8; 256];
+    let tail_v9 = postcard::to_slice(
+        &(settings.jack_settings, settings.hw_volume, settings.sound_engine, settings.hold_settings),
+        &mut tail,
+    )
+    .unwrap()
+    .len();
+    out[..v9_len - tail_v9].to_vec()
+}
+
+#[test]
+fn save_preserving_older_keeps_last_v8_sector_across_repeated_trial_saves_and_power_cuts() {
+    let mut original = sample();
+    original.jack_settings = JackSettings::default();
+    original.hw_volume = HwVolumeSettings::default();
+    original.sound_engine = SoundEngineSettings::default();
+    original.hold_settings = HoldSettings::default();
+    let v8_bytes = encode_v8(&original);
+
+    let mut flash = Flash::new();
+    write_raw_record(&mut flash, 0, 8, 10, &v8_bytes);
+    write_raw_record(&mut flash, 1, 8, 11, &v8_bytes);
+    let half1 = (SETTINGS.size / 2) as usize;
+    let preserved_v8_half = flash.data[half1..half1 + SECTOR as usize].to_vec();
+
+    let mut s = store(flash);
+    assert_eq!(s.load(), original);
+
+    let mut latest = original.clone();
+    for step in 1..=5i16 {
+        latest.hw_volume.hw_volume_centi_db = -step * 100;
+        latest.sound_engine.dsee = step % 2 == 1;
+        s.save_preserving_older(&latest).unwrap();
+        assert_eq!(s.load(), latest);
+    }
+
+    let mut flash = s.into_inner();
+    assert_eq!(flash.data[0..4], *b"KSET");
+    assert_eq!(flash.data[4], FORMAT);
+    assert_eq!(flash.data[half1..half1 + SECTOR as usize], preserved_v8_half);
+
+    let mut v8_fallback = Flash::new();
+    v8_fallback.data[half1..half1 + SECTOR as usize].copy_from_slice(&flash.data[half1..half1 + SECTOR as usize]);
+    assert_eq!(store(v8_fallback).load(), original);
+
+    for budget in [0usize, 1, 16, 64] {
+        let mut cut_flash = Flash::new();
+        cut_flash.data.copy_from_slice(&flash.data);
+        cut_flash.budget = Some(budget);
+        let mut s = store(cut_flash);
+        let mut next = latest.clone();
+        next.hw_volume.hw_volume_centi_db = -2500;
+        assert!(s.save_preserving_older(&next).is_err());
+        let mut after = s.into_inner();
+        after.budget = None;
+        assert_eq!(after.data[half1..half1 + SECTOR as usize], preserved_v8_half);
+        let expected_after_cut = if budget == 0 { &latest } else { &original };
+        assert_eq!(&store(after).load(), expected_after_cut);
+    }
+
+    let mut confirmed = store(flash);
+    let mut post_confirm = latest.clone();
+    post_confirm.hw_volume.hw_volume_centi_db = -3000;
+    confirmed.save(&post_confirm).unwrap();
+    flash = confirmed.into_inner();
+    assert_eq!(flash.data[4], FORMAT);
+    assert_eq!(flash.data[half1 + 4], FORMAT);
+    assert_eq!(store(flash).load(), post_confirm);
 }

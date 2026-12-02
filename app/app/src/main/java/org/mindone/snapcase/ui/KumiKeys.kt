@@ -2,6 +2,7 @@
 package org.mindone.snapcase.ui
 
 import android.view.KeyEvent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,10 @@ import org.mindone.snapcase.R
 import org.mindone.snapcase.data.AppPreferences
 import org.mindone.snapcase.kumi.CaseHotkey
 import org.mindone.snapcase.kumi.HidUsages
+import org.mindone.snapcase.kumi.HoldChord
+import org.mindone.snapcase.kumi.HoldMode
+import org.mindone.snapcase.kumi.HoldSettings
+import org.mindone.snapcase.kumi.HoldStatus
 import org.mindone.snapcase.kumi.KeyAction
 import org.mindone.snapcase.kumi.KeyCombo
 import org.mindone.snapcase.kumi.KeyConfig
@@ -173,6 +178,31 @@ fun KumiKeysScreen(
             if (state.device != null && !state.keepsSettings) {
                 item { Note(stringResource(R.string.kumi_keys_ram_note), MaterialTheme.colorScheme.error) }
             }
+            if (state.holdStatus != null && state.holdStatus!!.mode != HoldMode.Off) {
+                val activeHold = state.holdStatus!!
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { kumi.setHoldMode(HoldMode.Off) },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.kumi_hold_active_banner,
+                                stringResource(holdModeName(activeHold.mode)),
+                                activeHold.blockedEvents,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
             if (state.keyboard?.capsWord == true) {
                 item {
                     StatusPill(
@@ -188,6 +218,7 @@ fun KumiKeysScreen(
                         Card(
                             Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -326,6 +357,16 @@ fun KumiKeysScreen(
                 }
                 else -> {
                     if (state.connected) {
+                        state.holdSettings?.let { hold ->
+                            item {
+                                HoldLockCard(
+                                    settings = hold,
+                                    status = state.holdStatus ?: HoldStatus(),
+                                    onSettings = { kumi.setHoldSettings(it) },
+                                    onMode = { kumi.setHoldMode(it) },
+                                )
+                            }
+                        }
                         item {
                             val activeMacros = state.macros.count { it != null && it.steps.isNotEmpty() }
                             SectionCard(
@@ -616,7 +657,120 @@ private fun hotkeyTitle(hotkey: CaseHotkey): Int = when (hotkey) {
     CaseHotkey.ToggleLineOut -> R.string.kumi_hotkey_toggle_line_out
     CaseHotkey.ToggleLoudness -> R.string.kumi_hotkey_toggle_loudness
     CaseHotkey.ToggleCapsWord -> R.string.kumi_hotkey_toggle_caps_word
+    CaseHotkey.HwVolumeUp -> R.string.kumi_hotkey_hw_vol_up
+    CaseHotkey.HwVolumeDown -> R.string.kumi_hotkey_hw_vol_down
+    CaseHotkey.CycleHold -> R.string.kumi_hotkey_cycle_hold
 }
+
+private fun holdModeName(mode: HoldMode): Int = when (mode) {
+    HoldMode.Off -> R.string.kumi_hold_off
+    HoldMode.TransportOnly -> R.string.kumi_hold_transport
+    HoldMode.FullLock -> R.string.kumi_hold_full
+}
+
+private fun holdChordName(chord: HoldChord): Int = when (chord) {
+    HoldChord.AltEnter -> R.string.kumi_hold_chord_alt_enter
+    HoldChord.AltBackspace -> R.string.kumi_hold_chord_alt_bs
+    HoldChord.ShiftEnter -> R.string.kumi_hold_chord_shift_enter
+    HoldChord.Disabled -> R.string.kumi_hold_off
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HoldLockCard(
+    settings: HoldSettings,
+    status: HoldStatus,
+    onSettings: (HoldSettings) -> Unit,
+    onMode: (HoldMode) -> Unit,
+) {
+    val segColors = SegmentedButtonDefaults.colors(
+        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
+        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    )
+    SectionCard(
+        title = stringResource(R.string.kumi_hold_title),
+        trailing = {
+            StatusPill(
+                text = stringResource(holdModeName(status.mode)),
+                containerColor = if (status.mode == HoldMode.Off) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (status.mode == HoldMode.Off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        },
+    ) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            HoldMode.entries.forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = status.mode == mode,
+                    onClick = { if (status.mode != mode) onMode(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index, HoldMode.entries.size),
+                    colors = segColors,
+                    icon = {},
+                ) {
+                    Text(stringResource(holdModeName(mode)), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(stringResource(R.string.kumi_hold_default_mode), style = MaterialTheme.typography.labelLarge)
+        val lockModes = listOf(HoldMode.TransportOnly, HoldMode.FullLock)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            lockModes.forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = settings.defaultMode == mode,
+                    onClick = { if (settings.defaultMode != mode) onSettings(settings.copy(defaultMode = mode)) },
+                    shape = SegmentedButtonDefaults.itemShape(index, lockModes.size),
+                    colors = segColors,
+                    icon = {},
+                ) {
+                    Text(stringResource(holdModeName(mode)), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(stringResource(R.string.kumi_hold_chord_label), style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            HoldChord.entries.forEach { chord ->
+                val selected = settings.chord == chord
+                Surface(
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .clickable { if (settings.chord != chord) onSettings(settings.copy(chord = chord)) },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            stringResource(holdChordName(chord)),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        MillisSlider(
+            label = stringResource(R.string.kumi_hold_duration),
+            value = settings.chordHoldMs,
+            min = KumiLimits.HOLD_MIN_MS,
+            max = KumiLimits.HOLD_MAX_MS,
+            step = 100,
+        ) { onSettings(settings.copy(chordHoldMs = it)) }
+        Note(stringResource(R.string.kumi_hold_note))
+    }
+}
+
+private val SCROLL_ACTIONS = listOf(MouseAction.WheelUp, MouseAction.WheelDown)
 
 private fun mouseActionTitle(action: MouseAction): Int = when (action) {
     MouseAction.MoveUp -> R.string.kumi_mouse_up
@@ -631,7 +785,7 @@ private fun mouseActionTitle(action: MouseAction): Int = when (action) {
 }
 
 private enum class ActionType {
-    KEY, CHORD, MEDIA, LAYER_HOLD, LAYER_TOGGLE, TAP_HOLD_MOD, TAP_HOLD_LAYER, ONE_SHOT, MACRO, CASE_HOTKEY, CAPS_WORD, MOUSE, DISABLED,
+    KEY, CHORD, MEDIA, LAYER_HOLD, LAYER_TOGGLE, TAP_HOLD_MOD, TAP_HOLD_LAYER, ONE_SHOT, MACRO, CASE_HOTKEY, CAPS_WORD, SCROLL, DISABLED,
 }
 
 private fun actionTypeName(type: ActionType): Int = when (type) {
@@ -646,7 +800,7 @@ private fun actionTypeName(type: ActionType): Int = when (type) {
     ActionType.MACRO -> R.string.kumi_action_macro
     ActionType.CASE_HOTKEY -> R.string.kumi_action_case_hotkey
     ActionType.CAPS_WORD -> R.string.kumi_action_caps_word
-    ActionType.MOUSE -> R.string.kumi_action_mouse
+    ActionType.SCROLL -> R.string.kumi_action_mouse
     ActionType.DISABLED -> R.string.kumi_action_disabled
 }
 
@@ -661,7 +815,7 @@ private fun AddKeyDialog(layer: Int, layers: Int, onDismiss: () -> Unit, onAdd: 
     var media by remember { mutableIntStateOf(HidUsages.consumer.keys.first()) }
     var macroSlot by remember { mutableIntStateOf(0) }
     var hotkey by remember { mutableStateOf(CaseHotkey.CycleEq) }
-    var mouseAction by remember { mutableStateOf(MouseAction.LeftClick) }
+    var scrollAction by remember { mutableStateOf(MouseAction.WheelUp) }
     val layerTargets = HidUsages.layerTargets(layer, layers)
     var targetLayer by remember { mutableIntStateOf(layerTargets.firstOrNull() ?: 1) }
     val types = ActionType.entries.filter {
@@ -716,10 +870,10 @@ private fun AddKeyDialog(layer: Int, layers: Int, onDismiss: () -> Unit, onAdd: 
                         }
                     }
                     ActionType.CAPS_WORD -> Note(stringResource(R.string.kumi_action_caps_word_text))
-                    ActionType.MOUSE -> {
-                        val options = MouseAction.entries.mapIndexed { idx, act -> idx to stringResource(mouseActionTitle(act)) }
-                        Picker(stringResource(R.string.kumi_action_mouse), options, MouseAction.entries.indexOf(mouseAction)) {
-                            mouseAction = MouseAction.entries[it]
+                    ActionType.SCROLL -> {
+                        val options = SCROLL_ACTIONS.mapIndexed { idx, act -> idx to stringResource(mouseActionTitle(act)) }
+                        Picker(stringResource(R.string.kumi_action_mouse), options, SCROLL_ACTIONS.indexOf(scrollAction).coerceAtLeast(0)) {
+                            scrollAction = SCROLL_ACTIONS[it]
                         }
                     }
                     ActionType.DISABLED -> Note(stringResource(R.string.kumi_action_disabled_text))
@@ -739,7 +893,7 @@ private fun AddKeyDialog(layer: Int, layers: Int, onDismiss: () -> Unit, onAdd: 
                 ActionType.MACRO -> KeyAction.Macro(macroSlot)
                 ActionType.CASE_HOTKEY -> KeyAction.CaseControl(hotkey)
                 ActionType.CAPS_WORD -> KeyAction.CapsWord
-                ActionType.MOUSE -> KeyAction.Mouse(mouseAction)
+                ActionType.SCROLL -> KeyAction.Mouse(scrollAction)
                 ActionType.DISABLED -> KeyAction.Disabled
             }
             TextButton(onClick = { onAdd(KeymapEntry(layer, source, action)) }, enabled = action.valid) {
@@ -764,9 +918,9 @@ private fun ComboEditorDialog(
     var media by remember { mutableIntStateOf(HidUsages.consumer.keys.first()) }
     var macroSlot by remember { mutableIntStateOf(0) }
     var hotkey by remember { mutableStateOf(CaseHotkey.CycleEq) }
-    var mouseAction by remember { mutableStateOf(MouseAction.LeftClick) }
+    var scrollAction by remember { mutableStateOf(MouseAction.WheelUp) }
     val comboTypes = listOf(
-        ActionType.KEY, ActionType.CHORD, ActionType.MEDIA, ActionType.CAPS_WORD, ActionType.MOUSE, ActionType.MACRO, ActionType.CASE_HOTKEY,
+        ActionType.KEY, ActionType.CHORD, ActionType.MEDIA, ActionType.CAPS_WORD, ActionType.SCROLL, ActionType.MACRO, ActionType.CASE_HOTKEY,
     )
 
     val action = when (type) {
@@ -774,7 +928,7 @@ private fun ComboEditorDialog(
         ActionType.CHORD -> HidUsages.chord(target, modifiers)
         ActionType.MEDIA -> KeyAction.Consumer(media)
         ActionType.CAPS_WORD -> KeyAction.CapsWord
-        ActionType.MOUSE -> KeyAction.Mouse(mouseAction)
+        ActionType.SCROLL -> KeyAction.Mouse(scrollAction)
         ActionType.MACRO -> KeyAction.Macro(macroSlot)
         ActionType.CASE_HOTKEY -> KeyAction.CaseControl(hotkey)
         else -> KeyAction.Disabled
@@ -801,10 +955,10 @@ private fun ComboEditorDialog(
                     }
                     ActionType.MEDIA -> Picker(stringResource(R.string.kumi_action_media), HidUsages.consumer.entries.map { it.key to it.value }, media) { media = it }
                     ActionType.CAPS_WORD -> Note(stringResource(R.string.kumi_action_caps_word_text))
-                    ActionType.MOUSE -> {
-                        val options = MouseAction.entries.mapIndexed { idx, act -> idx to stringResource(mouseActionTitle(act)) }
-                        Picker(stringResource(R.string.kumi_action_mouse), options, MouseAction.entries.indexOf(mouseAction)) {
-                            mouseAction = MouseAction.entries[it]
+                    ActionType.SCROLL -> {
+                        val options = SCROLL_ACTIONS.mapIndexed { idx, act -> idx to stringResource(mouseActionTitle(act)) }
+                        Picker(stringResource(R.string.kumi_action_mouse), options, SCROLL_ACTIONS.indexOf(scrollAction).coerceAtLeast(0)) {
+                            scrollAction = SCROLL_ACTIONS[it]
                         }
                     }
                     ActionType.MACRO -> {

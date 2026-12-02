@@ -236,13 +236,13 @@ fun KumiEqScreen(
                 }
                 when (code) {
                     KeyEvent.KEYCODE_H -> {
-                        if (band.kind != BandKind.LowPass && band.kind != BandKind.HighPass) {
+                        if (band.kind.hasGain) {
                             updateBand(band.copy(gainCentiDb = (band.gainCentiDb - 50).coerceIn(-ParametricBand.MAX_GAIN_CENTI_DB, ParametricBand.MAX_GAIN_CENTI_DB)))
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_J -> {
-                        if (band.kind != BandKind.LowPass && band.kind != BandKind.HighPass) {
+                        if (band.kind.hasGain) {
                             updateBand(band.copy(gainCentiDb = (band.gainCentiDb + 50).coerceIn(-ParametricBand.MAX_GAIN_CENTI_DB, ParametricBand.MAX_GAIN_CENTI_DB)))
                             true
                         } else false
@@ -775,6 +775,7 @@ private fun EqBandsPage(
         Card(
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             Column(
@@ -800,6 +801,7 @@ private fun EqBandsPage(
         Card(
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -881,7 +883,7 @@ private fun EqBandsPage(
                         },
                         modifier = Modifier.weight(1f),
                     )
-                    if (currentBand.kind != BandKind.LowPass && currentBand.kind != BandKind.HighPass) {
+                    if (currentBand.kind.hasGain) {
                         SmallNudgeButton("−") {
                             val nextGain = (currentBand.gainCentiDb - 50).coerceIn(-ParametricBand.MAX_GAIN_CENTI_DB, ParametricBand.MAX_GAIN_CENTI_DB)
                             updateSelected(currentBand.copy(gainCentiDb = nextGain))
@@ -962,6 +964,7 @@ private fun InteractiveResponseCurve(
     val tertiary = MaterialTheme.colorScheme.tertiary
     val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
     val onSecondaryContainer = MaterialTheme.colorScheme.onSecondaryContainer
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val grid = MaterialTheme.colorScheme.outlineVariant
     val labelStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
     val textMeasurer = rememberTextMeasurer()
@@ -1014,6 +1017,7 @@ private fun InteractiveResponseCurve(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1048,7 +1052,7 @@ private fun InteractiveResponseCurve(
                             var bestDist = Float.MAX_VALUE
                             bandsNow.forEachIndexed { idx, band ->
                                 val bx = hzToX(band.frequencyHz.toDouble())
-                                val by = dbToY(if (band.kind == BandKind.LowPass || band.kind == BandKind.HighPass) 0.0 else band.gainCentiDb / 100.0)
+                                val by = dbToY(if (!band.kind.hasGain) 0.0 else band.gainCentiDb / 100.0)
                                 val dist = hypot(down.position.x - bx, down.position.y - by)
                                 if (dist < bestDist && dist <= hitRadius) {
                                     bestDist = dist
@@ -1074,7 +1078,7 @@ private fun InteractiveResponseCurve(
                                     moved = true
                                     val band = working.getOrNull(picked) ?: return@drag
                                     val nextHz = xToHz(change.position.x)
-                                    val nextGain = if (band.kind == BandKind.LowPass || band.kind == BandKind.HighPass) {
+                                    val nextGain = if (!band.kind.hasGain) {
                                         0
                                     } else {
                                         val g = yToCentiDb(change.position.y)
@@ -1125,7 +1129,7 @@ private fun InteractiveResponseCurve(
                     drawLine(grid.copy(alpha = 0.45f), Offset(xx, 0f), Offset(xx, size.height), strokeWidth = 1f)
                 }
 
-                drawRtaSpectrum(spectrumVisual, tertiary, primary, minHz = EQ_MIN_HZ, logSpan = EQ_LOG_SPAN)
+                drawRtaSpectrum(spectrumVisual, secondary, primary, minHz = EQ_MIN_HZ, logSpan = EQ_LOG_SPAN)
 
                 val zeroY = y(0.0)
                 val stepX = size.width / (FastEqCurve.POINTS - 1).toFloat()
@@ -1139,7 +1143,7 @@ private fun InteractiveResponseCurve(
                     }
                     drawPath(
                         totalPath,
-                        color = secondary.copy(alpha = 0.65f),
+                        color = onSurfaceVariant.copy(alpha = 0.72f),
                         style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, pathEffect = dashEffect),
                     )
                 }
@@ -1161,8 +1165,8 @@ private fun InteractiveResponseCurve(
                     }
                     bandFillPath.lineTo(size.width, zeroY)
                     bandFillPath.close()
-                    drawPath(bandFillPath, color = tertiary.copy(alpha = 0.14f))
-                    drawPath(bandPath, color = tertiary.copy(alpha = 0.55f), style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(bandFillPath, color = tertiary.copy(alpha = 0.16f))
+                    drawPath(bandPath, color = tertiary.copy(alpha = 0.62f), style = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round))
                 }
 
                 path.reset()
@@ -1187,7 +1191,7 @@ private fun InteractiveResponseCurve(
                 profile.bands.forEachIndexed { idx, band ->
                     val isSelected = idx == selectedIndex
                     val cx = x(band.frequencyHz.toDouble())
-                    val cy = y(if (band.kind == BandKind.LowPass || band.kind == BandKind.HighPass) 0.0 else band.gainCentiDb / 100.0)
+                    val cy = y(if (!band.kind.hasGain) 0.0 else band.gainCentiDb / 100.0)
                     val center = Offset(cx, cy)
                     if (isSelected) {
                         drawCircle(primary.copy(alpha = 0.22f), radius = 18.dp.toPx(), center = center)
@@ -1222,7 +1226,7 @@ private fun InteractiveResponseCurve(
                 } else {
                     "${selectedBand.frequencyHz} Hz"
                 }
-                val gainStr = if (selectedBand.kind == BandKind.LowPass || selectedBand.kind == BandKind.HighPass) {
+                val gainStr = if (!selectedBand.kind.hasGain) {
                     stringResource(bandKindName(selectedBand.kind))
                 } else {
                     centiDb(selectedBand.gainCentiDb)
@@ -1231,6 +1235,7 @@ private fun InteractiveResponseCurve(
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.90f),
                     shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
                 ) {
                     Text(
@@ -1246,11 +1251,11 @@ private fun InteractiveResponseCurve(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("20", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                Text("100", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                Text("1k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                Text("10k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                Text("20k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                Text("20", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                Text("100", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                Text("1k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                Text("10k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                Text("20k", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
             }
         }
     }
@@ -1294,6 +1299,14 @@ private fun EqSlotsPage(
                         onClick = { onSelectSlot(idx) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isLive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+                                isSelected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
                         colors = CardDefaults.cardColors(
                             containerColor = when {
                                 isLive -> MaterialTheme.colorScheme.primaryContainer
@@ -1584,4 +1597,5 @@ fun bandKindName(kind: BandKind): Int = when (kind) {
     BandKind.HighShelf -> R.string.kumi_band_high_shelf
     BandKind.LowPass -> R.string.kumi_band_low_pass
     BandKind.HighPass -> R.string.kumi_band_high_pass
+    BandKind.AllPass -> R.string.kumi_band_all_pass
 }

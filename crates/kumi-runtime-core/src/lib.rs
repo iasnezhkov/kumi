@@ -190,7 +190,10 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
         if self.incoming.is_some() || self.reboot.is_some() {
             return Err(CaseError::Busy);
         }
-        Store::new(&mut self.flash).map_err(|_| CaseError::HardwareFault)?.save(settings).map_err(|_| CaseError::HardwareFault)
+        let preserve_older = !self.is_confirmed();
+        let mut store = Store::new(&mut self.flash).map_err(|_| CaseError::HardwareFault)?;
+        let saved = if preserve_older { store.save_preserving_older(settings) } else { store.save(settings) };
+        saved.map_err(|_| CaseError::HardwareFault)
     }
 
     #[inline(never)]

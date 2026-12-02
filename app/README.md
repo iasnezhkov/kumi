@@ -11,8 +11,13 @@ The app talks to both **Kumi firmware** (`1209:0001`, vendor interface `FF/4B/01
 firmware** (`0661:0881`, read-only legacy view), and handles guided backup, installation, signed
 A/B updates, and bit-for-bit return to stock through the immutable boot ROM (`0666:0888`).
 
-## Highlights (`1.2.0`)
+## Highlights (`1.3.0`)
 
+- **Pure monochrome AMOLED theme &amp; Sound Mode presets:** Pure `#000000`–`#222222` monochrome dark
+  surfaces with warm gold primary accents across the app and Kumi Strip IME (plus a Settings toggle
+  for system Material colors). Global Sony-style sound mode presets (`Direct` with one-tap persisted
+  previous-state restore, `Hi-Fi NOS`, `Walkman`, `Commute`, and up to 3 user-saved sound snapshots)
+  switch DSP and DAC filter state without touching volume, safety limit, Line-Out, or auto-impedance.
 - **Guided Stock to Kumi installer &amp; per-case backups:** Runs the Rust `kumi-flasher` and
   `kumi-install` code directly via `libkumi_jni.so`. Verifies Ed25519 `.kumi` bundles before
   opening USB, saves a double-read verified 4 MiB stock backup with `fsync` keyed per case serial
@@ -21,27 +26,34 @@ A/B updates, and bit-for-bit return to stock through the immutable boot ROM (`06
 - **OPSP-1 host pairing &amp; privacy:** Pairs the phone once via the physical `LShift + Backspace`
   (2 s) chord. The host Ed25519 seed is wrapped in Android Keystore AES-256-GCM (excluded from cloud
   backup and device transfer). Supports Home pairing prompts, per-host revocation, Tier-2 unpair,
-  and on-demand rotation of the SipHash-2-4 USB serial (with automatic stock-backup re-tagging).
-- **Audio &amp; live DSP control:** 24-band post-DSP RTA spline (60/96 fps interpolated behind EQ
+  session lock, clean background USB interface release, and on-demand rotation of the SipHash-2-4
+  USB serial (with automatic stock-backup re-tagging).
+- **Audio, hardware volume &amp; Sound Engine DSP:** 120-step CS43198 hardware volume (`-60..0 dB`,
+  `0.5 dB` steps, per-tier memory), HPLOAD auto-impedance with auto-gain (`LowPowerLv` 1 Vrms /
+  `AdaptiveHv` / `FixedHv` 2 Vrms), per-tier safety caps, and auto-EQ switching, plus Sound Engine
+  DSP (`DC Phase Linearizer`, `Vinyl Processor` + Arm Resonance, `DSEE`, and `2×`/`4×` PCM
+  oversampling). Also controls 24-band post-DSP RTA spline (60/96 fps interpolated behind EQ
   curves, no `RECORD_AUDIO` permission), EBU R128 LUFS / True-Peak (`dBTP`) meter and optional
   Auto-Level, two-layer 10-band parametric EQ (Headphone Base / AutoEQ + 4 flash slots + 5-band Tone
   + Subsonic high-pass + Mono-Bass crossover + 16 built-in presets), ISO 226 dynamic loudness,
-  spatial crossfeed, soft peak limiter, fixed 2 Vrms Line-Out (with automatic headphone volume
-  save/restore), Class-H / 1 Vrms LV output stage, DAC digital filters, volume limit, L/R balance,
-  DSD Direct, vertical/horizontal stereo VU meters, DC + 1 kHz AC impedance measurement, and
-  L/R/Phase test tones. Audio controls stay editable even when the 3.5 mm jack is unplugged and the
-  USB DAC is asleep.
-- **Hardware keys &amp; layers:** 4 in-case key layers, tap-hold, one-shot modifiers, Caps Word,
-  8 combos, HID mouse keys, 8 macros, 5 built-in 36-key presets (Clicks / BlackBerry / one-hand /
-  Russian hardware layout), Stay-awake toggle, and configurable firmware Hardware Media Gestures
+  spatial crossfeed, soft peak limiter, fixed 2 Vrms Line-Out, DAC digital filters, L/R balance,
+  DSD Direct, vertical/horizontal stereo VU meters, opt-in charger-plug playback resume, and
+  L/R/Phase test tones. Audio controls stay editable even when the 3.5 mm jack is unplugged.
+- **Hardware keys, HOLD &amp; layers:** 4 in-case key layers, tap-hold, one-shot modifiers, Caps Word,
+  8 combos, 8 macros, 5 built-in 36-key presets (Clicks / BlackBerry / one-hand / Russian hardware
+  layout), hardware HOLD / Pocket Lock (`LAlt + Enter`, `TransportOnly` or `FullLock`), instant
+  jack-unplug auto-pause, Stay-awake toggle, and configurable firmware Hardware Media Gestures
   (`180 / 240 / 320 ms` tap window).
-- **Kumi Strip IME:** Compact 46 dp bottom autocomplete bar for physical keyboard typing (works on
-  Android 15–17 without shifting the app viewport). Built-in physical layout translator for 20
-  languages (`EN`, `RU`, `UK`, `JA` Mozc Romaji, `KO` 2-beolsik Hangul, `ZH-CN` and `ZH-TW` Rime +
-  OpenCC Pinyin bundled offline; `ES`, `DE`, `FR`, `IT`, `PT`, `PL`, `NL`, `TR`, `CS`, `SV`, `FI`,
-  `RO`, `HU` as pinned downloadable packs), typing haptics, emoji search, RAM-only clipboard history
-  (1 h TTL, expired unpinned items pruned on read), text snippets, and strict incognito/password
-  field guards (`IME_FLAG_NO_PERSONALIZED_LEARNING`).
+- **Kumi Strip IME &amp; auto-switch:** Compact 46 dp bottom autocomplete bar for physical keyboard
+  typing (works on Android 15–17 without shifting the app viewport). Switches automatically to Kumi
+  Strip when the case attaches and restores the previous keyboard on detach (two-way with
+  `WRITE_SECURE_SETTINGS`, automatic restore on detach without special permissions), and keeps a
+  virtual keyboard switcher reachable in password fields when detached. Built-in layout translator
+  for 20 languages (`EN`, `RU`, `UK`, `JA` Mozc Romaji, `KO` 2-beolsik Hangul, `ZH-CN` and `ZH-TW`
+  Rime + OpenCC Pinyin bundled offline; `ES`, `DE`, `FR`, `IT`, `PT`, `PL`, `NL`, `TR` with Turkish
+  `i`/`İ` casing, `CS`, `SV`, `FI`, `RO`, `HU` as pinned downloadable packs), typing haptics, emoji
+  search, RAM-only clipboard history (1 h TTL, pruned on read), text snippets, and strict
+  incognito/password field guards (`IME_FLAG_NO_PERSONALIZED_LEARNING`).
 - **System Shortcuts &amp; keyboard navigation:** Powered by the `Kumi Keyboard Shortcuts`
   Accessibility service (no root needed): Home screen instant type-to-search app overlay (works on
   any launcher), optional Backspace-as-Back outside text fields (with 4-layer text-field guards,
