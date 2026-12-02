@@ -77,8 +77,7 @@ impl Detector {
         self.initialized = true;
     }
 
-    pub fn init_and_sample<R: Registers>(&mut self, registers: &mut R, polls: u32) -> Jack {
-        self.init(registers);
+    pub fn sample_now<R: Registers>(&mut self, registers: &mut R, polls: u32) -> Jack {
         for _ in 0..polls {
             if registers.read(LRADC_PENDING) & LRADC0_READY != 0 {
                 let raw = registers.read(LRADC0_DATA) & 0x3FF;
@@ -95,6 +94,11 @@ impl Detector {
             registers.delay_us(100);
         }
         Jack::Unknown
+    }
+
+    pub fn init_and_sample<R: Registers>(&mut self, registers: &mut R, polls: u32) -> Jack {
+        self.init(registers);
+        self.sample_now(registers, polls)
     }
 
     pub fn state(&self) -> Jack {

@@ -16,7 +16,7 @@ pub const IRQ_USB_MAC: u32 = 34;
 pub const MEIE_BIT: u32 = 1 << 11;
 
 pub const fn priority_address(source: u32) -> usize {
-    PRIORITY_BASE + 4 * (source as usize - 1)
+    PRIORITY_BASE + 4 * (source.saturating_sub(1) as usize)
 }
 
 pub const fn enable_masks(sources: &[u32]) -> [u32; 2] {

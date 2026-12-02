@@ -185,6 +185,10 @@ impl Provider for Firmware {
         })
     }
 
+    fn auth_lock(&mut self) -> Ack {
+        Ok(())
+    }
+
     fn subscribe(&mut self, events: EventMask) -> EventsResult {
         let available = (EventMask::KEYS | EventMask::LOG).with(EventMask::UART, self.developer().is_ok());
         let granted = events & available;

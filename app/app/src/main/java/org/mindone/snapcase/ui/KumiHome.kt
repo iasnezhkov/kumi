@@ -3,6 +3,7 @@ package org.mindone.snapcase.ui
 
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -111,6 +113,7 @@ fun KumiHomeScreen(
     catalog: StateFlow<CatalogState>,
     math: EqMath,
     onOpenAudio: () -> Unit,
+    onOpenDap: () -> Unit = {},
     onOpenEq: (Int) -> Unit,
     onOpenKeys: () -> Unit,
     onOpenIme: () -> Unit,
@@ -159,6 +162,7 @@ fun KumiHomeScreen(
     }
 
     val shSound = stringResource(R.string.kumi_tab_audio)
+    val shPlayer = stringResource(R.string.kumi_dap_title)
     val shEq = stringResource(R.string.eq_title)
     val shKeys = stringResource(R.string.kumi_tab_keys)
     val shCase = stringResource(R.string.kumi_tab_case)
@@ -171,6 +175,7 @@ fun KumiHomeScreen(
     val homeKeys = rememberMnemonicKeys(
         specs = listOf(
             ShortcutSpec("sound", shSound, KeyEvent.KEYCODE_S),
+            ShortcutSpec("player", shPlayer, KeyEvent.KEYCODE_P),
             ShortcutSpec("eq", shEq, KeyEvent.KEYCODE_E),
             ShortcutSpec("keys", shKeys, KeyEvent.KEYCODE_K),
             ShortcutSpec("case", shCase, KeyEvent.KEYCODE_C),
@@ -189,6 +194,7 @@ fun KumiHomeScreen(
         shortcuts = if (good) {
             listOfNotNull(
                 homeKeys.pair("sound"),
+                homeKeys.pair("player"),
                 homeKeys.pair("eq"),
                 homeKeys.pair("keys"),
                 homeKeys.pair("case"),
@@ -217,6 +223,7 @@ fun KumiHomeScreen(
         }
         when (homeKeys.idFor(code)) {
             "sound" -> if (state.connected) { onOpenAudio(); true } else false
+            "player" -> if (state.connected) { onOpenDap(); true } else false
             "eq" -> if (state.connected) { onOpenEq(activeEq ?: lastEqSlot); true } else false
             "keys" -> { onOpenKeys(); true }
             "case" -> { caseOpenTarget(); true }
@@ -271,6 +278,14 @@ fun KumiHomeScreen(
                         contentColor = if (audio.jack == Jack.Empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
+                IconButton(onClick = onOpenDap, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        painterResource(R.drawable.ic_graphic_eq),
+                        contentDescription = shPlayer,
+                        tint = if (stream != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             } else {
                 Spacer(Modifier.weight(1f))
             }
@@ -298,6 +313,7 @@ fun KumiHomeScreen(
                 Card(
                     Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(
@@ -708,6 +724,7 @@ private fun HomeEqStripCard(
         onClick = { onOpenEq(defaultSlot) },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Box(
@@ -842,6 +859,10 @@ private fun SlotDotChip(label: String, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         shape = CircleShape,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.48f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.height(26.dp).clip(CircleShape).clickable(onClick = onClick),
     ) {
         Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
@@ -866,6 +887,10 @@ private fun HomeNavTile(
         onClick = onClick,
         modifier = modifier.height(66.dp),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
         colors = CardDefaults.cardColors(containerColor = bg, contentColor = fg),
     ) {
         Column(
@@ -907,6 +932,10 @@ private fun QuickTogglePill(
         shape = RoundedCornerShape(14.dp),
         color = bg,
         contentColor = fg,
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 7.dp),
@@ -933,6 +962,7 @@ private fun CompactShortcutButton(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.height(41.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
     ) {
         Row(

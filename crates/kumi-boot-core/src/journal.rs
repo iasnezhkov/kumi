@@ -72,6 +72,7 @@ impl BootState {
         &mut self.slots[slot.index()]
     }
 
+    #[inline(never)]
     pub fn encode(&self) -> [u8; RECORD_SIZE] {
         let mut out = [0u8; RECORD_SIZE];
         out[0..2].copy_from_slice(&MAGIC);
@@ -107,6 +108,7 @@ impl BootState {
         out
     }
 
+    #[inline(never)]
     pub fn decode(bytes: &[u8; RECORD_SIZE]) -> Option<Self> {
         if bytes[0..2] != MAGIC || bytes[2] != FORMAT || crc32(&bytes[..28]) != get32(bytes, 28) {
             return None;

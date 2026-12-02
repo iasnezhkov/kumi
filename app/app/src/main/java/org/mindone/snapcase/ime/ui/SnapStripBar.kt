@@ -93,7 +93,7 @@ fun SnapStripRoot(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     when {
-                        !state.hasHardwareKeyboard && state.suggestions.isEmpty() && state.variations.isEmpty() -> {
+                        !state.hasHardwareKeyboard && (state.isPasswordField || (state.suggestions.isEmpty() && state.variations.isEmpty())) -> {
                             Surface(
                                 onClick = onSwitchVirtualKeyboard,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -185,7 +185,7 @@ fun SnapStripRoot(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 LocaleVariations.extrasFor(state.lang).forEach { ch ->
-                                    val display = LocaleVariations.shiftExtra(ch, state.effectiveUpper)
+                                    val display = LocaleVariations.shiftExtra(ch, state.effectiveUpper, state.lang)
                                     StripActionChip(
                                         text = display,
                                         highlighted = state.effectiveUpper && display != ch,

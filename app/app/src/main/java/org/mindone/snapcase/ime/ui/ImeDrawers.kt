@@ -177,7 +177,7 @@ private fun SymbolsDrawer(state: ImeUiState, onInsertText: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         items(allSymbols) { symbol ->
-            val display = LocaleVariations.shiftExtra(symbol, state.effectiveUpper)
+            val display = LocaleVariations.shiftExtra(symbol, state.effectiveUpper, state.lang)
             Box(
                 modifier = Modifier
                     .height(30.dp)

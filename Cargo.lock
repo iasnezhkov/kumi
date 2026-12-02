@@ -329,6 +329,7 @@ dependencies = [
  "kumi-boot-core",
  "kumi-buxx",
  "kumi-client",
+ "kumi-dsp",
  "kumi-flasher",
  "kumi-icd",
  "kumi-install",

@@ -9,8 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mindone.snapcase.ime.dict.DictionaryPackManager
 import org.mindone.snapcase.ime.dict.NextWordPredictor
+import org.mindone.snapcase.ime.dict.PersonalDictionary
 import org.mindone.snapcase.ime.dict.SnapDictBinary
 import org.mindone.snapcase.ime.dict.SuggestionEngine
+import java.io.File
+import java.nio.file.Files
 
 class LatinLanguagesTest {
     private class FakeTarget : InputTarget {
@@ -243,5 +246,45 @@ class LatinLanguagesTest {
         val target = FakeTarget()
         proc.onCharTyped('i', physicalShifted = false, target = target)
         assertEquals("İ", target.activeComposing)
+    }
+
+    @Test
+    fun turkishCasingSuggestionsNextWordAndPersonalDict() {
+        val trText = "istanbul 50000\niçin 40000\nkız 30000\nıslak 20000\niyi 18000\nİstanbul 45000\n"
+        val trDict = SnapDictBinary.fromBytes(
+            SnapDictBinary.compileFromFrequencyText(trText, maxWords = 100, locale = StripLang.TR.locale()),
+        )
+
+        assertEquals("İçin", SuggestionEngine.applyCase("İcin", "için", "tr"))
+        assertEquals("İÇİN", SuggestionEngine.applyCase("ICIN", "için", "tr"))
+        assertEquals("İstanbul", SuggestionEngine.applyCase("Istanbul", "istanbul", "tr"))
+        assertEquals("Islak", SuggestionEngine.applyCase("Islak", "ıslak", "tr"))
+        assertEquals("İ", LocaleVariations.shiftExtra("i", true, StripLang.TR))
+        assertEquals("I", LocaleVariations.shiftExtra("ı", true, StripLang.TR))
+        assertEquals('I', PhysicalLayoutTranslator.uppercaseForLang('ı', StripLang.TR))
+
+        val engine = SuggestionEngine()
+        val istanbulFix = engine.suggest("Istanbul", "tr", trDict)
+        assertEquals("İstanbul", istanbulFix.autoCorrectCandidate)
+        val istanbulExact = engine.suggest("İstanbul", "tr", trDict)
+        assertEquals(null, istanbulExact.autoCorrectCandidate)
+        val kizFix = engine.suggest("kiz", "tr", trDict)
+        assertEquals("kız", kizFix.autoCorrectCandidate)
+        val icinFix = engine.suggest("İcin", "tr", trDict)
+        assertEquals("İçin", icinFix.autoCorrectCandidate)
+
+        val dir = Files.createTempDirectory("kumi-tr-dict").toFile()
+        try {
+            val personal = PersonalDictionary(dir)
+            personal.learn("tr", "İstanbul".lowercase(StripLang.TR.locale()))
+            assertTrue(personal.matching("tr", "istanbul").any { it.first == "istanbul" })
+            assertTrue(personal.forget("tr", "İstanbul"))
+
+            personal.learnBigram("tr", "merhaba", "iyi")
+            val predictor = NextWordPredictor(personal)
+            assertEquals("İyi", predictor.predict("merhaba", StripLang.TR, capitalize = true).first())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

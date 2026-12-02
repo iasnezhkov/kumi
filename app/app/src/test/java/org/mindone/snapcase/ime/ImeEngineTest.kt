@@ -420,4 +420,82 @@ class ImeEngineTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun detachedPasswordFieldStillShowsVirtualKeyboardSwitcher() {
+        assertTrue(
+            SnapStripImeService.shouldShowInputView(
+                stripEnabled = true,
+                editableInput = true,
+                actualPasswordField = true,
+                hasHardwareKeyboard = false,
+                alwaysShowStrip = true,
+                userDismissed = false,
+                showOnTypingOnly = true,
+                typingActive = false,
+            ),
+        )
+        assertTrue(
+            SnapStripImeService.shouldShowInputView(
+                stripEnabled = false,
+                editableInput = true,
+                actualPasswordField = true,
+                hasHardwareKeyboard = false,
+                alwaysShowStrip = false,
+                userDismissed = false,
+                showOnTypingOnly = true,
+                typingActive = false,
+            ),
+        )
+        assertTrue(
+            SnapStripImeService.shouldShowOnRequest(
+                flags = android.view.inputmethod.InputMethod.SHOW_EXPLICIT,
+                stripEnabled = true,
+                editableInput = true,
+                actualPasswordField = true,
+                hasHardwareKeyboard = false,
+                alwaysShowStrip = false,
+                userDismissed = false,
+                showOnTypingOnly = true,
+                typingActive = false,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldShowInputView(
+                stripEnabled = true,
+                editableInput = true,
+                actualPasswordField = true,
+                hasHardwareKeyboard = true,
+                alwaysShowStrip = true,
+                userDismissed = false,
+                showOnTypingOnly = false,
+                typingActive = true,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldShowOnRequest(
+                flags = android.view.inputmethod.InputMethod.SHOW_EXPLICIT,
+                stripEnabled = true,
+                editableInput = true,
+                actualPasswordField = true,
+                hasHardwareKeyboard = true,
+                alwaysShowStrip = true,
+                userDismissed = false,
+                showOnTypingOnly = false,
+                typingActive = true,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldShowInputView(
+                stripEnabled = true,
+                editableInput = false,
+                actualPasswordField = true,
+                hasHardwareKeyboard = false,
+                alwaysShowStrip = true,
+                userDismissed = false,
+                showOnTypingOnly = false,
+                typingActive = true,
+            ),
+        )
+    }
 }

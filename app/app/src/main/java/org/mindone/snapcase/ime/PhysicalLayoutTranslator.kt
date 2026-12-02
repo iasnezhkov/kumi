@@ -50,8 +50,11 @@ object PhysicalLayoutTranslator {
         KeyEvent.KEYCODE_B to 'b', KeyEvent.KEYCODE_N to 'n', KeyEvent.KEYCODE_M to 'm',
     )
 
-    fun uppercaseForLang(ch: Char, lang: StripLang): Char =
-        if (lang == StripLang.TR && ch == 'i') '\u0130' else ch.uppercaseChar()
+    fun uppercaseForLang(ch: Char, lang: StripLang): Char = when {
+        lang == StripLang.TR && ch == 'i' -> '\u0130'
+        lang == StripLang.TR && ch == '\u0131' -> 'I'
+        else -> ch.uppercaseChar()
+    }
 
     fun translate(
         keyCode: Int,

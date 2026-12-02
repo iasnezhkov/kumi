@@ -247,6 +247,7 @@ routes!(
     AuthVerify,
     AuthRevoke,
     AuthUnpair,
+    AuthLock,
     RotateSerial,
     SubscribeEvents,
     GetAudioStatus,

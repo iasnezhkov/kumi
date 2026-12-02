@@ -60,12 +60,14 @@ jobs:
           cargo clippy --locked -p kumi-jni --no-default-features -- -D warnings
           (cd firmware && cargo clippy --locked --release -- -D warnings)
           (cd firmware && cargo clippy --locked --release -p kumi-fw --features lab -- -D warnings)
+          (cd firmware && cargo clippy --locked --release -p kumi-fw --features webusb -- -D warnings)
       - name: Host tests, firmware builds, and emulator suite
         run: |
           cargo test --locked --workspace --release
           cargo run --locked --release -p kumi-client --example emulator-vectors > "$RUNNER_TEMP/rpc-vectors.json"
           (cd firmware && cargo build --locked --release && cp target/riscv32imc-unknown-none-elf/release/kumi-fw "$RUNNER_TEMP/kumi-fw.elf" && cp target/riscv32imc-unknown-none-elf/release/kumi-stage0 "$RUNNER_TEMP/kumi-stage0.elf")
           (cd firmware && cargo build --locked --release -p kumi-fw --features lab && cp target/riscv32imc-unknown-none-elf/release/kumi-fw "$RUNNER_TEMP/kumi-fw-lab.elf")
+          (cd firmware && cargo build --locked --release -p kumi-fw --features webusb)
           KUMI_RUNTIME_ELF="$RUNNER_TEMP/kumi-fw.elf" KUMI_LAB_RUNTIME_ELF="$RUNNER_TEMP/kumi-fw-lab.elf" KUMI_RPC_VECTORS="$RUNNER_TEMP/rpc-vectors.json" python tools/run_tests.py tools
       - name: RV32 target builds and package smoke test
         run: |

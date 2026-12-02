@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package org.mindone.snapcase.ime.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.VibrationAttributes
@@ -9,6 +11,7 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,12 +65,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -75,10 +80,12 @@ import kotlinx.coroutines.withContext
 import org.mindone.snapcase.R
 import org.mindone.snapcase.data.AppPreferences
 import org.mindone.snapcase.ime.HapticMode
+import org.mindone.snapcase.ime.ImeAutoSwitchMonitor
 import org.mindone.snapcase.ime.LongPressBehavior
 import org.mindone.snapcase.ime.StripLang
 import org.mindone.snapcase.ime.dict.DictionaryPackManager
 import org.mindone.snapcase.ime.dict.LanguagePackInfo
+import org.mindone.snapcase.remap.RemapAccessibilityService
 import org.mindone.snapcase.ui.CompactPageTabs
 import org.mindone.snapcase.ui.DismissibleErrorBanner
 import org.mindone.snapcase.ui.InlineTabHeader
@@ -123,6 +130,8 @@ fun ImeSettingsScreen(
     var autoOpenPicker by remember { mutableStateOf(false) }
     var imeEnabled by remember { mutableStateOf(isKumiImeEnabled(context, imm)) }
     var imeSelected by remember { mutableStateOf(isKumiImeSelected(context, imm)) }
+    var canWriteSecure by remember { mutableStateOf(ImeAutoSwitchMonitor.hasWriteSecureSettings(context)) }
+    val accessibilityActive by RemapAccessibilityService.activeFlow.collectAsStateWithLifecycle()
 
     val pulseHaptic: (Int) -> Unit = { ms ->
         if (vibrator != null && vibrator.hasVibrator()) {
@@ -137,11 +146,18 @@ fun ImeSettingsScreen(
     val refreshImeStatus: () -> Unit = {
         val enabled = isKumiImeEnabled(context, imm)
         val selected = enabled && isKumiImeSelected(context, imm)
+        val granted = ImeAutoSwitchMonitor.hasWriteSecureSettings(context)
+        val newlyEnabled = enabled && !imeEnabled
+        val newlyGranted = granted && !canWriteSecure
         imeEnabled = enabled
         imeSelected = selected
+        canWriteSecure = granted
+        if ((newlyGranted || newlyEnabled) && settings.imeAutoSwitchOnCase) {
+            ImeAutoSwitchMonitor.reconcileNow(context, forceSync = true)
+        }
         if (waitingForEnable && enabled) {
             waitingForEnable = false
-            if (!selected) autoOpenPicker = true
+            if (!selected && !(settings.imeAutoSwitchOnCase && granted)) autoOpenPicker = true
         }
     }
 
@@ -155,6 +171,15 @@ fun ImeSettingsScreen(
 
     LaunchedEffect(windowFocused) {
         if (windowFocused) refreshImeStatus()
+    }
+
+    LaunchedEffect(settings.imeAutoSwitchOnCase, imeEnabled, canWriteSecure, windowFocused) {
+        if (windowFocused && settings.imeAutoSwitchOnCase && imeEnabled && !canWriteSecure) {
+            while (!ImeAutoSwitchMonitor.hasWriteSecureSettings(context)) {
+                delay(1500L)
+            }
+            refreshImeStatus()
+        }
     }
 
     LaunchedEffect(autoOpenPicker) {
@@ -274,11 +299,37 @@ fun ImeSettingsScreen(
                         ImeSetupCard(
                             enabled = imeEnabled,
                             selected = imeSelected,
+                            autoSwitchReady = settings.imeAutoSwitchOnCase && canWriteSecure,
                             onOpenSettings = {
                                 waitingForEnable = true
                                 context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
                             },
                             onChooseKeyboard = { imm?.showInputMethodPicker() },
+                        )
+                    }
+                    item {
+                        ImeAutoSwitchCard(
+                            autoSwitchEnabled = settings.imeAutoSwitchOnCase,
+                            imeEnabled = imeEnabled,
+                            canWriteSecure = canWriteSecure,
+                            accessibilityActive = accessibilityActive,
+                            adbCommand = remember(context.packageName) { ImeAutoSwitchMonitor.adbGrantCommand(context) },
+                            onToggle = { enabled ->
+                                ImeAutoSwitchMonitor.setEnabled(context, enabled)
+                                if (enabled) {
+                                    scope.launch {
+                                        delay(200L)
+                                        refreshImeStatus()
+                                    }
+                                }
+                            },
+                            onOpenAccessibility = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                            onCopyCommand = { cmd ->
+                                context.getSystemService(ClipboardManager::class.java)
+                                    ?.setPrimaryClip(ClipData.newPlainText("adb", cmd))
+                            },
                         )
                     }
                     item {
@@ -533,18 +584,105 @@ fun ImeSettingsScreen(
 }
 
 @Composable
+private fun ImeAutoSwitchCard(
+    autoSwitchEnabled: Boolean,
+    imeEnabled: Boolean,
+    canWriteSecure: Boolean,
+    accessibilityActive: Boolean,
+    adbCommand: String,
+    onToggle: (Boolean) -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onCopyCommand: (String) -> Unit,
+) {
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000L)
+            copied = false
+        }
+    }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToggleRow(
+                title = stringResource(R.string.ime_auto_switch_title),
+                subtitle = stringResource(R.string.ime_auto_switch_desc),
+                checked = autoSwitchEnabled,
+                onCheckedChange = onToggle,
+            )
+            if (autoSwitchEnabled) {
+                when {
+                    !imeEnabled -> Note(stringResource(R.string.ime_auto_switch_need_ime))
+                    !canWriteSecure -> {
+                        Note(stringResource(R.string.ime_auto_switch_need_adb))
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                text = adbCommand,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onCopyCommand(adbCommand)
+                                copied = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (copied) R.string.ime_auto_switch_copied else R.string.ime_auto_switch_copy_cmd,
+                                ),
+                            )
+                        }
+                    }
+                    !accessibilityActive -> {
+                        Note(stringResource(R.string.ime_auto_switch_need_accessibility))
+                        FilledTonalButton(
+                            onClick = onOpenAccessibility,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.ime_auto_switch_open_accessibility))
+                        }
+                    }
+                    else -> {
+                        StatusPill(
+                            text = stringResource(R.string.ime_auto_switch_active),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ImeSetupCard(
     enabled: Boolean,
     selected: Boolean,
+    autoSwitchReady: Boolean,
     onOpenSettings: () -> Unit,
     onChooseKeyboard: () -> Unit,
 ) {
-    if (enabled && selected) {
+    if (enabled && (selected || autoSwitchReady)) {
         Surface(
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
         ) {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -560,7 +698,7 @@ private fun ImeSetupCard(
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.ime_setup_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        stringResource(R.string.ime_status_active),
+                        stringResource(if (selected) R.string.ime_status_active else R.string.ime_status_auto_ready),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                     )
@@ -705,7 +843,7 @@ private fun DictPackRow(
     onRemove: () -> Unit,
 ) {
     ListItem(
-        headlineContent = { Text("${pack.nativeName} (${pack.code.uppercase()})") },
+        headlineContent = { Text("${pack.nativeName} (${pack.code.uppercase(Locale.ROOT)})") },
         supportingContent = {
             Text(
                 when {

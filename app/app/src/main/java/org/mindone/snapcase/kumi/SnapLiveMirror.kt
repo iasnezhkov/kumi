@@ -134,6 +134,17 @@ object SnapLiveMirror {
         publish(next, sync = true)
     }
 
+    fun onCaseDetached() {
+        hardwareMediaGesturesActive = false
+    }
+
+    fun markBackground() {
+        val prev = _snapshot.value
+        if (!prev.connected) return
+        _snapshot.value = prev.copy(connected = false)
+        appContext?.let { ctx -> persistExecutor.execute { notifyObserver(ctx) } }
+    }
+
     fun clear() {
         hardwareMediaGesturesActive = false
         val prev = _snapshot.value

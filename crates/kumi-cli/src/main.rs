@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 mod audio;
+mod autoeq;
 mod brom;
 mod emulator;
 
@@ -19,18 +20,21 @@ use kumi_icd::{
     AuthVerifyRequest, COMBO_SLOTS, CaseError, CaseHotkey, ComboSlotUpdate, CrashReason, DevFault, DevFlashTest, DevI2c, DevPeek,
     DevPoke, DevUnlock, DevUnlockRequest, EventMask, FaultKind, HOST_LABEL_LEN, I2cRequest, KeyAction, KeyCombo, KeyConfig,
     KeymapEntry, MACRO_MAX_STEPS, MACRO_SLOTS, MAX_PAIRED_HOSTS, MAX_UNLOCK_SECONDS, MacroProgram, MacroSlotUpdate, MacroStep,
-    MouseAction, OutputSettings, PairHostRequest, PeekRequest, PokeRequest, RebootTarget, WORD_BLOCK,
+    MouseAction, OutputSettings, PairHostRequest, PeekRequest, PokeRequest, RebootTarget, SettingsScope, WORD_BLOCK,
 };
 use serde_json::{Value, json};
 
 const USAGE: &str =
-    "usage: kumi (--usb [--usb-device BUS:ADDR] | --emulator CONFIG [--server PATH] | --adb SERIAL --helper PATH --usb-path PATH [--deadline SECONDS]) COMMAND
+    "usage: kumi [--usb [--usb-device BUS:ADDR] | --emulator CONFIG [--server PATH] | --adb SERIAL --helper PATH --usb-path PATH [--deadline SECONDS]] [--format json|text] COMMAND
 commands:
-  info | ping | status | diagnostics | telemetry | meters | slots | keys [LAYER] | save | confirm
-  auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair
+  info | ping | status | presence | diagnostics | telemetry | meters | slots | keys [LAYER] | save | confirm
+  doctor              check USB transport, host pairing key, and live case health
+  completions bash|zsh|fish
+                      print shell completion script
+  auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair | auth lock
                       manage OPSP-1 paired hosts (Ed25519 challenge-response; pair/unpair need LShift+Backspace 2 s)
   serial rotate       rotate the per-case USB iSerialNumber privacy salt (requires paired host)
-  list                with --usb: list attached Kumi (1209:0001), boot ROM (0666:0888) and stock (0661:0881) USB devices
+  list                list attached Kumi (1209:0001), boot ROM (0666:0888) and stock (0661:0881) USB devices
   keys set LAYER SOURCE ACTION
                       remap one key: ACTION is key:USAGE, mods:MASK, combo:USAGE+MASK, consumer:CODE,
                       hold:LAYER, toggle:LAYER, taphold-mod:TAP+MASK, taphold-layer:TAP+LAYER, oneshot:MASK,
@@ -39,27 +43,40 @@ commands:
   keys clear          remove every remapping
   keys config [set [--tapping-term MS] [--one-shot-timeout MS] [--combo-term MS]]
                       read or update Tap-Hold (80..1000 ms), One-Shot (250..10000 ms) and Combo (15..200 ms) timing
+  keys media [set [--enable on|off] [--window MS] [--idle-guard MS] [--double-shift USAGE] [--double-backspace USAGE] [--double-space USAGE]]
+                      read or update hardware double-tap media gestures
   keys macro [SLOT] | keys macro set SLOT [USAGE[+MODS] ...] | keys macro clear SLOT
                       inspect or program hardware macros (slots 0..7, up to 16 steps each)
   keys combo [SLOT] | keys combo set SLOT KEY_A KEY_B ACTION | keys combo clear SLOT
                       inspect or program simultaneous two-key chords (slots 0..7)
   output              show DAC filter, volume limit, balance and DSD direct settings
   output set [--filter fast-ll|fast-pc|slow-ll|slow-pc|nos] [--limit DB] [--balance DB] [--dsd-direct on|off]
-  dac-extras          show CS43198 HPF, de-emphasis, line-out, Class-H power mode and auto-UAC on jack
-  dac-extras set [--hpf on|off] [--deemp on|off] [--line-out on|off] [--class-h adaptive-hv|low-power|fixed-hv] [--auto-uac on|off]
+  dac-extras          show CS43198 HPF, de-emphasis, line-out, Class-H power mode, auto-UAC and stay-awake
+  dac-extras set [--hpf on|off] [--deemp on|off] [--line-out on|off] [--class-h adaptive-hv|low-power|fixed-hv] [--auto-uac on|off] [--stay-awake on|off]
   dsp                 show audiophile DSP settings (crossfeed, soft limiter, mono, phase invert, loudness, channel swap)
   dsp set [--crossfeed off|subtle|natural|strong] [--limiter on|off] [--mono on|off] [--invert-phase on|off] [--loudness on|off] [--swap-channels on|off]
   dsp-extras          show Auto-level (LUFS), subsonic filter and mono-bass settings
   dsp-extras set [--auto-level on|off] [--target-lufs DB] [--subsonic HZ] [--mono-bass HZ]
   spectrum            show live 24-band spectrum, true-peak and LUFS measurements
+  mic [set GAIN_DB]   read or set microphone gain (-12..36 dB)
   audio test-tone [left|right|both|phase|stop] [HZ] [MS]
                       play a safe -20 dBFS channel/phase check tone (48 kHz, auto-stops after MS)
   eq [SLOT]           show active EQ selection and saved EQ profile(s) (slots 0..3)
   eq set SLOT PREAMP_DB [KIND:FREQ_HZ:Q:GAIN_DB ...]
                       store up to 10 parametric bands (KIND: peak|lowshelf|highshelf|lowpass|highpass)
   eq select SLOT|off  select active EQ slot 0..3 or bypass (off)
+  eq base [set [--enable on|off] [--preamp DB] [--clear-bands] [BAND ...]]
+                      read or update Layer-1 base headphone correction EQ
+  eq tone [set [--enable on|off] [--sub-bass DB] [--bass DB] [--mid DB] [--presence DB] [--treble DB]]
+                      read or update Layer-2 5-band tone tilt EQ (-12..12 dB)
+  eq import SLOT FILE [--auto-preamp] [--activate]
+                      import an AutoEQ ParametricEQ.txt file into slot 0..3
+  eq export SLOT      export slot 0..3 in AutoEQ ParametricEQ.txt format
+  reset audio|keys|all
+                      reset firmware settings scope to factory defaults
   reboot [normal|other|brom]
-  update IMAGE
+  update IMAGE_OR_BUNDLE [--key PUBKEY_HEX]
+                      flash a raw .bin firmware image or signed .kumi release bundle to the inactive slot
   events [SECONDS]    with SECONDS: subscribe to keys and log and print events as JSON lines;
                       without (emulator only): inject two key reports and list the event stream
   uart-mirror SECONDS subscribe to the keyboard UART mirror and print the bytes as JSON lines
@@ -94,7 +111,7 @@ commands:
                       works over --usb directly or --adb with --usb-path naming the 0666:0888 service device
   exercise IMAGE      (emulator) settings, events, a signed update, trial boot, confirmation and rollback
   exercise-recovery   (emulator) runtime faults until safe mode and then the boot ROM, with RAM kept or lost
---usb opens Kumi 1209:0001 directly over libusb-1.0 (--usb-device BUS:ADDR when more than one is attached);
+transport defaults to --usb (Kumi 1209:0001 over libusb-1.0; use --usb-device BUS:ADDR when more than one is attached);
 --adb runs `adb -s SERIAL shell -T timeout -s KILL SECONDS PATH kumi-bridge USB-PATH` (KUMI_ADB names another adb);
 the emulator server path comes from --server or the \"server\" key of CONFIG
 exit codes: 0 done, 1 error, 2 usage, 3 the firmware does not support or allow the request";
@@ -820,8 +837,15 @@ enum Transport {
     Usb { selector: Option<(u8, u8)> },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Json,
+    Text,
+}
+
 struct Options {
     transport: Transport,
+    format: OutputFormat,
     command: Vec<String>,
 }
 
@@ -834,6 +858,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut usb = false;
     let mut usb_device = None;
     let mut deadline = DEFAULT_DEADLINE;
+    let mut format = OutputFormat::Json;
     let mut rest = args.iter().skip(1);
     let mut command = Vec::new();
     while let Some(arg) = rest.next() {
@@ -852,22 +877,30 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--deadline" if command.is_empty() => {
                 deadline = rest.next().and_then(|value| value.parse().ok()).ok_or_else(|| USAGE.to_string())?
             }
+            "--format" if command.is_empty() => {
+                format = match rest.next().map(String::as_str) {
+                    Some("json") => OutputFormat::Json,
+                    Some("text") => OutputFormat::Text,
+                    _ => return Err("--format must be json or text".into()),
+                };
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             _ => command.push(arg.clone()),
         }
     }
+    if command.is_empty() {
+        return Err(USAGE.into());
+    }
     let transport = match (usb, config, serial, helper, usb_path) {
         (true, None, None, None, None) if server.is_none() => Transport::Usb { selector: usb_device },
+        (false, None, None, None, None) if server.is_none() => Transport::Usb { selector: usb_device },
         (false, Some(config), None, None, None) => Transport::Emulator { config, server },
         (false, None, Some(serial), Some(helper), Some(usb_path)) if server.is_none() => {
             Transport::Adb { serial, helper, usb_path, deadline }
         }
         _ => return Err(USAGE.into()),
     };
-    if command.is_empty() {
-        return Err(USAGE.into());
-    }
-    Ok(Options { transport, command })
+    Ok(Options { transport, format, command })
 }
 
 fn host_key_path() -> Result<PathBuf, Failure> {
@@ -881,8 +914,45 @@ fn host_key_path() -> Result<PathBuf, Failure> {
     {
         return Ok(PathBuf::from(xdg).join("kumi").join("host.key"));
     }
-    let home = std::env::var("HOME").map_err(|_| Failure::from("HOME is not set; set KUMI_HOST_KEY"))?;
-    Ok(PathBuf::from(home).join(".config").join("kumi").join("host.key"))
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.is_empty()
+    {
+        return Ok(PathBuf::from(appdata).join("kumi").join("host.key"));
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return Ok(PathBuf::from(home).join(".config").join("kumi").join("host.key"));
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        return Ok(PathBuf::from(profile).join(".config").join("kumi").join("host.key"));
+    }
+    Err(Failure::from("HOME/USERPROFILE is not set; set KUMI_HOST_KEY"))
+}
+
+#[cfg(unix)]
+fn fill_random(dest: &mut [u8]) -> Result<(), Failure> {
+    use std::io::Read;
+    let mut urandom = std::fs::File::open("/dev/urandom").map_err(|e| Failure::from(format!("/dev/urandom: {e}")))?;
+    urandom.read_exact(dest).map_err(|e| Failure::from(format!("/dev/urandom: {e}")))
+}
+
+#[cfg(windows)]
+fn fill_random(dest: &mut [u8]) -> Result<(), Failure> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(h_algorithm: *mut core::ffi::c_void, pb_buffer: *mut u8, cb_buffer: u32, dw_flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let status =
+        unsafe { BCryptGenRandom(core::ptr::null_mut(), dest.as_mut_ptr(), dest.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status != 0 {
+        return Err(Failure::from(format!("BCryptGenRandom failed: 0x{:08x}", status as u32)));
+    }
+    Ok(())
 }
 
 fn parse_seed_hex(raw: &str) -> Option<[u8; 32]> {
@@ -919,11 +989,7 @@ fn load_or_create_host_key() -> Result<SigningKey, Failure> {
         }
     }
     let mut seed = [0u8; 32];
-    {
-        use std::io::Read;
-        let mut urandom = std::fs::File::open("/dev/urandom").map_err(|e| Failure::from(format!("/dev/urandom: {e}")))?;
-        urandom.read_exact(&mut seed).map_err(|e| Failure::from(format!("/dev/urandom: {e}")))?;
-    }
+    fill_random(&mut seed)?;
     let text = format!("{}\n", hex(&seed));
     #[cfg(unix)]
     {
@@ -939,7 +1005,13 @@ fn load_or_create_host_key() -> Result<SigningKey, Failure> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(&path, text).map_err(|e| Failure::from(format!("write {}: {e}", path.display())))?;
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|e| Failure::from(format!("create {}: {e}", path.display())))?;
+        file.write_all(text.as_bytes()).map_err(|e| Failure::from(format!("write {}: {e}", path.display())))?;
     }
     Ok(SigningKey::from_bytes(&seed))
 }
@@ -998,7 +1070,14 @@ fn auth_command(client: &mut Connection, args: &[String]) -> Result<Value, Failu
             client.auth_unpair().map_err(|e| case_failure("auth/unpair", e))?;
             Ok(json!({ "unpaired": true }))
         }
-        _ => Err(Failure { code: 2, message: "auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair".into() }),
+        Some("lock") => {
+            client.auth_lock().map_err(|e| case_failure("auth/lock", e))?;
+            Ok(json!({ "locked": true }))
+        }
+        _ => Err(Failure {
+            code: 2,
+            message: "auth status | auth pair [LABEL] | auth revoke SLOT | auth unpair | auth lock".into(),
+        }),
     }
 }
 
@@ -1014,8 +1093,200 @@ fn connect(transport: &Transport) -> Result<Link, String> {
     }
 }
 
-fn run(args: &[String]) -> Result<Value, Failure> {
+fn keys_media(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    let shape = "keys media [set [--enable on|off] [--window MS] [--idle-guard MS] [--double-shift USAGE] [--double-backspace USAGE] [--double-space USAGE]]";
+    match args.first().map(String::as_str) {
+        None => Ok(json!(client.media_gestures().map_err(|e| case_failure("keys/media/get", e))?)),
+        Some("set") => {
+            let mut next = client.media_gestures().map_err(|e| case_failure("keys/media/get", e))?;
+            let rest = &args[1..];
+            if rest.is_empty() {
+                return Err(Failure { code: 2, message: shape.into() });
+            }
+            let parse_u16 = |text: &str, name: &str| -> Result<u16, Failure> {
+                let raw = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"));
+                let parsed = match raw {
+                    Some(hex_str) => u16::from_str_radix(hex_str, 16),
+                    None => text.parse::<u16>(),
+                };
+                parsed.map_err(|_| Failure { code: 2, message: format!("invalid {name}: {text}") })
+            };
+            let mut i = 0;
+            while i < rest.len() {
+                let Some(value) = rest.get(i + 1) else { return Err(Failure { code: 2, message: shape.into() }) };
+                match rest[i].as_str() {
+                    "--enable" => {
+                        next.enabled = match value.as_str() {
+                            "on" | "true" | "1" => true,
+                            "off" | "false" | "0" => false,
+                            _ => return Err(Failure { code: 2, message: "--enable must be on or off".into() }),
+                        };
+                    }
+                    "--window" => next.window_ms = parse_u16(value, "--window")?,
+                    "--idle-guard" => next.idle_guard_ms = parse_u16(value, "--idle-guard")?,
+                    "--double-shift" => next.double_shift_usage = parse_u16(value, "--double-shift")?,
+                    "--double-backspace" => next.double_backspace_usage = parse_u16(value, "--double-backspace")?,
+                    "--double-space" => next.double_space_usage = parse_u16(value, "--double-space")?,
+                    _ => return Err(Failure { code: 2, message: shape.into() }),
+                }
+                i += 2;
+            }
+            if !next.is_valid() {
+                return Err(Failure { code: 2, message: "media gesture parameters out of valid range".into() });
+            }
+            client.set_media_gestures(next).map_err(|e| case_failure("keys/media/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(Failure { code: 2, message: shape.into() }),
+    }
+}
+
+fn completions_script(shell: &str) -> Result<&'static str, Failure> {
+    const SUBS: &str = "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions";
+    match shell {
+        "bash" => Ok(concat!(
+            "_kumi_completions() {\n",
+            "  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n",
+            "  if [[ $COMP_CWORD -eq 1 ]]; then\n",
+            "    COMPREPLY=( $(compgen -W \"--usb --usb-device --format --version --help info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions\" -- \"$cur\") )\n",
+            "  fi\n",
+            "}\n",
+            "complete -F _kumi_completions kumi\n",
+        )),
+        "zsh" => Ok(concat!(
+            "#compdef kumi\n",
+            "_kumi() {\n",
+            "  local -a cmds\n",
+            "  cmds=(info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions)\n",
+            "  _arguments '--usb[Use USB transport]' '--usb-device[Select BUS:ADDR]:device:' '--format[Output format]:format:(json text)' '--version[Print version]' '1:command:($cmds)' '*::arg:'\n",
+            "}\n",
+            "_kumi \"$@\"\n",
+        )),
+        "fish" => Ok(concat!(
+            "complete -c kumi -f -n '__fish_use_subcommand' -a '",
+            "info ping status presence diagnostics telemetry meters spectrum slots keys output dac-extras dsp dsp-extras mic eq audio auth serial save reset confirm reboot update events uart-mirror dev brom list doctor completions",
+            "'\n",
+            "complete -c kumi -l usb -d 'Use USB transport'\n",
+            "complete -c kumi -l format -xa 'json text' -d 'Output format'\n",
+            "complete -c kumi -l version -d 'Print version'\n",
+        )),
+        _ => {
+            let _ = SUBS;
+            Err(Failure { code: 2, message: "completions bash|zsh|fish".into() })
+        }
+    }
+}
+
+fn doctor(transport: &Transport) -> Result<Value, Failure> {
+    let key_path = host_key_path().ok().map(|p| p.display().to_string());
+    let local_fp = load_host_key().map(|k| hex(&pubkey_fingerprint(&k.verifying_key().to_bytes())));
+    let usb_devices = UsbLink::list_case_devices().ok().map(|list| {
+        list.into_iter()
+            .map(|d| {
+                json!({
+                    "selector": format!("{}:{}", d.bus, d.address),
+                    "vendor": format!("0x{:04x}", d.vendor),
+                    "product": format!("0x{:04x}", d.product),
+                    "mode": device_mode(d.vendor, d.product).unwrap_or("unknown"),
+                    "speed": speed_name(d.speed),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    let live = match connect(transport) {
+        Ok(link) => {
+            let mut client = Client::new(FrameTransport::new(link));
+            maybe_authenticate(&mut client);
+            let info = client.device_info().ok();
+            let presence = client.presence().ok();
+            let auth = client.auth_status().ok();
+            let slots = client.slots().ok();
+            let audio = client.audio_status().ok();
+            json!({
+                "connected": info.is_some(),
+                "info": info,
+                "presence": presence,
+                "auth_paired": auth.as_ref().map(|a| a.session_paired),
+                "paired_hosts": auth.as_ref().map(|a| a.hosts.len()),
+                "slots": slots,
+                "audio": audio,
+            })
+        }
+        Err(err) => json!({ "connected": false, "error": err }),
+    };
+    Ok(json!({
+        "cli_version": cli_version(),
+        "host_key_path": key_path,
+        "host_key_present": local_fp.is_some(),
+        "host_key_fingerprint": local_fp,
+        "usb_devices": usb_devices,
+        "case": live,
+    }))
+}
+
+fn format_text(value: &Value, indent: usize, out: &mut String) {
+    let pad = " ".repeat(indent);
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                match v {
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push_str(&format!("{pad}{k}:\n"));
+                        format_text(v, indent + 2, out);
+                    }
+                    Value::String(s) if s.contains('\n') => {
+                        out.push_str(&format!("{pad}{k}:\n"));
+                        for line in s.lines() {
+                            out.push_str(&format!("{pad}  {line}\n"));
+                        }
+                    }
+                    _ => out.push_str(&format!("{pad}{k}: {}\n", scalar_text(v))),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push_str(&format!("{pad}-\n"));
+                        format_text(item, indent + 2, out);
+                    }
+                    _ => out.push_str(&format!("{pad}- {}\n", scalar_text(item))),
+                }
+            }
+        }
+        _ => out.push_str(&format!("{pad}{}\n", scalar_text(value))),
+    }
+}
+
+fn scalar_text(v: &Value) -> String {
+    match v {
+        Value::Null => "none".into(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        _ => v.to_string(),
+    }
+}
+
+fn cli_version() -> &'static str {
+    option_env!("KUMI_CLI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn run(args: &[String]) -> Result<(OutputFormat, Value), Failure> {
+    if args.get(1).is_some_and(|a| a == "--version" || a == "-V") {
+        return Ok((OutputFormat::Text, Value::String(format!("kumi {}", cli_version()))));
+    }
     let options = options(args).map_err(|message| Failure { code: 2, message })?;
+    let format = options.format;
+    if options.command[0] == "completions" {
+        let shell = options.command.get(1).map(String::as_str).unwrap_or("");
+        let script = completions_script(shell)?;
+        return Ok((OutputFormat::Text, Value::String(script.into())));
+    }
+    if options.command[0] == "doctor" {
+        return Ok((format, doctor(&options.transport)?));
+    }
     if options.command[0] == "list" {
         return match &options.transport {
             Transport::Usb { selector } => {
@@ -1035,72 +1306,75 @@ fn run(args: &[String]) -> Result<Value, Failure> {
                         })
                     })
                     .collect();
-                Ok(json!({ "devices": items }))
+                Ok((format, json!({ "devices": items })))
             }
             Transport::Emulator { .. } | Transport::Adb { .. } => Err(Failure { code: 2, message: "list requires --usb".into() }),
         };
     }
     if options.command[0] == "brom" {
         let argument = |index: usize| options.command.get(index).cloned();
-        return match &options.transport {
-            Transport::Adb { serial, helper, usb_path, deadline } => brom::run(serial, helper, usb_path, *deadline, argument),
-            Transport::Usb { selector } => brom::run_usb(*selector, argument),
-            Transport::Emulator { .. } => Err(Failure { code: 2, message: "brom commands need --usb or --adb".into() }),
+        let val = match &options.transport {
+            Transport::Adb { serial, helper, usb_path, deadline } => brom::run(serial, helper, usb_path, *deadline, argument)?,
+            Transport::Usb { selector } => brom::run_usb(*selector, argument)?,
+            Transport::Emulator { .. } => return Err(Failure { code: 2, message: "brom commands need --usb or --adb".into() }),
         };
+        return Ok((format, val));
     }
     let mut client = Client::new(FrameTransport::new(connect(&options.transport)?));
     let cmd = options.command[0].as_str();
-    if !matches!(cmd, "auth" | "exercise" | "exercise-recovery" | "ping" | "info") {
+    if !matches!(cmd, "auth" | "exercise" | "exercise-recovery" | "ping" | "info" | "presence") {
         maybe_authenticate(&mut client);
     }
     let argument = |index: usize| options.command.get(index).cloned();
-    match cmd {
-        "auth" => auth_command(&mut client, &options.command[1..]),
+    let val = match cmd {
+        "auth" => auth_command(&mut client, &options.command[1..])?,
         "serial" => match argument(1).as_deref() {
             Some("rotate") => {
                 let serial = client.rotate_serial().map_err(|e| case_failure("device/rotate-serial", e))?;
-                Ok(json!({ "serial": serial.map(|b| hex(&b)) }))
+                json!({ "serial": serial.map(|b| hex(&b)) })
             }
-            _ => Err(Failure { code: 2, message: "serial rotate".into() }),
+            _ => return Err(Failure { code: 2, message: "serial rotate".into() }),
         },
-        "info" => Ok(json!(checked(client.device_info())?)),
-        "ping" => Ok(json!(checked(client.ping(0x4b55_4d49))?)),
-        "status" => Ok(json!({
+        "info" => json!(checked(client.device_info())?),
+        "ping" => json!(checked(client.ping(0x4b55_4d49))?),
+        "presence" => json!(client.presence().map_err(|e| case_failure("system/presence", e))?),
+        "status" => json!({
             "audio": checked(client.audio_status())?,
             "keyboard": checked(client.keyboard_status())?,
-        })),
-        "diagnostics" => Ok(json!(client.diagnostics().map_err(|e| case_failure("system/diagnostics", e))?)),
-        "telemetry" => Ok(json!(client.telemetry().map_err(|e| case_failure("system/telemetry", e))?)),
-        "meters" => Ok(json!(client.audio_meters().map_err(|e| case_failure("audio/meters", e))?)),
+        }),
+        "diagnostics" => json!(client.diagnostics().map_err(|e| case_failure("system/diagnostics", e))?),
+        "telemetry" => json!(client.telemetry().map_err(|e| case_failure("system/telemetry", e))?),
+        "meters" => json!(client.audio_meters().map_err(|e| case_failure("audio/meters", e))?),
         "events" => match argument(1) {
-            Some(value) => events_stream(&mut client, seconds(Some(&value), 3600)?),
-            None => Ok(exercise_events(&mut client)?),
+            Some(value) => events_stream(&mut client, seconds(Some(&value), 3600)?)?,
+            None => exercise_events(&mut client)?,
         },
-        "uart-mirror" => uart_mirror(&mut client, seconds(argument(1).as_deref(), 3600)?),
-        "dev" => developer(&mut client, argument),
-        "output" => audio::output(&mut client, &options.command[1..]),
-        "dac-extras" => audio::dac_extras(&mut client, &options.command[1..]),
-        "dsp" => audio::dsp(&mut client, &options.command[1..]),
-        "dsp-extras" => audio::dsp_extras(&mut client, &options.command[1..]),
-        "spectrum" => Ok(json!(client.audio_spectrum().map_err(|e| case_failure("audio/spectrum", e))?)),
-        "eq" => audio::eq(&mut client, &options.command[1..]),
+        "uart-mirror" => uart_mirror(&mut client, seconds(argument(1).as_deref(), 3600)?)?,
+        "dev" => developer(&mut client, argument)?,
+        "output" => audio::output(&mut client, &options.command[1..])?,
+        "dac-extras" => audio::dac_extras(&mut client, &options.command[1..])?,
+        "dsp" => audio::dsp(&mut client, &options.command[1..])?,
+        "dsp-extras" => audio::dsp_extras(&mut client, &options.command[1..])?,
+        "spectrum" => json!(client.audio_spectrum().map_err(|e| case_failure("audio/spectrum", e))?),
+        "mic" => audio::mic(&mut client, &options.command[1..])?,
+        "eq" => audio::eq(&mut client, &options.command[1..])?,
         "audio" => match argument(1).as_deref() {
-            Some("dac-probe") => audio::dac_probe(&mut client),
-            Some("calibrate") => audio::calibrate(&mut client),
+            Some("dac-probe") => audio::dac_probe(&mut client)?,
+            Some("calibrate") => audio::calibrate(&mut client)?,
             Some(kind @ ("tone" | "silence")) => {
                 let request = audio::parse_start(&options.command[2..], kind == "tone")?;
-                audio::start(&mut client, request)
+                audio::start(&mut client, request)?
             }
-            Some("test-tone") => audio::test_tone(&mut client, &options.command[2..]),
-            Some("cursor") => audio::cursor(&mut client, seconds(argument(2).as_deref(), 600)?),
-            Some("status") => audio::status(&mut client),
-            Some("stop") => audio::stop(&mut client),
-            Some("impedance") => audio::impedance(&mut client),
-            Some("telemetry") => audio::telemetry(&mut client),
-            _ => Err(Failure { code: 2, message: USAGE.into() }),
+            Some("test-tone") => audio::test_tone(&mut client, &options.command[2..])?,
+            Some("cursor") => audio::cursor(&mut client, seconds(argument(2).as_deref(), 600)?)?,
+            Some("status") => audio::status(&mut client)?,
+            Some("stop") => audio::stop(&mut client)?,
+            Some("impedance") => audio::impedance(&mut client)?,
+            Some("telemetry") => audio::telemetry(&mut client)?,
+            _ => return Err(Failure { code: 2, message: USAGE.into() }),
         },
-        "exercise-recovery" => Ok(exercise_recovery(&mut client)?),
-        "slots" => Ok(json!(checked(client.slots())?)),
+        "exercise-recovery" => exercise_recovery(&mut client)?,
+        "slots" => json!(checked(client.slots())?),
         "keys" => match argument(1).as_deref() {
             Some("set") => {
                 let layer = small(argument(2).as_deref(), "the layer")?;
@@ -1108,43 +1382,99 @@ fn run(args: &[String]) -> Result<Value, Failure> {
                 let action = key_action(argument(4).as_deref())?;
                 let entry = KeymapEntry { layer, source, action };
                 client.set_key(entry).map_err(|e| case_failure("keys/map/set", e))?;
-                Ok(json!({"set": entry}))
+                json!({"set": entry})
             }
             Some("clear") => {
                 client.clear_keymap().map_err(|e| case_failure("keys/map/clear", e))?;
-                Ok(json!({"cleared": true}))
+                json!({"cleared": true})
             }
-            Some("config") => keys_config(&mut client, &options.command[2..]),
-            Some("macro") => keys_macro(&mut client, &options.command[2..]),
-            Some("combo") => keys_combo(&mut client, &options.command[2..]),
+            Some("config") => keys_config(&mut client, &options.command[2..])?,
+            Some("media") => keys_media(&mut client, &options.command[2..])?,
+            Some("macro") => keys_macro(&mut client, &options.command[2..])?,
+            Some("combo") => keys_combo(&mut client, &options.command[2..])?,
             other => {
                 let layer = other.map_or(Ok(0), |value| value.parse()).map_err(|_| "invalid layer".to_string())?;
-                Ok(json!(client.keymap_all(layer).map_err(|e| case_failure("keys/map/get", e))?))
+                json!(client.keymap_all(layer).map_err(|e| case_failure("keys/map/get", e))?)
             }
         },
-        "save" => Ok(json!(checked(client.save_settings())?)),
-        "confirm" => Ok(json!(checked(client.confirm_boot())?)),
+        "save" => {
+            client.save_settings().map_err(|e| case_failure("settings/save", e))?;
+            json!({"saved": true})
+        }
+        "reset" => {
+            let scope = match argument(1).as_deref() {
+                Some("audio") => SettingsScope::Audio,
+                Some("keys") => SettingsScope::Keymap,
+                Some("all") => SettingsScope::All,
+                _ => return Err(Failure { code: 2, message: "reset audio|keys|all".into() }),
+            };
+            client.reset_settings(scope).map_err(|e| case_failure("settings/reset", e))?;
+            json!({"reset": format!("{scope:?}")})
+        }
+        "confirm" => {
+            client.confirm_boot().map_err(|e| case_failure("system/confirm", e))?;
+            json!({"confirmed": true})
+        }
         "reboot" => {
             let target = match argument(1).as_deref().unwrap_or("normal") {
                 "normal" => RebootTarget::Normal,
                 "other" => RebootTarget::OtherSlot,
                 "brom" => RebootTarget::BootRom,
-                _ => return Err("invalid reboot target".into()),
+                _ => return Err(Failure { code: 2, message: "invalid reboot target".into() }),
             };
-            Ok(json!(checked(client.reboot(target))?))
+            client.reboot(target).map_err(|e| case_failure("system/reboot", e))?;
+            json!({"reboot": format!("{target:?}")})
         }
         "update" => {
-            let image = checked(std::fs::read(argument(1).ok_or("missing image path")?))?;
-            Ok(json!(checked(client.install_update(&image, |done, total| eprintln!("{done}/{total}")))?))
+            let path = argument(1).ok_or_else(|| Failure { code: 2, message: "missing image or .kumi bundle path".into() })?;
+            let key_hex = match (argument(2).as_deref(), argument(3)) {
+                (Some("--key"), Some(hex_key)) => Some(hex_key),
+                (None, None) => std::env::var("KUMI_PUBLIC_KEY_HEX").ok().filter(|s| !s.is_empty()),
+                _ => return Err(Failure { code: 2, message: "update IMAGE_OR_BUNDLE [--key PUBKEY_HEX]".into() }),
+            };
+            let raw = std::fs::read(&path).map_err(|e| Failure::from(format!("{path}: {e}")))?;
+            let image = if raw.starts_with(&kumi_install::bundle::MAGIC) {
+                let bundle = match key_hex {
+                    Some(hex_key) => {
+                        let pubkey = kumi_install::pack::parse_hex32(&hex_key)
+                            .map_err(|_| Failure { code: 2, message: "--key must be 64 hex digits".into() })?;
+                        kumi_install::bundle::open(&raw, &pubkey).map_err(|e| Failure::from(format!("bundle verify: {e:?}")))?
+                    }
+                    None => {
+                        eprintln!("warning: --key / KUMI_PUBLIC_KEY_HEX not set; skipping host signature check");
+                        kumi_install::bundle::open_unverified(&raw).map_err(|e| Failure::from(format!("bundle parse: {e:?}")))?
+                    }
+                };
+                bundle.image
+            } else {
+                if let Some(hex_key) = key_hex {
+                    let pubkey = kumi_install::pack::parse_hex32(&hex_key)
+                        .map_err(|_| Failure { code: 2, message: "--key must be 64 hex digits".into() })?;
+                    kumi_install::plan::check_image(&raw, &pubkey).map_err(|e| Failure::from(format!("image verify: {e:?}")))?;
+                }
+                raw
+            };
+            let slot = client.install_update(&image, |done, total| eprintln!("{done}/{total}")).map_err(|e| match e {
+                kumi_client::update::UpdateError::Client(err) => case_failure("update", err),
+                other => Failure::from(format!("update: {other}")),
+            })?;
+            json!(slot)
         }
-        "exercise" => Ok(exercise(&mut client, Path::new(&argument(1).ok_or("missing image path")?))?),
-        _ => Err(Failure { code: 2, message: USAGE.into() }),
-    }
+        "exercise" => exercise(&mut client, Path::new(&argument(1).ok_or("missing image path")?))?,
+        _ => return Err(Failure { code: 2, message: USAGE.into() }),
+    };
+    Ok((format, val))
 }
 
 fn main() {
     match run(&std::env::args().collect::<Vec<_>>()) {
-        Ok(value) => println!("{}", serde_json::to_string_pretty(&value).unwrap()),
+        Ok((OutputFormat::Json, value)) => println!("{}", serde_json::to_string_pretty(&value).unwrap()),
+        Ok((OutputFormat::Text, Value::String(raw))) => print!("{raw}{}", if raw.ends_with('\n') { "" } else { "\n" }),
+        Ok((OutputFormat::Text, value)) => {
+            let mut out = String::new();
+            format_text(&value, 0, &mut out);
+            print!("{out}");
+        }
         Err(failure) => {
             eprintln!("{}", failure.message);
             std::process::exit(failure.code);
@@ -1208,11 +1538,16 @@ mod tests {
         assert_eq!(adb.command, ["dev", "unlock", "30"]);
         let usb = options(&args("kumi --usb info")).unwrap();
         assert!(matches!(usb.transport, Transport::Usb { selector: None }));
+        let usb_default = options(&args("kumi info")).unwrap();
+        assert!(matches!(usb_default.transport, Transport::Usb { selector: None }));
+        assert!(usb_default.format == OutputFormat::Json);
+        let text_fmt = options(&args("kumi --format text info")).unwrap();
+        assert!(text_fmt.format == OutputFormat::Text);
         let usb_sel = options(&args("kumi --usb-device 1:12 diagnostics")).unwrap();
         assert!(matches!(usb_sel.transport, Transport::Usb { selector: Some((1, 12)) }));
         for bad in [
-            "kumi info",
             "kumi --usb",
+            "kumi --format yaml info",
             "kumi --usb --emulator e.json info",
             "kumi --usb-device bad info",
             "kumi --adb SER --helper h info",

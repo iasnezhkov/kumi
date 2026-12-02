@@ -61,6 +61,7 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun setImeDefaultLang(value: String) = edit { setImeDefaultLang(value) }
     fun setImeEnabledLangs(langs: List<String>) = edit { setImeEnabledLangs(langs) }
     fun setImeShiftSpaceSwitch(value: Boolean) = edit { setImeShiftSpaceSwitch(value) }
+    fun setImeAutoSwitchOnCase(value: Boolean) = edit { setImeAutoSwitchOnCase(value) }
     fun addImeSnippet(trigger: String, expansion: String) = edit {
         val cleanTrigger = trigger.trim().lowercase()
         val cleanExpansion = expansion.trim()
@@ -78,6 +79,10 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun setBackspaceAsBack(value: Boolean) = edit { setBackspaceAsBack(value) }
     fun setMediaDoubleTap(value: Boolean) = edit { setMediaDoubleTap(value) }
     fun setLauncherBridgeEnabled(value: Boolean) = edit { setLauncherBridgeEnabled(value) }
+    fun setDapRtaEnabled(value: Boolean) = edit { setDapRtaEnabled(value) }
+    fun setDapAutoOpenOnJack(value: Boolean) = edit { setDapAutoOpenOnJack(value) }
+    fun setChargerResumePlayback(value: Boolean) = edit { setChargerResumePlayback(value) }
+    fun setAmoledWalkmanTheme(value: Boolean) = edit { setAmoledWalkmanTheme(value) }
     fun addBackspaceBackExcluded(packageName: String) = edit {
         val clean = packageName.trim()
         if (clean.isNotEmpty()) updateBackspaceBackExcluded { it + clean }

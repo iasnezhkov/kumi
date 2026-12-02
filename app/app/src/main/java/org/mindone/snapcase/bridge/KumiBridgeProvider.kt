@@ -11,11 +11,16 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Bundle
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
+import org.mindone.snapcase.kumi.AndroidHostKeyStore
 import org.mindone.snapcase.kumi.CrossfeedMode
 import org.mindone.snapcase.kumi.EqProfile
 import org.mindone.snapcase.kumi.KumiClient
 import org.mindone.snapcase.kumi.KumiLiveSnapshot
 import org.mindone.snapcase.kumi.KumiNative
+import org.mindone.snapcase.kumi.KumiSession
 import org.mindone.snapcase.kumi.KumiUsb
 import org.mindone.snapcase.kumi.NativeBridge
 import org.mindone.snapcase.kumi.SnapLiveMirror
@@ -88,81 +93,103 @@ class KumiBridgeProvider : ContentProvider() {
         val value = extras?.getInt(EXTRA_VALUE, -1) ?: -1
         val liveSession = SnapLiveMirror.activeSession()
         if (liveSession != null) {
-            if (!liveSession.isLiveConnected) {
+            if (liveSession.isFlowBusy) {
                 return resultBundle(false, "session_busy")
             }
-            val ok = liveSession.enqueueBridgeCommand(method, value)
-            return resultBundle(ok, if (ok) null else "unsupported_command")
+            if (liveSession.isLiveConnected) {
+                val ok = liveSession.enqueueBridgeCommand(method, value)
+                return resultBundle(ok, if (ok) null else "unsupported_command")
+            }
         }
         return executeOneShot(ctx, method, value)
     }
 
-    private fun executeOneShot(context: Context, command: String, value: Int): Bundle = synchronized(ONE_SHOT_LOCK) {
-        val manager = context.getSystemService(UsbManager::class.java) ?: return resultBundle(false, "no_usb")
-        val device = findKumiDevice(manager) ?: return resultBundle(false, "no_case")
-        if (!manager.hasPermission(device)) return resultBundle(false, "no_usb_permission")
-        if (!KumiNative.loaded) return resultBundle(false, "no_native_bridge")
-        val link = runCatching { UsbKumiLink.open(manager, device) }.getOrNull()
-            ?: return resultBundle(false, "open_failed")
-        return try {
-            val client = KumiClient(NativeBridge, link)
-            val prev = SnapLiveMirror.persisted(context)
-            when (command) {
-                CMD_TOGGLE_EQ -> {
-                    val audio = client.audioStatus()
-                    val target = if (audio.eqActive != null) null else firstFilledSlot(prev.eqFilledMask)
-                    client.selectEq(target)
+    private fun executeOneShot(context: Context, command: String, value: Int): Bundle = runBlocking {
+        KumiSession.USB_SESSION_MUTEX.withLock {
+            val liveSession = SnapLiveMirror.activeSession()
+            if (liveSession != null) {
+                if (liveSession.isFlowBusy) return@withLock resultBundle(false, "session_busy")
+                if (liveSession.isLiveConnected) {
+                    val ok = liveSession.enqueueBridgeCommand(command, value)
+                    return@withLock resultBundle(ok, if (ok) null else "unsupported_command")
                 }
-                CMD_SELECT_EQ -> {
-                    val slot = value.takeIf { it in 0 until EqProfile.SLOTS }
-                    client.selectEq(slot)
-                }
-                CMD_CYCLE_CROSSFEED -> {
-                    val dsp = client.dsp()
-                    val modes = CrossfeedMode.entries
-                    val next = modes[(modes.indexOf(dsp.crossfeed) + 1) % modes.size]
-                    client.setDsp(dsp.copy(crossfeed = next))
-                }
-                CMD_TOGGLE_STAY_AWAKE -> {
-                    val extras = client.dacExtras()
-                    client.setDacExtras(extras.copy(stayAwakeWhileActive = !extras.stayAwakeWhileActive))
-                }
-                CMD_REFRESH -> Unit
-                else -> return resultBundle(false, "unsupported_command")
             }
-            val deviceInfo = runCatching { client.deviceInfo() }.getOrNull()
-            val audio = runCatching { client.audioStatus() }.getOrNull()
-            val dsp = runCatching { client.dsp() }.getOrNull()
-            val dacExtras = runCatching { client.dacExtras() }.getOrNull()
-            val kb = runCatching { client.keyboardStatus() }.getOrNull()
-            val stream = audio?.stream
-            val snap = KumiLiveSnapshot(
-                connected = false,
-                caseKind = CaseKind.KUMI.name,
-                fwVersion = deviceInfo?.firmware?.toString() ?: prev.fwVersion,
-                jack = audio?.jack?.name ?: prev.jack,
-                streamKind = stream?.kind?.name,
-                sampleRateHz = stream?.rateHz ?: 0,
-                streamBits = stream?.bits ?: 0,
-                eqActiveSlot = if (audio != null) (audio.eqActive ?: -1) else prev.eqActiveSlot,
-                eqFilledMask = prev.eqFilledMask,
-                crossfeed = dsp?.crossfeed?.name ?: prev.crossfeed,
-                lineOut = dacExtras?.lineOut ?: prev.lineOut,
-                stayAwake = dacExtras?.stayAwakeWhileActive ?: prev.stayAwake,
-                hostMuted = audio?.hostMuted ?: prev.hostMuted,
-                activeLayer = kb?.activeLayer ?: prev.activeLayer,
-                capsWord = kb?.capsWord ?: prev.capsWord,
-                updateAvailable = prev.updateAvailable,
-                updatedAtMs = System.currentTimeMillis(),
-            )
-            SnapLiveMirror.publishFromBridge(snap)
-            resultBundle(true, null)
-        } catch (error: Exception) {
-            resultBundle(false, error.message ?: "rpc_error")
-        } finally {
-            runCatching { link.close() }
-            runCatching { NativeBridge.resetSession() }
+            val manager = context.getSystemService(UsbManager::class.java) ?: return@withLock resultBundle(false, "no_usb")
+            val device = findKumiDevice(manager) ?: return@withLock resultBundle(false, "no_case")
+            if (!manager.hasPermission(device)) return@withLock resultBundle(false, "no_usb_permission")
+            if (!KumiNative.loaded) return@withLock resultBundle(false, "no_native_bridge")
+            val link = runCatching { UsbKumiLink.open(manager, device) }.getOrNull()
+                ?: return@withLock resultBundle(false, "open_failed")
+            try {
+                val client = KumiClient(NativeBridge, link)
+                val prev = SnapLiveMirror.persisted(context)
+                when (command) {
+                    CMD_TOGGLE_EQ -> {
+                        val audio = client.audioStatus()
+                        val target = if (audio.eqActive != null) null else firstFilledSlot(prev.eqFilledMask)
+                        client.selectEq(target)
+                    }
+                    CMD_SELECT_EQ -> {
+                        val slot = value.takeIf { it in 0 until EqProfile.SLOTS }
+                        client.selectEq(slot)
+                    }
+                    CMD_CYCLE_CROSSFEED -> {
+                        val dsp = client.dsp()
+                        val modes = CrossfeedMode.entries
+                        val next = modes[(modes.indexOf(dsp.crossfeed) + 1) % modes.size]
+                        client.setDsp(dsp.copy(crossfeed = next))
+                    }
+                    CMD_TOGGLE_STAY_AWAKE -> {
+                        authenticateOneShot(context, client)
+                        val extras = client.dacExtras()
+                        client.setDacExtras(extras.copy(stayAwakeWhileActive = !extras.stayAwakeWhileActive))
+                    }
+                    CMD_REFRESH -> Unit
+                    else -> return@withLock resultBundle(false, "unsupported_command")
+                }
+                val deviceInfo = runCatching { client.deviceInfo() }.getOrNull()
+                val audio = runCatching { client.audioStatus() }.getOrNull()
+                val dsp = runCatching { client.dsp() }.getOrNull()
+                val dacExtras = runCatching { client.dacExtras() }.getOrNull()
+                val kb = runCatching { client.keyboardStatus() }.getOrNull()
+                val stream = audio?.stream
+                val snap = KumiLiveSnapshot(
+                    connected = false,
+                    caseKind = CaseKind.KUMI.name,
+                    fwVersion = deviceInfo?.firmware?.toString() ?: prev.fwVersion,
+                    jack = audio?.jack?.name ?: prev.jack,
+                    streamKind = stream?.kind?.name,
+                    sampleRateHz = stream?.rateHz ?: 0,
+                    streamBits = stream?.bits ?: 0,
+                    eqActiveSlot = if (audio != null) (audio.eqActive ?: -1) else prev.eqActiveSlot,
+                    eqFilledMask = prev.eqFilledMask,
+                    crossfeed = dsp?.crossfeed?.name ?: prev.crossfeed,
+                    lineOut = dacExtras?.lineOut ?: prev.lineOut,
+                    stayAwake = dacExtras?.stayAwakeWhileActive ?: prev.stayAwake,
+                    hostMuted = audio?.hostMuted ?: prev.hostMuted,
+                    activeLayer = kb?.activeLayer ?: prev.activeLayer,
+                    capsWord = kb?.capsWord ?: prev.capsWord,
+                    updateAvailable = prev.updateAvailable,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                SnapLiveMirror.publishFromBridge(snap)
+                resultBundle(true, null)
+            } catch (error: Exception) {
+                resultBundle(false, error.message ?: "rpc_error")
+            } finally {
+                runCatching { link.close() }
+                runCatching { NativeBridge.resetSession() }
+            }
         }
+    }
+
+    private fun authenticateOneShot(context: Context, client: KumiClient) {
+        val status = runCatching { client.authStatus() }.getOrNull() ?: return
+        if (status.sessionPaired || status.hosts.isEmpty()) return
+        val keyStore = AndroidHostKeyStore(File(context.filesDir, "kumi/host_key.enc"), NativeBridge)
+        val challenge = runCatching { client.authChallenge() }.getOrNull() ?: return
+        val signature = keyStore.signChallenge(challenge.nonceBytes) ?: return
+        runCatching { client.authVerify(signature) }
     }
 
     private fun detectCaseKind(context: Context): CaseKind {
@@ -216,8 +243,6 @@ class KumiBridgeProvider : ContentProvider() {
         const val ACTION_OPEN_SCREEN = "org.mindone.snapcase.action.OPEN_SCREEN"
         const val EXTRA_SCREEN = "screen"
         const val EXTRA_EQ_SLOT = "eq_slot"
-
-        private val ONE_SHOT_LOCK = Any()
 
         private val COLUMNS = arrayOf(
             "protocol_version",

@@ -6,9 +6,11 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.mindone.snapcase.ime.StripLang
 
 data class LanguagePackInfo(
     val code: String,
@@ -43,7 +45,7 @@ class DictionaryPackManager(private val context: Context) {
     }
 
     fun isDownloaded(code: String): Boolean {
-        val key = code.lowercase()
+        val key = code.lowercase(Locale.ROOT)
         val pyKey = key.replace('-', '_')
         return File(packDir, "$key.snapdict").isFile ||
             File(packDir, "$key.snapja").isFile ||
@@ -51,7 +53,7 @@ class DictionaryPackManager(private val context: Context) {
     }
 
     fun get(code: String): SnapDictBinary? {
-        val key = code.lowercase()
+        val key = code.lowercase(Locale.ROOT)
         cache[key]?.let { return it }
         val userFile = File(packDir, "$key.snapdict")
         val loaded = if (userFile.isFile) {
@@ -76,7 +78,7 @@ class DictionaryPackManager(private val context: Context) {
     }
 
     fun getPinyin(code: String): PinyinDict? {
-        val key = code.lowercase().replace('-', '_')
+        val key = code.lowercase(Locale.ROOT).replace('-', '_')
         pinyinCache[key]?.let { return it }
         val userFile = File(packDir, "$key.snappy")
         val loaded = if (userFile.isFile) {
@@ -152,7 +154,7 @@ class DictionaryPackManager(private val context: Context) {
                 return@runCatching binary.count
             }
             if (pack.pinyin) {
-                val pyKey = pack.code.lowercase().replace('-', '_')
+                val pyKey = pack.code.lowercase(Locale.ROOT).replace('-', '_')
                 val compiled = if (pack.traditional) {
                     val yaml = httpGetText(
                         "https://raw.githubusercontent.com/rime/rime-luna-pinyin/$RIME_LUNA_COMMIT/luna_pinyin.dict.yaml",
@@ -187,30 +189,36 @@ class DictionaryPackManager(private val context: Context) {
                 pinyinCache[pyKey] = binary
                 return@runCatching binary.count
             }
-            val expectedSha = FREQUENCY_SHA256[pack.code.lowercase()]
+            val expectedSha = FREQUENCY_SHA256[pack.code.lowercase(Locale.ROOT)]
                 ?: throw IllegalArgumentException("No pinned hash for dictionary ${pack.code}")
             val text = httpGetText(
                 "https://raw.githubusercontent.com/hermitdave/FrequencyWords/$FREQUENCY_COMMIT/content/2018/${pack.code}/${pack.code}_50k.txt",
                 expectedSha,
                 20_000,
             )
-            val compiled = SnapDictBinary.compileFromFrequencyText(text, maxWords = 25_000, cyrillic = pack.cyrillic, hangul = pack.hangul)
+            val compiled = SnapDictBinary.compileFromFrequencyText(
+                text,
+                maxWords = 25_000,
+                cyrillic = pack.cyrillic,
+                hangul = pack.hangul,
+                locale = StripLang.localeForCode(pack.code),
+            )
             val binary = SnapDictBinary.fromBytes(compiled)
             packDir.mkdirs()
-            val target = File(packDir, "${pack.code.lowercase()}.snapdict")
-            val tmp = File(packDir, "${pack.code.lowercase()}.tmp")
+            val target = File(packDir, "${pack.code.lowercase(Locale.ROOT)}.snapdict")
+            val tmp = File(packDir, "${pack.code.lowercase(Locale.ROOT)}.tmp")
             tmp.writeBytes(compiled)
             if (!tmp.renameTo(target)) {
                 target.writeBytes(compiled)
                 tmp.delete()
             }
-            cache[pack.code.lowercase()] = binary
+            cache[pack.code.lowercase(Locale.ROOT)] = binary
             binary.count
         }
     }
 
     fun removeDownloaded(code: String) {
-        val key = code.lowercase()
+        val key = code.lowercase(Locale.ROOT)
         val pyKey = key.replace('-', '_')
         File(packDir, "$key.snapdict").delete()
         File(packDir, "$key.snapja").delete()

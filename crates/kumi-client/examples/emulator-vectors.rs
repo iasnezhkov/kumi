@@ -102,6 +102,7 @@ fn poke(sequence: u16, address: u32, value: u32, mask: u32) -> Value {
             ("invalid_argument", Err(CaseError::InvalidArgument)),
             ("not_unlocked", Err(CaseError::NotUnlocked)),
             ("wrong_state", Err(CaseError::WrongState)),
+            ("unsupported", Err(CaseError::Unsupported)),
         ],
     )
 }
@@ -120,6 +121,7 @@ fn i2c_table(first: u16, table: &[(&str, u8, u8, &[u8], u8)]) -> Value {
                     ("invalid_argument", Err(CaseError::InvalidArgument)),
                     ("not_unlocked", Err(CaseError::NotUnlocked)),
                     ("wrong_state", Err(CaseError::WrongState)),
+                    ("unsupported", Err(CaseError::Unsupported)),
                 ],
             ),
         );
@@ -235,6 +237,17 @@ fn developer() -> Value {
         ),
         "auth_unpair": pair::<AuthUnpair>(
             0x210D,
+            &(),
+            &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "auth_lock": pair::<AuthLock>(0x2111, &(), &[("ok", Ok(()))]),
+        "reboot_normal_presence": pair::<Reboot>(
+            0x2112,
+            &RebootTarget::Normal,
+            &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
+        ),
+        "confirm_boot_presence": pair::<ConfirmBoot>(
+            0x2113,
             &(),
             &[("ok", Ok(())), ("presence_required", Err(CaseError::PresenceRequired))],
         ),

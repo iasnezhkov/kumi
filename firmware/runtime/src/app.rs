@@ -34,6 +34,8 @@ const KEY_ENTER: u8 = 0x28;
 const KEY_BACKSPACE: u8 = 0x2A;
 const KEY_SPACE: u8 = 0x2C;
 const AUDIO_DIAG_COOLDOWN_MS: u32 = 2_000;
+const EXPLICIT_SAVE_COOLDOWN_MS: u32 = 2_000;
+const AUTH_FAIL_BACKOFF_MS: u32 = 500;
 
 pub struct Shared {
     pub controls: RefCell<Controls>,
@@ -82,6 +84,8 @@ pub struct Shared {
     uart_tx: RefCell<Deque<u8, 128>>,
     last_impedance_ms: Cell<Option<u32>>,
     last_test_tone_ms: Cell<Option<u32>>,
+    last_explicit_save_ms: Cell<Option<u32>>,
+    last_auth_fail_ms: Cell<Option<u32>>,
     pub audio: RefCell<audio::Bench>,
     pub uac: RefCell<uac::Function>,
 }
@@ -144,6 +148,8 @@ impl Shared {
             uart_tx: RefCell::new(Deque::new()),
             last_impedance_ms: Cell::new(None),
             last_test_tone_ms: Cell::new(None),
+            last_explicit_save_ms: Cell::new(None),
+            last_auth_fail_ms: Cell::new(None),
             audio: RefCell::new(audio::Bench::new()),
             uac: RefCell::new(uac),
         }
@@ -675,7 +681,10 @@ impl Services<'_> {
 
 impl Provider for Services<'_> {
     fn diagnostics(&mut self) -> CaseResult<Diagnostics> {
-        Ok(board::diagnostics(self.shared.milliseconds.get(), self.shared.dropped_events.get(), || self.storage().logged_crash()))
+        let streaming = self.shared.uac.borrow().audio_status().stream.is_some();
+        Ok(board::diagnostics(self.shared.milliseconds.get(), self.shared.dropped_events.get(), || {
+            if streaming { self.storage().cached_logged_crash() } else { self.storage().logged_crash() }
+        }))
     }
 
     fn telemetry(&mut self) -> TelemetryResult {
@@ -739,12 +748,19 @@ impl Provider for Services<'_> {
     #[unsafe(link_section = ".text.cold")]
     #[inline(never)]
     fn auth_verify(&mut self, controls: &Controls, request: AuthVerifyRequest) -> SlotIndexResult {
+        let now_ms = self.shared.mono_ms();
+        if self.shared.last_auth_fail_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < AUTH_FAIL_BACKOFF_MS) {
+            return Err(CaseError::Busy);
+        }
         let Some(nonce) = self.shared.auth_challenge.take() else {
             self.shared.auth_slot.set(None);
             return Err(CaseError::PresenceRequired);
         };
-        let sig = request.signature_bytes();
         let streaming = self.shared.uac.borrow().audio_status().stream.is_some();
+        if streaming && self.shared.auth_slot.get().is_none() {
+            return Err(CaseError::Busy);
+        }
+        let sig = request.signature_bytes();
         let previous = board::cpu_profile();
         if !streaming {
             board::set_cpu_profile(kumi_chip::power::CpuProfile::Turbo360);
@@ -763,9 +779,11 @@ impl Provider for Services<'_> {
         }
         if let Some(slot) = matched {
             self.shared.auth_slot.set(Some(slot));
+            self.shared.last_auth_fail_ms.set(None);
             return Ok(slot);
         }
         self.shared.auth_slot.set(None);
+        self.shared.last_auth_fail_ms.set(Some(self.shared.mono_ms()));
         Err(CaseError::PresenceRequired)
     }
 
@@ -803,6 +821,13 @@ impl Provider for Services<'_> {
             }
             return Err(err);
         }
+        self.shared.clear_auth_session();
+        Ok(())
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    fn auth_lock(&mut self) -> Ack {
         self.shared.clear_auth_session();
         Ok(())
     }
@@ -849,11 +874,14 @@ impl Provider for Services<'_> {
 
     fn play_test_tone(&mut self, request: TestToneRequest) -> Ack {
         let now_ms = (board::monotonic_us() / 1_000) as u32;
-        if self.shared.last_test_tone_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < AUDIO_DIAG_COOLDOWN_MS) {
+        if request.frequency_hz != 0
+            && self.shared.last_test_tone_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < AUDIO_DIAG_COOLDOWN_MS)
+        {
             return Err(CaseError::Busy);
         }
-        let result = self.shared.audio.borrow_mut().start_test_tone(request, now_ms);
-        if result.is_ok() {
+        let volume_limit = self.shared.controls.borrow().output().volume_limit_centi_db;
+        let result = self.shared.audio.borrow_mut().start_test_tone(request, now_ms, volume_limit);
+        if result.is_ok() && request.frequency_hz != 0 {
             self.shared.last_test_tone_ms.set(Some(now_ms));
         }
         result
@@ -924,10 +952,18 @@ impl Provider for Services<'_> {
     }
 
     fn save(&mut self, settings: &StoredSettings) -> Ack {
+        if self.shared.uac.borrow().audio_status().stream.is_some() || self.shared.audio.borrow().busy() {
+            return Err(CaseError::Busy);
+        }
+        let now_ms = self.shared.mono_ms();
+        if self.shared.last_explicit_save_ms.get().is_some_and(|prev| now_ms.wrapping_sub(prev) < EXPLICIT_SAVE_COOLDOWN_MS) {
+            return Err(CaseError::Busy);
+        }
         let saved = self.storage().save(settings);
         if saved.is_ok() {
             self.shared.autosave.borrow_mut().saved();
             self.shared.explicit_save.set(true);
+            self.shared.last_explicit_save_ms.set(Some(self.shared.mono_ms()));
         }
         saved
     }
@@ -990,7 +1026,7 @@ impl Provider for Services<'_> {
 
     fn dev_poke(&mut self, request: PokeRequest) -> CountResult {
         if !board::raw_access() {
-            return Err(CaseError::WrongState);
+            return Err(CaseError::Unsupported);
         }
         self.shared.developer()?;
         #[cfg(feature = "lab")]
@@ -1005,7 +1041,7 @@ impl Provider for Services<'_> {
 
     fn dev_i2c(&mut self, request: I2cRequest) -> I2cResult {
         if !board::raw_access() {
-            return Err(CaseError::WrongState);
+            return Err(CaseError::Unsupported);
         }
         self.shared.developer()?;
         if !board::i2c_permitted(request.bus, request.address, &request.write, request.read) {
@@ -1045,7 +1081,7 @@ impl Provider for Services<'_> {
     #[inline(never)]
     fn dev_audio(&mut self, request: AudioBenchRequest) -> AudioBenchResult {
         if !board::raw_access() {
-            return Err(CaseError::WrongState);
+            return Err(CaseError::Unsupported);
         }
         self.shared.developer()?;
         self.shared.audio.borrow_mut().request(request)

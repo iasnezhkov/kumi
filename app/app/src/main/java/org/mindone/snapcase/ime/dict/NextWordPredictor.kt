@@ -16,11 +16,11 @@ class NextWordPredictor(
         if (key.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>(limit + 2)
         personal?.nextWords(lang.code, key, limit = limit + 2)?.forEach { word ->
-            if (out.size < limit) out.add(formatCase(word, capitalize))
+            if (out.size < limit) out.add(formatCase(word, capitalize, lang))
         }
         val table = bigramsFor(lang)
         table[key]?.forEach { word ->
-            if (out.size < limit) out.add(formatCase(word, capitalize))
+            if (out.size < limit) out.add(formatCase(word, capitalize, lang))
         }
         return out.take(limit)
     }
@@ -52,8 +52,12 @@ class NextWordPredictor(
         return if (lang.isCjkNoSpace || lang.isHangul) trimmed else SnapDictBinary.foldKey(trimmed)
     }
 
-    private fun formatCase(word: String, capitalize: Boolean): String =
-        if (capitalize && word.isNotEmpty() && word[0].isLetter()) word.replaceFirstChar { it.uppercaseChar() } else word
+    private fun formatCase(word: String, capitalize: Boolean, lang: StripLang): String =
+        if (capitalize && word.isNotEmpty() && word[0].isLetter()) {
+            word.replaceFirstChar { it.titlecase(lang.locale()) }
+        } else {
+            word
+        }
 
     companion object {
         private val RU_BIGRAMS: Map<String, List<String>> = mapOf(

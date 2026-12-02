@@ -18,7 +18,7 @@ Each milestone runs entirely from RAM first; the flash is written only after the
 | M7 | stage0 binary, signed A/B updates, rollback, install and return to stock from the app and CLI | a broken slot falls back; both broken reach the boot ROM |
 | M8 | research: charger and battery, keyboard MCU protocol (LEDs, sleep), hardware EQ block | a report with measurements |
 
-## Feature state (Kumi 1.0.1)
+## Feature state (Kumi 1.3.0)
 
 **hardware**: works on the real case booted from flash (`stage0` 360 MHz + 90 MHz Quad-SPI XIP + signed A/B slots); **code**: written
 and host-, model- or emulator-tested, not yet accepted on the case; **missing**: not written. The last
@@ -26,12 +26,12 @@ column says whether the open part can be finished without the case.
 
 | Feature | Milestone | State | Open part | Without the case |
 |---|---|---|---|---|
-| start-up from flash (`stage0` 360 MHz + DC-DC + 90 MHz Quad-SPI XIP ~30 ms load + single-pass journal scan, ~1.3 s cold boot), 4-tier workload DVFS (30/90/180/360 MHz), PLIC `wfi` ~99.5% idle sleep, L1 I-cache, RT40 `.storage`, `CMU_CLKEN0` I2S clock gating, EFUSE USB Serial, `system/telemetry` | M1, M7 | hardware | — | — |
-| hardware watchdog (`0x20003020`, `watchdog_armed: true`) | M1 | hardware | — | — |
-| USB High Speed, combined HID keyboard + consumer + 3-button mouse/wheel, vendor RPC, MS OS 2.0 + WebUSB URL descriptors, Remote Wakeup | M2 | hardware | — | — |
-| CLI over direct host USB (`kumi --usb`) and over the phone (`kumi --adb`) | M2 | hardware | — | — |
-| SDK `kumi-client` + `kumi-flasher` (`no-JNI`) with transports and a virtual case ([SDK](SDK.md)) | M2 | hardware (through the CLI) | bindings for Swift, Python, WASM (Kotlin JNI complete) | yes |
-| Android app (`app/`, Material 3, EN+RU, GitHub Releases updates, Stock-to-Kumi wizard, **Kumi Strip** bottom autocomplete IME with EN/RU/UK/JA offline dictionaries, Speed Keys, Android 15–17 without root) | M2 | hardware | stock Android 15 end-to-end install pass | no |
+| start-up from flash (`stage0` early L1 I-cache + 4-word XIP copy + lazy BootROM + 360 MHz + DC-DC + 90 MHz Quad-SPI XIP + `BootState` RAM handoff + lazy crash-log scan), 4-tier workload DVFS (30/90/180/360 MHz), PLIC `wfi` ~99.5% idle sleep, L1 I-cache, RT40 `.storage`, `CMU_CLKEN0` I2S clock gating, SipHash-2-4 rotatable EFUSE USB Serial, `system/telemetry` | M1, M7 | hardware | re-measure 1.3.0 cold-boot ms on hardware | no |
+| hardware watchdog (`0x20003020`, `watchdog_armed: true`, kicked in 1-wire verify) | M1 | hardware | — | — |
+| USB High Speed, combined HID keyboard + consumer + 3-button mouse/wheel, vendor RPC, MS OS 2.0 (`WINUSB` + `DeviceInterfaceGUIDs`) + opt-in WebUSB URL descriptors, Remote Wakeup | M2 | hardware | — | — |
+| CLI over direct host USB (`kumi`, macOS/Linux/Windows `libusb-1.0`), ADB (`--adb`), AutoEQ import/export, `.kumi` bundles, `doctor`, `--format text\|json`, shell completions | M2 | hardware | live Windows WinUSB check | yes |
+| SDK `kumi-client` + `kumi-flasher` (`no-JNI`) with transports and a virtual case ([SDK](SDK.md)) | M2 | hardware (through the CLI & Kotlin JNI) | Rust + Kotlin JNI + WebUSB JS (Python/Swift dropped — no consumers) | yes |
+| Android app (`app/`, Material 3, 13 UI locales, Hi-Fi DAP Now Playing screen, GitHub Releases updates, Stock-to-Kumi wizard, **Kumi Strip** 20-language IME with Turkish `TR` casing, Speed Keys, background USB release, charger-plug playback resume, Android 15–17 without root) | M2 | hardware | stock Android 15 end-to-end install pass | no |
 | web configurator (WebUSB at `nonbiri.dev/mindone/case`) | M2 | code | live Chrome desktop/Android WebUSB check | code yes, acceptance no |
 | remapping in the case, key tester (`keys/events`), hold/toggle layers | M3 | hardware | live multi-key layer acceptance on phone | no |
 | QMK tap-hold (mod/layer), one-shot mods, Caps Word, 8 key combos, HID mouse keys, 8×16 hardware macros, 9 CaseHotkeys, host LED tracking, timing config | M3 | hardware | live typing & mouse-key acceptance on phone | no |

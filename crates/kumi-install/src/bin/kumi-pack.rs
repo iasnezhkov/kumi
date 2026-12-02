@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::process::ExitCode;
 
 use kumi_install::elf;
@@ -69,9 +69,30 @@ fn write_new(path: &str, data: &[u8], private: bool) -> Result<(), String> {
     file.write_all(data).map_err(|e| format!("{path}: {e}"))
 }
 
+#[cfg(unix)]
+fn fill_random(dest: &mut [u8]) -> Result<(), String> {
+    use std::io::Read;
+    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(dest)).map_err(|e| format!("/dev/urandom: {e}"))
+}
+
+#[cfg(windows)]
+fn fill_random(dest: &mut [u8]) -> Result<(), String> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(h_algorithm: *mut core::ffi::c_void, pb_buffer: *mut u8, cb_buffer: u32, dw_flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let status =
+        unsafe { BCryptGenRandom(core::ptr::null_mut(), dest.as_mut_ptr(), dest.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status != 0 {
+        return Err(format!("BCryptGenRandom failed: 0x{:08x}", status as u32));
+    }
+    Ok(())
+}
+
 fn keygen(path: &str) -> Result<(), String> {
     let mut seed = [0u8; 32];
-    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut seed)).map_err(|e| format!("/dev/urandom: {e}"))?;
+    fill_random(&mut seed)?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     write_new(path, format!("{}\n", pack::hex(&seed)).as_bytes(), true)?;
     println!("{}", pack::hex(key.verifying_key().as_bytes()));

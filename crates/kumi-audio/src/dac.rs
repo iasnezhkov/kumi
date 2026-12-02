@@ -91,10 +91,11 @@ pub const HPLOAD_OOR_INT: u8 = 1 << 4;
 pub const HPLOAD_UNPLUG_INT: u8 = 1 << 6;
 pub const HPLOAD_NO_DC_INT: u8 = 1 << 7;
 pub const HPLOAD_FAULT_MASK: u8 = HPLOAD_NO_DC_INT | HPLOAD_UNPLUG_INT | HPLOAD_OOR_INT;
-pub const HPLOAD_AC_1KHZ_CODE: u16 = 1_000 / 6;
+pub const HPLOAD_AC_1KHZ_CODE: u16 = 171;
 
 pub const fn decode_hpload_ohms(stat1: u8, stat2: u8) -> u16 {
-    ((stat1 as u16) >> 3) | ((stat2 as u16) << 5)
+    let raw = (stat1 as u16) | ((stat2 as u16) << 8);
+    raw.saturating_add(4) >> 3
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,7 +139,7 @@ pub fn measure_dc_impedance<B: I2cBus>(
     let _ = read(bus, dac, reg::INT_STATUS_4)?;
     let hp_status = read(bus, dac, reg::HP_STATUS)?;
 
-    let mut measure_channel = |bus: &mut B, ch_bits: u8| -> Result<(Option<u16>, Option<u16>, u8), DacError> {
+    let mut measure_channel = |bus: &mut B, ch_bits: u8| -> Result<(Option<u16>, Option<u16>, u8, u8), DacError> {
         let mut active = false;
         let result = (|| {
             write(bus, dac, reg::INT_MASK_4, 0xff)?;
@@ -149,7 +150,8 @@ pub fn measure_dc_impedance<B: I2cBus>(
             active = true;
             let on_stat = wait_int4(bus, HPLOAD_ON_INT)?;
             if on_stat & HPLOAD_ON_INT == 0 || on_stat & HPLOAD_FAULT_MASK != 0 {
-                return Ok((None, None, on_stat));
+                let load_stat = read(bus, dac, reg::HP_LOAD_STAT)?;
+                return Ok((None, None, on_stat, load_stat));
             }
             write(bus, dac, reg::HP_LOAD_1, 0x80 | ch_bits)?;
             write(bus, dac, reg::HP_LOAD_1, 0x81 | ch_bits)?;
@@ -179,7 +181,8 @@ pub fn measure_dc_impedance<B: I2cBus>(
             } else {
                 (None, dc_stat)
             };
-            Ok((dc_ohms, ac_ohms, combined_stat))
+            let load_stat = read(bus, dac, reg::HP_LOAD_STAT)?;
+            Ok((dc_ohms, ac_ohms, combined_stat, load_stat))
         })();
         if active {
             let _ = write(bus, dac, reg::HP_LOAD_1, 0x80);
@@ -193,9 +196,9 @@ pub fn measure_dc_impedance<B: I2cBus>(
     };
 
     let result = (|| {
-        let (left_ohms, left_ac_ohms, left_status) = measure_channel(bus, 0x00)?;
-        let (right_ohms, right_ac_ohms, right_status) = measure_channel(bus, 0x10)?;
-        let load_stat = read(bus, dac, reg::HP_LOAD_STAT)?;
+        let (left_ohms, left_ac_ohms, left_status, left_load) = measure_channel(bus, 0x00)?;
+        let (right_ohms, right_ac_ohms, right_status, right_load) = measure_channel(bus, 0x10)?;
+        let load_stat = left_load | right_load;
         Ok(ImpedanceReading {
             left_ohms,
             right_ohms,

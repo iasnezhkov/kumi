@@ -2,13 +2,14 @@
 
 use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
+use kumi_boot_core::journal::{BootState, RECORD_SIZE as BOOT_STATE_LEN};
 use kumi_boot_core::stage0::{BOOT_INFO_LEN, BootInfo};
 use kumi_chip::power::CpuProfile;
 use kumi_chip::{BootRom, RomFlash, regs, rom, scratch};
 use kumi_diag::AREA_SIZE;
 use kumi_icd::{FaultKind, RebootTarget};
 use kumi_layout::{
-    BOOT_INFO_ADDRESS, DIAG_RECORD_ADDRESS, LAST_CRASH_ADDRESS, STAGE0_VERIFY_ENTRY, STAGE0_VERIFY_MAGIC,
+    BOOT_INFO_ADDRESS, BOOT_STATE_ADDRESS, DIAG_RECORD_ADDRESS, LAST_CRASH_ADDRESS, STAGE0_VERIFY_ENTRY, STAGE0_VERIFY_MAGIC,
     STAGE0_VERIFY_MAGIC_ADDRESS, SlotId,
 };
 use kumi_runtime_core::Storage;
@@ -166,6 +167,12 @@ pub fn is_awake() -> bool {
     read(kumi_audio::board::OUTPUT_ENABLE as usize) & kumi_audio::board::PIN_HIGH == kumi_audio::board::PIN_HIGH
 }
 
+pub fn analog_rails_on() -> bool {
+    read(kumi_chip::regs::CMU_AUDIO_ANALOG) != 0
+        || read(kumi_audio::board::GPIO_BASE as usize + 0x300) != 0
+        || read(kumi_audio::board::GPIO_BASE as usize + 0x310) != 0
+}
+
 pub fn serial_with_salt(salt: u64) -> Option<[u8; 8]> {
     unsafe { kumi_chip::efuse::read_serial_with_salt(salt) }
 }
@@ -219,26 +226,40 @@ pub fn open_flash() -> (Flash, [u8; 3]) {
 }
 
 static mut BOOT_INFO: Option<BootInfo> = None;
+static mut BOOT_STATE: Option<BootState> = None;
 static mut LOADED_BY_HOST: bool = false;
 
 #[unsafe(link_section = ".text.cold")]
 pub fn adopt_boot_info(boot_arg: u32) -> Option<BootInfo> {
     unsafe { (&raw mut LOADED_BY_HOST).write(boot_arg != BOOT_INFO_ADDRESS) };
-    let info = if boot_arg == BOOT_INFO_ADDRESS {
+    let (info, state) = if boot_arg == BOOT_INFO_ADDRESS {
         let mut raw = [0u8; BOOT_INFO_LEN];
         for (i, word) in raw.chunks_exact_mut(4).enumerate() {
             word.copy_from_slice(&read(BOOT_INFO_ADDRESS as usize + 4 * i).to_le_bytes());
         }
-        BootInfo::decode(&raw)
+        let info = BootInfo::decode(&raw);
+        let state = info.and_then(|_| {
+            let mut raw_state = [0u8; BOOT_STATE_LEN];
+            for (i, word) in raw_state.chunks_exact_mut(4).enumerate() {
+                word.copy_from_slice(&read(BOOT_STATE_ADDRESS as usize + 4 * i).to_le_bytes());
+            }
+            BootState::decode(&raw_state)
+        });
+        (info, state)
     } else {
-        None
+        (None, None)
     };
     unsafe { (&raw mut BOOT_INFO).write(info) };
+    unsafe { (&raw mut BOOT_STATE).write(state) };
     info
 }
 
 pub fn boot_info() -> Option<BootInfo> {
     unsafe { (&raw const BOOT_INFO).read() }
+}
+
+pub fn boot_state() -> Option<BootState> {
+    unsafe { (&raw const BOOT_STATE).read() }
 }
 
 pub fn loaded_by_host() -> bool {
@@ -531,7 +552,9 @@ fn stage0_verify_available() -> bool {
 
 #[unsafe(link_section = ".text.cold")]
 pub fn storage(flash: Flash) -> Storage<Flash> {
-    Storage::open(flash, boot_info().filter(|_| stage0_verify_available()))
+    let info = boot_info().filter(|_| stage0_verify_available());
+    let handed = info.and_then(|_| boot_state());
+    Storage::open_with_state(flash, info, handed)
 }
 
 #[unsafe(link_section = ".text.hot")]

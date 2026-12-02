@@ -157,6 +157,11 @@ object DeviceState {
 
     fun snapInputDevices(context: Context): Flow<List<SnapInputDevice>> = callbackFlow {
         val manager = context.getSystemService(InputManager::class.java)
+        if (manager == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         fun publish() {
             trySend(manager.inputDeviceIds.toList().mapNotNull { manager.getInputDevice(it) }.filter(::isCaseKeyboard).map(::describe))
         }

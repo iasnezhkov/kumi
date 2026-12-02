@@ -58,20 +58,39 @@ global_asm!(
     "jr t0",
     "kumi_stage0_xip:",
     "csrci mstatus, 8",
+    "csrr t5, 0x7ca",
+    "fence.i",
+    "ori t4, t5, 1",
+    "csrw 0x7ca, t4",
     "lui t0, %hi(__ram_lma)",
     "addi t0, t0, %lo(__ram_lma)",
     "lui t1, %hi(__ram_start)",
     "addi t1, t1, %lo(__ram_start)",
     "lui t2, %hi(__ram_end)",
     "addi t2, t2, %lo(__ram_end)",
+    "addi a1, t2, -16",
     "1:",
-    "bgeu t1, t2, 2f",
+    "bgtu t1, a1, 2f",
+    "lw t3, 0(t0)",
+    "lw t4, 4(t0)",
+    "lw t6, 8(t0)",
+    "lw a0, 12(t0)",
+    "sw t3, 0(t1)",
+    "sw t4, 4(t1)",
+    "sw t6, 8(t1)",
+    "sw a0, 12(t1)",
+    "addi t0, t0, 16",
+    "addi t1, t1, 16",
+    "j 1b",
+    "2:",
+    "bgeu t1, t2, 3f",
     "lw t3, 0(t0)",
     "sw t3, 0(t1)",
     "addi t0, t0, 4",
     "addi t1, t1, 4",
-    "j 1b",
-    "2:",
+    "j 2b",
+    "3:",
+    "csrw 0x7ca, t5",
     "fence.i",
     "lui t0, %hi(kumi_stage0_boot)",
     "addi t0, t0, %lo(kumi_stage0_boot)",
@@ -264,41 +283,84 @@ fn arm_fault_reset() {
 struct Ram;
 
 impl Memory for Ram {
+    #[inline(never)]
     fn write(&mut self, address: u32, data: &[u8]) {
-        unsafe {
-            asm!(
-                "beqz {n}, 2f",
-                "1:",
-                "lbu {t}, 0({s})",
-                "sb {t}, 0({d})",
-                "addi {s}, {s}, 1",
-                "addi {d}, {d}, 1",
-                "addi {n}, {n}, -1",
-                "bnez {n}, 1b",
-                "2:",
-                d = inout(reg) address => _,
-                s = inout(reg) data.as_ptr() => _,
-                n = inout(reg) data.len() => _,
-                t = out(reg) _,
-                options(nostack),
-            );
+        let mut dst = address as usize;
+        let mut src = data.as_ptr() as usize;
+        let mut rem = data.len();
+        if (dst | src) & 3 == 0 && rem >= 4 {
+            let words = rem & !3;
+            unsafe {
+                asm!(
+                    "1:",
+                    "lw {t}, 0({s})",
+                    "sw {t}, 0({d})",
+                    "addi {s}, {s}, 4",
+                    "addi {d}, {d}, 4",
+                    "addi {n}, {n}, -4",
+                    "bnez {n}, 1b",
+                    d = inout(reg) dst,
+                    s = inout(reg) src,
+                    n = inout(reg) words => _,
+                    t = out(reg) _,
+                    options(nostack),
+                );
+            }
+            rem &= 3;
+        }
+        if rem > 0 {
+            unsafe {
+                asm!(
+                    "1:",
+                    "lbu {t}, 0({s})",
+                    "sb {t}, 0({d})",
+                    "addi {s}, {s}, 1",
+                    "addi {d}, {d}, 1",
+                    "addi {n}, {n}, -1",
+                    "bnez {n}, 1b",
+                    d = inout(reg) dst => _,
+                    s = inout(reg) src => _,
+                    n = inout(reg) rem => _,
+                    t = out(reg) _,
+                    options(nostack),
+                );
+            }
         }
     }
 
+    #[inline(never)]
     fn zero(&mut self, address: u32, len: u32) {
-        unsafe {
-            asm!(
-                "beqz {n}, 2f",
-                "1:",
-                "sb zero, 0({d})",
-                "addi {d}, {d}, 1",
-                "addi {n}, {n}, -1",
-                "bnez {n}, 1b",
-                "2:",
-                d = inout(reg) address => _,
-                n = inout(reg) len => _,
-                options(nostack),
-            );
+        let mut dst = address as usize;
+        let mut rem = len as usize;
+        if dst & 3 == 0 && rem >= 4 {
+            let words = rem & !3;
+            unsafe {
+                asm!(
+                    "1:",
+                    "sw zero, 0({d})",
+                    "addi {d}, {d}, 4",
+                    "addi {n}, {n}, -4",
+                    "bnez {n}, 1b",
+                    d = inout(reg) dst,
+                    n = inout(reg) words => _,
+                    options(nostack),
+                );
+            }
+            rem &= 3;
+        }
+        if rem > 0 {
+            unsafe {
+                asm!(
+                    "1:",
+                    "sb zero, 0({d})",
+                    "addi {d}, {d}, 1",
+                    "addi {n}, {n}, -1",
+                    "bnez {n}, 1b",
+                    d = inout(reg) dst => _,
+                    n = inout(reg) rem => _,
+                    options(nostack),
+                );
+            }
         }
     }
 }
@@ -338,7 +400,7 @@ impl DiagRam for RamAreas {
 }
 
 #[inline(never)]
-fn store_report(mut bytes: [u8; REPORT_LEN]) {
+fn store_report(bytes: &mut [u8; REPORT_LEN]) {
     let crc = crc32(&bytes[..REPORT_LEN - 4]);
     bytes[REPORT_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
     for (i, byte) in bytes.iter().enumerate() {
@@ -346,12 +408,13 @@ fn store_report(mut bytes: [u8; REPORT_LEN]) {
     }
 }
 
+#[inline(never)]
 fn finish(outcome: Outcome, report: &Report, flash_head: Option<u32>) -> (Outcome, u8) {
     let mut encoded = encode_report(&outcome, report);
     if let Some(head) = flash_head {
         encoded[56..60].copy_from_slice(&head.to_le_bytes());
     }
-    store_report(encoded);
+    store_report(&mut encoded);
     (outcome, encoded[4])
 }
 
@@ -383,17 +446,17 @@ enum BootFlash {
 }
 
 impl BootFlash {
-    fn from_session(flash: RomFlash<BootRom>, writer: Writer, identity: &Identity) -> Self {
-        flash.into_rom().end();
+    fn open_fast(writer: Writer, identity: &Identity) -> Result<Self, BootRomReason> {
         if unsafe { norc::enter_quad_90mhz(360_000_000) }.is_some() {
             let mut check = [0u8; SPV_IDENTITY_LEN];
             unsafe { norc::read_xip(FLASH_XIP_BASE, 0, &mut check) };
             if &check == identity.bytes() {
-                return Self::Xip { writer };
+                return Ok(Self::Xip { writer });
             }
             unsafe { norc::restore_default() };
         }
-        Self::Rom(RomFlash::new(unsafe { BootRom::begin() }, Some(writer)))
+        let (flash, _) = open_session(writer)?;
+        Ok(Self::Rom(flash))
     }
 
     #[inline(never)]
@@ -442,7 +505,10 @@ impl ReadNorFlash for BootFlash {
                     _ => Err(FlashError::OutOfBounds),
                 }
             }
-            Self::Rom(flash) => flash.read(offset, bytes),
+            Self::Rom(flash) => {
+                unsafe { watchdog::kick() };
+                flash.read(offset, bytes)
+            }
         }
     }
 
@@ -525,10 +591,7 @@ fn restore_osc_ldo() {
 fn boot() -> Outcome {
     let watchdog_reset = unsafe { watchdog::caused_last_reset() };
     let key = public_key();
-    let (flash, identity) = match open_session(Writer::Stage0) {
-        Ok(pair) => pair,
-        Err(reason) => return finish(Outcome::BootRom(reason), &Report::EMPTY, None).0,
-    };
+    let identity = unsafe { Identity::from_xip() };
     let guard_qspi = unsafe { rom::has_quad_spi_init() };
     if guard_qspi {
         unsafe {
@@ -537,7 +600,19 @@ fn boot() -> Outcome {
         }
     }
     switch_turbo_dcdc();
-    let boot_flash = BootFlash::from_session(flash, Writer::Stage0, &identity);
+    let boot_flash = match BootFlash::open_fast(Writer::Stage0, &identity) {
+        Ok(flash) => flash,
+        Err(reason) => {
+            restore_osc_ldo();
+            if guard_qspi {
+                unsafe {
+                    watchdog::disable();
+                    regs::update(regs::RETAINED, regs::SERVICE_ON_RESET, 0);
+                }
+            }
+            return finish(Outcome::BootRom(reason), &Report::EMPTY, None).0;
+        }
+    };
     let (outcome, report, boot_flash) =
         Stage0 { key: key.as_ref(), dry_run: false }.run_with_reset(boot_flash, &mut Ram, &mut RamAreas, watchdog_reset);
     boot_flash.finish();
@@ -619,7 +694,7 @@ fn g2b() -> u8 {
     out[12..16].copy_from_slice(&before.unwrap_or(0).to_le_bytes());
     out[16..20].copy_from_slice(&after.unwrap_or(0).to_le_bytes());
     out[24..28].copy_from_slice(&elapsed.to_le_bytes());
-    store_report(out);
+    store_report(&mut out);
     outcome
 }
 
@@ -647,8 +722,6 @@ extern "C" fn kumi_stage0_boot_main() -> ! {
     unsafe {
         kumi_chip::regs::update(0x2000_3000, 0, 1 << 27);
         kumi_chip::regs::update(0x2000_2000, 0, 1 << 27);
-        let ready = kumi_chip::rom::usb_clock_source(kumi_chip::rom::USB_SOURCE_HZ) == 0;
-        let _ = kumi_chip::rom::usb_pll(u32::from(ready));
     }
     snapshot_entry();
     let outcome = boot();
@@ -708,7 +781,7 @@ extern "C" fn kumi_stage0_trap_main(mcause: u32, mepc: u32, mtval: u32, ra: u32,
             for (i, value) in [mcause, mepc, mtval, ra, sp].iter().enumerate() {
                 out[4 + 4 * i..8 + 4 * i].copy_from_slice(&value.to_le_bytes());
             }
-            store_report(out);
+            store_report(&mut out);
             unsafe { kumi_stage0_call_exit(STAGE0_CALL_FAULTED) }
         }
         MODE_VERIFY => unsafe { kumi_stage0_call_exit(STAGE0_CALL_FAULTED) },
@@ -732,7 +805,7 @@ fn panic(info: &PanicInfo) -> ! {
             for (dst, &src) in out[5..].iter_mut().zip(message.as_bytes().iter().take(len)) {
                 *dst = src;
             }
-            store_report(out);
+            store_report(&mut out);
             unsafe { kumi_stage0_call_exit(STAGE0_CALL_PANICKED) }
         }
         MODE_VERIFY => unsafe { kumi_stage0_call_exit(STAGE0_CALL_PANICKED) },

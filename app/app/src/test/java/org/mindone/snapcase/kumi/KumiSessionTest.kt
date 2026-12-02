@@ -568,4 +568,23 @@ class KumiSessionTest {
         advanceUntilIdle()
         assertNull(rig.state.audio?.eqActive)
     }
+
+    @Test
+    fun releaseForBackgroundClosesUsbWithoutClearingSnapshotAndReconnects() = runTest {
+        val rig = connected()
+        val fwBefore = rig.state.device?.firmware
+        assertEquals(1, rig.port.kumiOpens)
+        assertTrue(rig.session.isLiveConnected)
+
+        rig.session.releaseForBackground()
+        advanceUntilIdle()
+        assertFalse(rig.session.isLiveConnected)
+        assertEquals(fwBefore, rig.state.device?.firmware)
+        assertNotNull(rig.state.audio)
+
+        rig.session.refreshNow()
+        assertEquals(2, rig.port.kumiOpens)
+        assertTrue(rig.session.isLiveConnected)
+        assertEquals(fwBefore, rig.state.device?.firmware)
+    }
 }

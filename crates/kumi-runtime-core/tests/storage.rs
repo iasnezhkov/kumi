@@ -438,6 +438,7 @@ fn a_host_loaded_runtime_never_writes_and_a_pending_reboot_defers_the_health_poi
 fn the_last_crash_is_saved_to_the_crash_log_once() {
     let (flash, info) = fixture(false);
     let mut storage = Storage::open(flash, Some(info));
+    assert_eq!(storage.logged_crash(), None);
     let reads = storage.flash().reads;
     assert_eq!(storage.logged_crash(), None);
     assert_eq!(storage.flash().reads, reads);
@@ -450,6 +451,7 @@ fn the_last_crash_is_saved_to_the_crash_log_once() {
     let flash = storage.into_flash();
     assert!(flash.data[CRASH_LOG.offset as usize..CRASH_LOG.offset as usize + 4] == *b"KCL1");
     let mut reader = Storage::open(flash, None);
+    assert_eq!(reader.logged_crash(), Some(area));
     let reads = reader.flash().reads;
     assert_eq!(reader.logged_crash(), Some(area));
     assert_eq!(reader.flash().reads, reads);

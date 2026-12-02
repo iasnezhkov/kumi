@@ -162,14 +162,20 @@ class SnapDictBinary(
             return SnapDictBinary(count, offsets, lengths, ranks, pool)
         }
 
-        fun compileFromFrequencyText(text: String, maxWords: Int = 20_000, cyrillic: Boolean = false, hangul: Boolean = false): ByteArray {
+        fun compileFromFrequencyText(
+            text: String,
+            maxWords: Int = 20_000,
+            cyrillic: Boolean = false,
+            hangul: Boolean = false,
+            locale: Locale = Locale.ROOT,
+        ): ByteArray {
             val raw = ArrayList<Pair<String, Int>>(maxWords.coerceAtMost(20_000))
             val seen = HashSet<String>(maxWords.coerceAtMost(20_000))
             for (line in text.lineSequence()) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) continue
                 val sep = trimmed.indexOfFirst { it == ' ' || it == '\t' }
-                val word = (if (sep > 0) trimmed.substring(0, sep) else trimmed).lowercase()
+                val word = (if (sep > 0) trimmed.substring(0, sep) else trimmed).lowercase(locale)
                 if (word.length !in 2..28) continue
                 val valid = when {
                     cyrillic -> word.all { (it in '\u0400'..'\u04FF') || it == '-' || it == '\'' } && word.any { it in '\u0400'..'\u04FF' }

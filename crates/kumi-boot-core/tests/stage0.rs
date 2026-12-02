@@ -513,7 +513,7 @@ fn without_a_writable_journal_the_ram_crash_count_still_reaches_safe_mode_and_th
 #[test]
 fn a_flash_read_error_while_loading_never_jumps_into_a_partial_image() {
     let mut case = Case::with_slot(SlotId::A, 1);
-    case.flash().slot_reads_fail_after = Some(20);
+    case.flash().slot_reads_fail_after = Some(6);
     let (outcome, report, ram) = case.boot();
     assert_eq!(outcome, Outcome::BootRom(BootRomReason::NoBootableSlot));
     assert_eq!(report.checks[0], SlotCheck::Invalid);
@@ -738,5 +738,29 @@ fn journal_min_generation_encoding_covers_full_u32_range_and_preserves_bootrom_f
             assert_eq!(decoded.min_generation, journal::quantize_min_generation(input));
             assert!(decoded.min_generation <= input);
         }
+    }
+}
+
+#[test]
+fn boot_state_ram_cache_matches_committed_sequence_and_clears_when_unwritable() {
+    let mut case = Case::with_slot(SlotId::A, 1);
+    let (outcome, report, ram) = case.boot();
+    jumped(outcome);
+    assert!(report.stored);
+    let mut cached = [0u8; journal::RECORD_SIZE];
+    for (i, byte) in cached.iter_mut().enumerate() {
+        *byte = ram.bytes[&(BOOT_STATE_ADDRESS + i as u32)];
+    }
+    let decoded = BootState::decode(&cached).expect("committed BootState in RAM");
+    assert_eq!(decoded, case.journal());
+    assert_eq!(decoded.sequence, 1);
+
+    case.confirm(SlotId::A);
+    case.flash().journal_fails = true;
+    let (outcome, report, ram) = case.boot();
+    jumped(outcome);
+    assert!(!report.stored);
+    for i in 0..journal::RECORD_SIZE {
+        assert_eq!(ram.bytes[&(BOOT_STATE_ADDRESS + i as u32)], 0);
     }
 }

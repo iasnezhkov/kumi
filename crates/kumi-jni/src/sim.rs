@@ -305,6 +305,12 @@ impl Provider for Firmware {
         Ok(())
     }
 
+    fn auth_lock(&mut self) -> Ack {
+        self.auth_slot = None;
+        self.auth_challenge = None;
+        Ok(())
+    }
+
     fn rotate_serial(&mut self, controls: &mut Controls) -> SerialResult {
         self.entropy_counter = self.entropy_counter.wrapping_add(1);
         let bytes = kumi_boot_core::mix_entropy(&mut self.entropy_pool, &[self.entropy_counter, self.uptime_ms]);

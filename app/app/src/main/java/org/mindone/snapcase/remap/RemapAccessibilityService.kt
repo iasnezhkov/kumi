@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.mindone.snapcase.data.SettingsRepository
+import org.mindone.snapcase.ime.ImeAutoSwitchMonitor
 import org.mindone.snapcase.ime.QuickLauncher
 import org.mindone.snapcase.ime.QuickSearchActivity
 import org.mindone.snapcase.ime.QuickSearchBridge
@@ -118,6 +119,7 @@ class RemapAccessibilityService : AccessibilityService() {
     private var injectionFailed = false
 
     override fun onServiceConnected() {
+        ImeAutoSwitchMonitor.start(applicationContext)
         inputManager = getSystemService(InputManager::class.java)
         keyguardManager = getSystemService(KeyguardManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)

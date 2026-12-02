@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use kumi_layout::{HEADER_SIZE, ImageHeader, SLOT_A};
+use kumi_boot_core::verify::image_digest;
+use kumi_layout::{HEADER_SIZE, ImageHeader, SIGNED_HEADER_LEN, SLOT_A};
 
 use crate::plan::{PlanError, check_image, check_stage0};
 
@@ -90,6 +91,46 @@ pub fn open(data: &[u8], public_key: &[u8; 32]) -> Result<Bundle, BundleError> {
     let version = [data[8], data[9], data[10]];
     let generation = get32(data, 12);
     if image_identity(image) != Some((version, generation)) {
+        return Err(BundleError::VersionMismatch);
+    }
+    let name = &data[24..24 + BUILD_LEN];
+    let end = name.iter().position(|b| *b == 0).unwrap_or(BUILD_LEN);
+    let build = std::str::from_utf8(&name[..end]).map_err(|_| BundleError::Build)?.to_string();
+    Ok(Bundle { version, generation, build, stage0: stage0.to_vec(), image: image.to_vec() })
+}
+
+pub fn open_unverified(data: &[u8]) -> Result<Bundle, BundleError> {
+    if data.len() < HEAD + SIGNATURE {
+        return Err(BundleError::Truncated);
+    }
+    if data[..8] != MAGIC {
+        return Err(BundleError::Magic);
+    }
+    let stage0_len = get32(data, 16) as usize;
+    let image_len = get32(data, 20) as usize;
+    let body_len = HEAD.checked_add(stage0_len).and_then(|n| n.checked_add(image_len)).ok_or(BundleError::Lengths)?;
+    if body_len.checked_add(SIGNATURE) != Some(data.len()) {
+        return Err(BundleError::Lengths);
+    }
+    let stage0 = &data[HEAD..HEAD + stage0_len];
+    let image = &data[HEAD + stage0_len..body_len];
+    let raw_hdr: [u8; HEADER_SIZE] = image
+        .get(..HEADER_SIZE)
+        .ok_or(BundleError::Image(PlanError::ImageHeader))?
+        .try_into()
+        .map_err(|_| BundleError::Image(PlanError::ImageHeader))?;
+    let header = ImageHeader::decode(&raw_hdr, SLOT_A.size).map_err(|_| BundleError::Image(PlanError::ImageHeader))?;
+    if HEADER_SIZE + header.payload_size as usize != image.len() {
+        return Err(BundleError::Image(PlanError::ImageHeader));
+    }
+    let signed: [u8; SIGNED_HEADER_LEN] =
+        raw_hdr[..SIGNED_HEADER_LEN].try_into().map_err(|_| BundleError::Image(PlanError::ImageHeader))?;
+    if image_digest(&signed, &image[HEADER_SIZE..]) != header.digest {
+        return Err(BundleError::Image(PlanError::ImageSignature));
+    }
+    let version = [data[8], data[9], data[10]];
+    let generation = get32(data, 12);
+    if (header.version, header.generation) != (version, generation) {
         return Err(BundleError::VersionMismatch);
     }
     let name = &data[24..24 + BUILD_LEN];

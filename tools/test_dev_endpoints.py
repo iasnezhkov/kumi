@@ -505,14 +505,16 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         self.assertEqual(self.emu.system.words.get(0x20110014), 0x2D0)
         slot = self.dev['slot']
         link.expect(slot['device_info'], 'release')
-        link.expect(slot['poke_gpio'], 'wrong_state')
+        link.expect(slot['poke_gpio'], 'unsupported')
         link.expect(self.dev['unlock'], 'unsupported')
         link.expect(self.dev['peek_chip_id'], 'unsupported')
         link.expect(self.dev['fault']['panic'], 'unsupported')
-        link.expect(slot['poke_gpio'], 'wrong_state')
+        link.expect(slot['poke_gpio'], 'unsupported')
         link.expect(self.dev['uart_send'], 'unsupported')
         link.expect(self.dev['presence'], 'locked')
         link.expect(self.dev['set_key_presence'], 'presence_required')
+        link.expect(self.dev['reboot_normal_presence'], 'presence_required')
+        link.expect(self.dev['confirm_boot_presence'], 'presence_required')
         link.expect(self.dev['reboot_bootrom_presence'], 'presence_required')
         link.expect(self.dev['subscribe_keys_only'], 'presence_required')
         link.expect(self.dev['rotate_serial'], 'presence_required')
@@ -521,7 +523,7 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         for table in ('permitted_i2c', 'refused_i2c'):
             for name, entry in slot[table].items():
                 with self.subTest(name):
-                    link.expect(entry, 'wrong_state')
+                    link.expect(entry, 'unsupported')
         self.assertFalse(self.emu.guest_traps)
         self.assertFalse(self.emu.flash.writes)
 
@@ -591,6 +593,17 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         self.assertIsNone(result(rot_body)[0])
         link.expect(self.dev['reboot_bootrom_presence'], 'presence_required')
         link.expect(self.dev['auth_unpair'], 'presence_required')
+
+        link.expect(self.dev['auth_lock'], 'ok')
+        link.expect(self.dev['set_key_presence'], 'presence_required')
+
+        _, challenge_body2, _ = link.call(self.dev['auth_challenge'])
+        err2, at2 = result(challenge_body2)
+        self.assertIsNone(err2)
+        nonce2 = challenge_body2[at2:at2 + 32]
+        sig2 = ed25519_sign(seed, b'kumi-auth-v1:' + nonce2)
+        self.host.send_frame(bytes.fromhex(verify_tpl['request_header']) + sig2)
+        self.assertEqual(self.host.receive_frame().hex(), verify_tpl['ok'])
 
         link.expect(self.dev['auth_revoke'], 'ok')
         link.expect(self.dev['set_key_presence'], 'presence_required')

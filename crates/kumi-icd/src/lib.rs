@@ -70,6 +70,7 @@ endpoints! {
     | AuthVerify           | AuthVerifyRequest | SlotIndexResult  | "auth/verify"           |
     | AuthRevoke           | u8               | Ack               | "auth/revoke"           |
     | AuthUnpair           | ()               | Ack               | "auth/unpair"           |
+    | AuthLock             | ()               | Ack               | "auth/lock"             |
     | RotateSerial         | ()               | SerialResult      | "device/rotate-serial"  |
     | SubscribeEvents      | EventMask        | EventsResult      | "events/subscribe"      |
     | GetAudioStatus       | ()               | AudioStatus       | "audio/status"          |

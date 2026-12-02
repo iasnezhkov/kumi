@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package org.mindone.snapcase.ime.dict
 
+import org.mindone.snapcase.ime.StripLang
 import org.mindone.snapcase.ime.TextSnippet
 
 data class SuggestionResult(
@@ -21,14 +22,14 @@ class SuggestionEngine(
     ): SuggestionResult {
         if (rawInput.isEmpty()) return SuggestionResult(emptyList(), null)
 
-        val snippet = snippets.firstOrNull { it.trigger.equals(rawInput, ignoreCase = true) }
+        val snippet = snippets.firstOrNull { equalsForLang(it.trigger, rawInput, lang) }
         val folded = SnapDictBinary.foldKey(rawInput)
         if (folded.isEmpty()) return SuggestionResult(emptyList(), null)
 
         val scored = LinkedHashMap<String, Double>(16)
         fun offer(word: String, score: Double) {
             val boost = if (nextWordBoost.isNotEmpty() && SnapDictBinary.foldKey(word) in nextWordBoost) 130.0 else 0.0
-            val formatted = applyCase(rawInput, word)
+            val formatted = applyCase(rawInput, word, lang)
             val existing = scored[formatted]
             val total = score + boost
             if (existing == null || total > existing) scored[formatted] = total
@@ -40,7 +41,7 @@ class SuggestionEngine(
 
         var exactInDict = false
         personal?.matching(lang, folded)?.forEach { (word, count) ->
-            if (word.equals(rawInput, ignoreCase = true)) exactInDict = true
+            if (equalsForLang(word, rawInput, lang)) exactInDict = true
             val bonus = if (SnapDictBinary.foldKey(word) == folded) 500.0 else 320.0
             offer(word, bonus + count.coerceAtMost(200) * 1.5)
         }
@@ -49,11 +50,11 @@ class SuggestionEngine(
         if (dict != null) {
             val exacts = dict.exactMatches(folded)
             for (hit in exacts) {
-                if (hit.word.equals(rawInput, ignoreCase = true)) {
+                if (equalsForLang(hit.word, rawInput, lang)) {
                     exactInDict = true
                     offer(hit.word, 600.0 + hit.rank)
                 } else {
-                    if (foldedExactAccentMatch == null) foldedExactAccentMatch = applyCase(rawInput, hit.word)
+                    if (foldedExactAccentMatch == null) foldedExactAccentMatch = applyCase(rawInput, hit.word, lang)
                     offer(hit.word, 580.0 + hit.rank)
                 }
             }
@@ -97,12 +98,12 @@ class SuggestionEngine(
         val autoCorrect = when {
             snippet != null -> snippet.expansion
             foldedExactAccentMatch != null && !exactInDict -> foldedExactAccentMatch
-            folded.length >= 2 && !exactInDict && top != null && !top.equals(rawInput, ignoreCase = true) &&
+            folded.length >= 2 && !exactInDict && top != null && !equalsForLang(top, rawInput, lang) &&
                 (topScore >= 340.0 || (folded.length >= 3 && topScore >= 250.0)) -> top
             else -> null
         }
 
-        val finalChips = if (rawInput.length >= 2 && ranked.none { it.equals(rawInput, ignoreCase = true) } && ranked.size >= maxSuggestions) {
+        val finalChips = if (rawInput.length >= 2 && ranked.none { equalsForLang(it, rawInput, lang) } && ranked.size >= maxSuggestions) {
             ranked.take(maxSuggestions - 1) + rawInput
         } else {
             ranked
@@ -112,13 +113,19 @@ class SuggestionEngine(
     }
 
     companion object {
-        fun applyCase(reference: String, suggestion: String): String {
+        fun equalsForLang(a: String, b: String, lang: String = "en"): Boolean {
+            val locale = StripLang.localeForCode(lang)
+            return a.lowercase(locale) == b.lowercase(locale)
+        }
+
+        fun applyCase(reference: String, suggestion: String, lang: String = "en"): String {
             if (reference.isEmpty() || suggestion.isEmpty()) return suggestion
+            val locale = StripLang.localeForCode(lang)
             if (reference.length > 1 && reference.all { !it.isLetter() || it.isUpperCase() }) {
-                return suggestion.uppercase()
+                return suggestion.uppercase(locale)
             }
             if (reference[0].isUpperCase()) {
-                return suggestion.replaceFirstChar { it.uppercaseChar() }
+                return suggestion.replaceFirstChar { it.titlecase(locale) }
             }
             return suggestion
         }

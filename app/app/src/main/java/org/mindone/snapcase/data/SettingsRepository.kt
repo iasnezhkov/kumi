@@ -60,6 +60,9 @@ data class AppSettings(
     val imeDefaultLang: String = "en",
     val imeEnabledLangs: List<String> = listOf("en", "ru"),
     val imeShiftSpaceSwitch: Boolean = true,
+    val imeAutoSwitchOnCase: Boolean = true,
+    val imeSavedPreviousId: String? = null,
+    val imeLastAppliedAttached: Boolean? = null,
     val imeSnippets: List<TextSnippet> = ClipboardStore.DEFAULT_SNIPPETS,
     val speedKeysEnabled: Boolean = true,
     val speedKeys: List<SpeedKeyBinding> = emptyList(),
@@ -69,6 +72,10 @@ data class AppSettings(
     val backspaceBackExcluded: Set<String> = SettingsRepository.DEFAULT_BACKSPACE_EXCLUDED,
     val quickSearchRecent: List<String> = emptyList(),
     val launcherBridgeEnabled: Boolean = false,
+    val dapRtaEnabled: Boolean = true,
+    val dapAutoOpenOnJack: Boolean = false,
+    val chargerResumePlayback: Boolean = false,
+    val amoledWalkmanTheme: Boolean = true,
 )
 
 class SettingsRepository(private val store: DataStore<Preferences>) {
@@ -112,6 +119,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             imeDefaultLang = prefs[IME_DEFAULT_LANG] ?: "en",
             imeEnabledLangs = parseLangList(prefs[IME_ENABLED_LANGS]),
             imeShiftSpaceSwitch = prefs[IME_SHIFT_SPACE_SWITCH] ?: true,
+            imeAutoSwitchOnCase = prefs[IME_AUTO_SWITCH_ON_CASE] ?: true,
+            imeSavedPreviousId = prefs[IME_SAVED_PREVIOUS_ID],
+            imeLastAppliedAttached = prefs[IME_LAST_APPLIED_ATTACHED],
             imeSnippets = ClipboardStore.parseSnippets(prefs[IME_SNIPPETS]),
             speedKeysEnabled = prefs[SPEED_KEYS_ENABLED] ?: true,
             speedKeys = QuickLauncher.parseBindings(prefs[SPEED_KEYS]),
@@ -121,6 +131,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             backspaceBackExcluded = parsePackageSet(prefs[BACKSPACE_BACK_EXCLUDED]),
             quickSearchRecent = parseRecentList(prefs[QUICK_SEARCH_RECENT]),
             launcherBridgeEnabled = prefs[LAUNCHER_BRIDGE_ENABLED] ?: false,
+            dapRtaEnabled = prefs[DAP_RTA_ENABLED] ?: true,
+            dapAutoOpenOnJack = prefs[DAP_AUTO_OPEN_ON_JACK] ?: false,
+            chargerResumePlayback = prefs[CHARGER_RESUME_PLAYBACK] ?: false,
+            amoledWalkmanTheme = prefs[AMOLED_WALKMAN_THEME] ?: true,
         )
     }
 
@@ -235,6 +249,11 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         it[IME_ENABLED_LANGS] = clean.joinToString(",")
     }
     suspend fun setImeShiftSpaceSwitch(value: Boolean) = store.edit { it[IME_SHIFT_SPACE_SWITCH] = value }
+    suspend fun setImeAutoSwitchOnCase(value: Boolean) = store.edit { it[IME_AUTO_SWITCH_ON_CASE] = value }
+    suspend fun setImeAutoSwitchTracking(savedPreviousId: String?, lastAppliedAttached: Boolean?) = store.edit { prefs ->
+        if (savedPreviousId.isNullOrBlank()) prefs.remove(IME_SAVED_PREVIOUS_ID) else prefs[IME_SAVED_PREVIOUS_ID] = savedPreviousId
+        if (lastAppliedAttached == null) prefs.remove(IME_LAST_APPLIED_ATTACHED) else prefs[IME_LAST_APPLIED_ATTACHED] = lastAppliedAttached
+    }
     suspend fun updateImeSnippets(transform: (List<TextSnippet>) -> List<TextSnippet>) = store.edit { prefs ->
         prefs[IME_SNIPPETS] = ClipboardStore.serializeSnippets(transform(ClipboardStore.parseSnippets(prefs[IME_SNIPPETS])))
     }
@@ -243,6 +262,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setBackspaceAsBack(value: Boolean) = store.edit { it[BACKSPACE_AS_BACK] = value }
     suspend fun setMediaDoubleTap(value: Boolean) = store.edit { it[MEDIA_DOUBLE_TAP] = value }
     suspend fun setLauncherBridgeEnabled(value: Boolean) = store.edit { it[LAUNCHER_BRIDGE_ENABLED] = value }
+    suspend fun setDapRtaEnabled(value: Boolean) = store.edit { it[DAP_RTA_ENABLED] = value }
+    suspend fun setDapAutoOpenOnJack(value: Boolean) = store.edit { it[DAP_AUTO_OPEN_ON_JACK] = value }
+    suspend fun setChargerResumePlayback(value: Boolean) = store.edit { it[CHARGER_RESUME_PLAYBACK] = value }
+    suspend fun setAmoledWalkmanTheme(value: Boolean) = store.edit { it[AMOLED_WALKMAN_THEME] = value }
     suspend fun updateBackspaceBackExcluded(transform: (Set<String>) -> Set<String>) = store.edit { prefs ->
         val next = transform(parsePackageSet(prefs[BACKSPACE_BACK_EXCLUDED]))
         prefs[BACKSPACE_BACK_EXCLUDED] = next.sorted().joinToString(",")
@@ -311,6 +334,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val IME_DEFAULT_LANG = stringPreferencesKey("ime_default_lang")
         private val IME_ENABLED_LANGS = stringPreferencesKey("ime_enabled_langs")
         private val IME_SHIFT_SPACE_SWITCH = booleanPreferencesKey("ime_shift_space_switch")
+        private val IME_AUTO_SWITCH_ON_CASE = booleanPreferencesKey("ime_auto_switch_on_case")
+        private val IME_SAVED_PREVIOUS_ID = stringPreferencesKey("ime_saved_previous_id")
+        private val IME_LAST_APPLIED_ATTACHED = booleanPreferencesKey("ime_last_applied_attached")
         private val IME_SNIPPETS = stringPreferencesKey("ime_snippets")
         private val SPEED_KEYS_ENABLED = booleanPreferencesKey("speed_keys_enabled")
         private val SPEED_KEYS = stringPreferencesKey("speed_keys")
@@ -320,6 +346,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val BACKSPACE_BACK_EXCLUDED = stringPreferencesKey("backspace_back_excluded")
         private val QUICK_SEARCH_RECENT = stringPreferencesKey("quick_search_recent")
         private val LAUNCHER_BRIDGE_ENABLED = booleanPreferencesKey("launcher_bridge_enabled")
+        private val DAP_RTA_ENABLED = booleanPreferencesKey("dap_rta_enabled")
+        private val DAP_AUTO_OPEN_ON_JACK = booleanPreferencesKey("dap_auto_open_on_jack")
+        private val CHARGER_RESUME_PLAYBACK = booleanPreferencesKey("charger_resume_playback")
+        private val AMOLED_WALKMAN_THEME = booleanPreferencesKey("amoled_walkman_theme")
 
         private fun parseLangList(raw: String?): List<String> {
             if (raw.isNullOrBlank()) return listOf("en", "ru")

@@ -32,6 +32,7 @@ pub struct BootInfo {
 }
 
 impl BootInfo {
+    #[inline(never)]
     pub fn encode(&self) -> [u8; BOOT_INFO_LEN] {
         let mut out = [0u8; BOOT_INFO_LEN];
         out[0..4].copy_from_slice(&BOOT_INFO_MAGIC);
@@ -148,6 +149,7 @@ struct Trail<'d, D: DiagRam> {
 }
 
 impl<'d, D: DiagRam> Trail<'d, D> {
+    #[inline(never)]
     fn begin(diag: &'d mut D, boot_count: u32, crashes_before: u8) -> Self {
         let mut area = [0u8; AREA_SIZE];
         Diag::begin(&mut area, boot_count, crashes_before);
@@ -155,6 +157,7 @@ impl<'d, D: DiagRam> Trail<'d, D> {
         Self { diag, area }
     }
 
+    #[inline(never)]
     fn mark(&mut self, stage: u16) {
         if let Some(mut record) = Diag::attach(&mut self.area) {
             record.mark(stage);
@@ -181,6 +184,7 @@ struct Target {
     info: BootInfo,
 }
 
+#[inline(never)]
 fn first_state<F: NorFlash>(flash: &mut F, key: Option<&VerifyingKey>) -> BootState {
     let mut state = BootState::FRESH;
     let Some(key) = key else { return state };
@@ -203,18 +207,27 @@ fn first_state<F: NorFlash>(flash: &mut F, key: Option<&VerifyingKey>) -> BootSt
 }
 
 #[inline(never)]
-fn store<F: NorFlash>(flash: F, scan: Option<Scan>, state: &BootState) -> (bool, F) {
+fn store<F: NorFlash>(
+    flash: F,
+    scan: Option<Scan>,
+    state: &BootState,
+    encoded: Option<&mut [u8; crate::journal::RECORD_SIZE]>,
+) -> (bool, F) {
     let mut journal = match Journal::new(flash, BOOT_JOURNAL) {
         Ok(journal) => journal,
         Err(_) => unreachable_flash(),
     };
-    let stored = match scan {
-        Some(scan) => journal.store_with_scan(scan, state).is_ok(),
-        None => journal.store(state).is_ok(),
+    let committed = match scan {
+        Some(scan) => journal.store_with_scan(scan, state).ok(),
+        None => journal.store(state).ok(),
     };
-    (stored, journal.into_inner())
+    if let (Some(out), Some(record)) = (encoded, committed) {
+        *out = record.encode();
+    }
+    (committed.is_some(), journal.into_inner())
 }
 
+#[inline(never)]
 fn disarm<F: NorFlash>(flash: &mut F) -> bool {
     let zeros = [0u8; DISARM.size as usize];
     if flash.write(DISARM.offset, &zeros).is_err() {
@@ -339,7 +352,8 @@ impl Stage0<'_> {
             Err(reason) => Outcome::BootRom(reason),
             Ok(mut target) => {
                 after.bootrom_pending = false;
-                let (stored, rest) = store(flash, Some(initial_scan), &after);
+                let mut committed_bytes = [0u8; crate::journal::RECORD_SIZE];
+                let (stored, rest) = store(flash, Some(initial_scan), &after, Some(&mut committed_bytes));
                 flash = rest;
                 report.stored = stored;
                 record.mark(stage::STAGE0_JOURNAL);
@@ -356,6 +370,7 @@ impl Stage0<'_> {
                     {
                         record.mark(stage::STAGE0_LOADED);
                         memory.write(kumi_layout::BOOT_INFO_ADDRESS, &target.info.encode());
+                        memory.write(kumi_layout::BOOT_STATE_ADDRESS, &committed_bytes);
                         Outcome::Jump { entry: target.header.entry, info: target.info }
                     } else {
                         Outcome::BootRom(BootRomReason::LoadFailed)
@@ -366,9 +381,9 @@ impl Stage0<'_> {
         if let Outcome::BootRom(_) = outcome {
             if !report.pending_at_entry {
                 after = policy::request_boot_rom(&after);
-                let (stored, rest) = store(flash, None, &after);
+                let (marker_stored, rest) = store(flash, None, &after, None);
                 flash = rest;
-                report.marker_stored = stored;
+                report.marker_stored = marker_stored;
                 record.mark(stage::STAGE0_JOURNAL);
             }
             if !report.marker_stored {

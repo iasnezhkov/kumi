@@ -179,6 +179,9 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     mark(kumi_diag::stage::FW_ENTRY);
     assert!(board::usb_init(), "USB clock initialization failed");
     mark(kumi_diag::stage::FW_CLOCKS);
+    board::set_cpu_profile(CpuProfile::Turbo360);
+    let mut jack = kumi_audio::jack::Detector::new();
+    jack.init(&mut board::Mmio);
     let (flash, jedec) = board::open_flash();
     let mut storage = board::storage(flash);
     let safe_mode = info.is_some_and(|info| info.safe_mode);
@@ -188,12 +191,13 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     board::keep_awake();
     board::arm_watchdog();
     mark(kumi_diag::stage::FW_UART);
-    audio::power_down_dacs();
+    if board::analog_rails_on() {
+        audio::power_down_dacs();
+    }
     regs::apply(&mut board::Mmio, &pins::POWER_OFF);
-    board::set_cpu_profile(CpuProfile::Idle90);
     board::enable_idle_wake();
-    let mut jack = kumi_audio::jack::Detector::new();
-    let initial_jack = jack.init_and_sample(&mut board::Mmio, 250);
+    let jack_polls = if settings.dac_extras.auto_uac_on_jack { 250 } else { 1 };
+    let initial_jack = jack.sample_now(&mut board::Mmio, jack_polls);
     let audio_config = uac::config(USB_SPEED);
     let shared = app::Shared::new(settings, storage, safe_mode, audio_config);
     shared.uac.borrow_mut().set_jack(initial_jack);
@@ -209,13 +213,14 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     config.max_packet_size_0 = 64;
     let mut config_descriptor = [0u8; 512];
     let mut bos = [0u8; 96];
-    let mut msos = [0u8; 128];
+    let mut msos = [0u8; 256];
     let mut control = [0u8; 256];
     let mut builder = embassy_usb::Builder::new(driver, config, &mut config_descriptor, &mut bos, &mut msos, &mut control);
     let mut lifecycle = app::Lifecycle(&shared);
     builder.handler(&mut lifecycle);
-    let audio_function =
-        board::raw_access() || !shared.controls.borrow().dac_extras().auto_uac_on_jack || initial_jack == Jack::Headphones;
+    let audio_function = board::raw_access()
+        || !shared.controls.borrow().dac_extras().auto_uac_on_jack
+        || matches!(initial_jack, Jack::Headphones | Jack::Unknown);
     let mut audio_requests = uac::Requests(&shared, &state);
     if audio_function {
         builder.handler(&mut audio_requests);
@@ -242,6 +247,10 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     );
     let mut function = builder.function(VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_SUBCLASS, VENDOR_INTERFACE_PROTOCOL);
     function.msos_feature(embassy_usb::msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+    function.msos_feature(embassy_usb::msos::RegistryPropertyFeatureDescriptor::new(
+        "DeviceInterfaceGUIDs",
+        embassy_usb::msos::PropertyData::RegMultiSz(&["{8E6D4B55-4D49-4B55-4D49-000012090001}"]),
+    ));
     let mut interface = function.interface();
     let mut alt = interface.alt_setting(VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_SUBCLASS, VENDOR_INTERFACE_PROTOCOL, None);
     #[cfg(feature = "webusb")]
@@ -262,6 +271,7 @@ extern "C" fn kumi_main(boot_arg: u32) -> ! {
     } else {
         None
     };
+    board::set_cpu_profile(CpuProfile::Idle90);
     let mut device = builder.build();
     mark(kumi_diag::stage::FW_USB);
     let mut usb = pin!(device.run());
@@ -390,7 +400,7 @@ where
         let _ = shared.persist_settings(shared.take_flush(), autosave_blocked);
         let want_audio = board::raw_access()
             || !shared.controls.borrow().dac_extras().auto_uac_on_jack
-            || shared.uac.borrow().jack() == Jack::Headphones;
+            || matches!(shared.uac.borrow().jack(), Jack::Headphones | Jack::Unknown);
         let need_reenum = !board::raw_access()
             && (keymap.has_mouse_action() != mouse_function
                 || want_audio != audio_function

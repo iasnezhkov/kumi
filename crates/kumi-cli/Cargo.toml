@@ -17,6 +17,7 @@ kumi-boot-core = { path = "../kumi-boot-core" }
 kumi-buxx = { path = "../kumi-buxx" }
 kumi-client = { path = "../kumi-client" }
 kumi-audio = { path = "../kumi-audio" }
+kumi-dsp = { path = "../kumi-dsp" }
 kumi-icd = { path = "../kumi-icd" }
 kumi-install = { path = "../kumi-install" }
 kumi-flasher = { path = "../kumi-flasher" }

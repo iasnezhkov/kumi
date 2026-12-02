@@ -71,6 +71,7 @@ import org.mindone.snapcase.R
 import org.mindone.snapcase.bridge.KumiBridgeProvider
 import org.mindone.snapcase.ime.ui.ImeSettingsScreen
 import org.mindone.snapcase.kumi.HomeKind
+import org.mindone.snapcase.kumi.Jack
 import org.mindone.snapcase.stock.UserMessage
 import org.mindone.snapcase.transport.CaseKind
 import org.mindone.snapcase.ui.theme.SnapTheme
@@ -84,6 +85,10 @@ class MainActivity : ComponentActivity() {
     private val deepLink: StateFlow<DeepLinkRoute?> = _deepLink.asStateFlow()
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> appViewModel.onUsbDetached()
+                Intent.ACTION_POWER_CONNECTED -> appViewModel.onPowerConnected()
+            }
             appViewModel.refresh()
         }
     }
@@ -93,7 +98,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         consumeRouteIntent(intent)
         setContent {
-            SnapTheme {
+            val themeSettings by appViewModel.prefs.settings.collectAsStateWithLifecycle()
+            SnapTheme(amoledWalkman = themeSettings.amoledWalkmanTheme) {
                 SnapApp(
                     appViewModel,
                     keyBus,
@@ -107,15 +113,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        appViewModel.nowPlaying.refresh()
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
         }
         ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStop() {
         runCatching { unregisterReceiver(usbReceiver) }
+        if (!isChangingConfigurations) {
+            appViewModel.nowPlaying.pause()
+            appViewModel.releaseUsbForBackground()
+        }
         super.onStop()
     }
 
@@ -149,6 +161,7 @@ enum class Screen(@StringRes val title: Int) {
     TECH(R.string.tech_title),
     LEGACY(R.string.legacy_title),
     KUMI_AUDIO(R.string.kumi_audio_title),
+    KUMI_DAP(R.string.kumi_dap_title),
     KUMI_EQ(R.string.kumi_eq_title),
     KUMI_KEYS(R.string.kumi_keys_title),
     KUMI_FIRMWARE(R.string.kumi_firmware_title),
@@ -162,6 +175,7 @@ enum class Screen(@StringRes val title: Int) {
 private val SELF_HEADER_SCREENS = setOf(
     Screen.HOME,
     Screen.KUMI_AUDIO,
+    Screen.KUMI_DAP,
     Screen.KUMI_EQ,
     Screen.KUMI_KEYS,
     Screen.KUMI_FIRMWARE,
@@ -195,6 +209,7 @@ fun SnapApp(
         when (req.screen) {
             "home" -> screen = Screen.HOME
             "audio" -> screen = Screen.KUMI_AUDIO
+            "dap" -> screen = Screen.KUMI_DAP
             "eq" -> {
                 req.eqSlot?.let { eqSlot = it }
                 eqReturn = Screen.HOME
@@ -275,7 +290,22 @@ fun SnapApp(
         }
     }
     val needsMeters = home == HomeKind.KUMI && streaming &&
-        (screen == Screen.HOME || screen == Screen.KUMI_AUDIO || screen == Screen.KUMI_EQ)
+        (screen == Screen.HOME || screen == Screen.KUMI_AUDIO || screen == Screen.KUMI_EQ || (screen == Screen.KUMI_DAP && settings.dapRtaEnabled))
+    var lastObservedJack by remember { mutableStateOf<Jack?>(null) }
+    val currentJack = kumiState.audio?.jack
+    LaunchedEffect(currentJack, settings.dapAutoOpenOnJack, home, busy) {
+        val prev = lastObservedJack
+        lastObservedJack = currentJack
+        if (settings.dapAutoOpenOnJack &&
+            home == HomeKind.KUMI &&
+            !busy &&
+            screen != Screen.TESTER &&
+            prev == Jack.Empty &&
+            (currentJack == Jack.Headphones || currentJack == Jack.Headset)
+        ) {
+            screen = Screen.KUMI_DAP
+        }
+    }
     LaunchedEffect(lifecycleOwner, needsMeters) {
         if (!needsMeters) {
             return@LaunchedEffect
@@ -431,6 +461,7 @@ fun SnapApp(
                             catalog = viewModel.catalog.state,
                             math = viewModel.eqMath,
                             onOpenAudio = { screen = Screen.KUMI_AUDIO },
+                            onOpenDap = { screen = Screen.KUMI_DAP },
                             onOpenEq = { slot ->
                                 eqSlot = slot
                                 eqReturn = Screen.HOME
@@ -465,6 +496,19 @@ fun SnapApp(
                             screen = Screen.KUMI_EQ
                         },
                         onLineOutToggled = viewModel::applyLineOutVolume,
+                    )
+                    Screen.KUMI_DAP -> KumiDapScreen(
+                        kumi = viewModel.kumi,
+                        nowPlaying = viewModel.nowPlaying,
+                        rtaEnabled = settings.dapRtaEnabled,
+                        onToggleRta = { viewModel.prefs.setDapRtaEnabled(!settings.dapRtaEnabled) },
+                        onOpenEq = { slot ->
+                            eqSlot = slot
+                            eqReturn = Screen.KUMI_DAP
+                            screen = Screen.KUMI_EQ
+                        },
+                        onLineOutToggled = viewModel::applyLineOutVolume,
+                        onBack = { screen = Screen.HOME },
                     )
                     Screen.LEGACY -> stockHome()
                     Screen.KEYS -> KeysScreen(viewModel.prefs)
@@ -564,7 +608,7 @@ fun SnapApp(
     }
 }
 
-private val ALLOWED_DEEP_LINKS = setOf("home", "audio", "eq", "keys", "firmware", "ime", "shortcuts", "settings")
+private val ALLOWED_DEEP_LINKS = setOf("home", "audio", "dap", "eq", "keys", "firmware", "ime", "shortcuts", "settings")
 private val LEGACY_SCREENS = setOf(Screen.LEGACY, Screen.TECH)
 
 private const val POLL_MS = 3500L

@@ -8,6 +8,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.mindone.snapcase.BuildConfig
 import org.mindone.snapcase.data.AppPreferences
 import org.mindone.snapcase.data.SettingsRepository
+import org.mindone.snapcase.ime.ImeAutoSwitchMonitor
 import org.mindone.snapcase.kumi.AndroidHostKeyStore
 import org.mindone.snapcase.kumi.AssetPackages
 import org.mindone.snapcase.kumi.BackupStore
@@ -34,6 +36,7 @@ import org.mindone.snapcase.kumi.FirmwarePackage
 import org.mindone.snapcase.kumi.FlowStore
 import org.mindone.snapcase.kumi.HomeKind
 import org.mindone.snapcase.kumi.InstallFlow
+import org.mindone.snapcase.kumi.Jack
 import org.mindone.snapcase.kumi.KumiSession
 import org.mindone.snapcase.kumi.NativeBridge
 import org.mindone.snapcase.kumi.NativeDemoPackages
@@ -44,6 +47,8 @@ import org.mindone.snapcase.kumi.Routing
 import org.mindone.snapcase.kumi.SimulatedCase
 import org.mindone.snapcase.kumi.SimulatedCasePort
 import org.mindone.snapcase.kumi.StoredBackup
+import org.mindone.snapcase.media.ChargerResumeTracker
+import org.mindone.snapcase.media.NowPlayingController
 import org.mindone.snapcase.stock.AndroidStockPlatform
 import org.mindone.snapcase.stock.StockRepository
 import org.mindone.snapcase.system.DeviceState
@@ -67,6 +72,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val caseDispatcher = caseExecutor.asCoroutineDispatcher()
 
     val prefs = AppPreferences(SettingsRepository.from(application), viewModelScope)
+
+    val nowPlaying = NowPlayingController(application)
+    private val chargerResume = ChargerResumeTracker()
 
     val eqMath: EqMath = NativeEqMath(NativeBridge)
 
@@ -180,6 +188,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .filter { it.first }
                 .collect { catalog.checkReleases() }
         }
+        viewModelScope.launch {
+            kumi.state
+                .map { it.connected to it.audio?.jack }
+                .distinctUntilChanged()
+                .collect { (connected, jack) ->
+                    if (connected && (jack == Jack.Headphones || jack == Jack.Headset)) {
+                        if (prefs.settings.value.chargerResumePlayback &&
+                            chargerResume.onKumiHeadphonesAttached(SystemClock.elapsedRealtime())
+                        ) {
+                            nowPlaying.resumePlayback()
+                        }
+                    }
+                }
+        }
+    }
+
+    fun onUsbDetached() {
+        if (prefs.settings.value.chargerResumePlayback) {
+            chargerResume.onUsbDetached(SystemClock.elapsedRealtime(), nowPlaying.isPlaybackActive())
+        }
+        ImeAutoSwitchMonitor.scheduleDetachCheck(getApplication())
+    }
+
+    fun onPowerConnected() {
+        if (prefs.settings.value.chargerResumePlayback) {
+            chargerResume.onPowerConnected(SystemClock.elapsedRealtime())
+        }
     }
 
     fun refresh() {
@@ -193,6 +228,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         kumi.refreshOnDispatcher()
         if (kumi.kind.value != CaseKind.KUMI && home.value != HomeKind.KUMI) {
             stock.refreshStatus()
+        }
+    }
+
+    fun releaseUsbForBackground() {
+        viewModelScope.launch(caseDispatcher) {
+            if (!flows.busy) {
+                kumi.releaseForBackground()
+            }
         }
     }
 
@@ -263,6 +306,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         setFlashAudioFocus(false)
+        nowPlaying.close()
         org.mindone.snapcase.kumi.SnapLiveMirror.bindSession(null)
         caseExecutor.execute {
             stock.close()

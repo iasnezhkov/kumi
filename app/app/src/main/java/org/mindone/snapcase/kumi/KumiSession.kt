@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.mindone.snapcase.transport.CaseChannel
 import org.mindone.snapcase.transport.CaseKind
@@ -106,6 +108,7 @@ class KumiSession(
     @Volatile private var client: KumiClient? = null
     @Volatile private var channel: CaseChannel? = null
     @Volatile private var connectedDeviceKey: String? = null
+    @Volatile private var backgroundPaused: Boolean = false
     private val connecting = Mutex()
     private val eqJobs = ConcurrentHashMap<Int, Job>()
     private val eqBefore = ConcurrentHashMap<Int, EqSnapshot>()
@@ -115,6 +118,8 @@ class KumiSession(
     @Volatile private var presenceJob: Job? = null
 
     val simulated: Boolean get() = port.simulated
+
+    val isFlowBusy: Boolean get() = flowBusy()
 
     val isLiveConnected: Boolean get() = client != null && _state.value.connected && !flowBusy()
 
@@ -167,7 +172,7 @@ class KumiSession(
         }
     }
 
-    fun enqueueBridgeCommand(command: String, value: Int): Boolean {
+    fun enqueueBridgeCommand(command: String, value: Int): Boolean = synchronized(BRIDGE_STATE_LOCK) {
         if (!isLiveConnected) return false
         val st = _state.value
         when (command) {
@@ -216,7 +221,14 @@ class KumiSession(
         }
         if (_state.value.permissionDenied) return
         val current = client ?: connect() ?: return
-        if (!_state.value.connected || _state.value.device == null) loadAll(current) else poll(current)
+        if (backgroundPaused) {
+            backgroundPaused = false
+            loadAll(current)
+        } else if (!_state.value.connected || _state.value.device == null) {
+            loadAll(current)
+        } else {
+            poll(current)
+        }
     }
 
     fun retry() {
@@ -359,49 +371,105 @@ class KumiSession(
         }
     }
 
-    override fun disconnect() {
-        eqJobs.values.forEach { it.cancel() }
-        eqJobs.clear()
-        eqBefore.clear()
-        toneJob?.cancel()
-        toneJob = null
-        presenceJob?.cancel()
-        presenceJob = null
-        client = null
-        connectedDeviceKey = null
-        channel?.let { runCatching { it.close() } }
-        channel = null
-        runCatching { bridge.resetSession() }
-        SnapLiveMirror.clear()
-        spectrumSupported = false
-        _liveMeters.value = null
-        _liveSpectrum.value = null
-        _state.update {
-            KumiState(
-                log = it.log,
-                permissionDenied = it.permissionDenied,
-                error = it.error.takeIf { _ -> it.permissionDenied },
-            )
+    fun releaseForBackground() = runBlocking {
+        USB_SESSION_MUTEX.withLock {
+            synchronized(BRIDGE_STATE_LOCK) {
+                if (flowBusy()) return@withLock
+                eqJobs.values.forEach { it.cancel() }
+                eqJobs.clear()
+                eqBefore.clear()
+                toneJob?.cancel()
+                toneJob = null
+                presenceJob?.cancel()
+                presenceJob = null
+                client = null
+                connectedDeviceKey = null
+                channel?.let { runCatching { it.close() } }
+                channel = null
+                runCatching { bridge.resetSession() }
+                SnapLiveMirror.markBackground()
+                spectrumSupported = false
+                _liveMeters.value = null
+                _liveSpectrum.value = null
+                backgroundPaused = true
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        presencePrompt = null,
+                        testTonePlaying = false,
+                        measuringImpedance = false,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun disconnect() = runBlocking {
+        USB_SESSION_MUTEX.withLock {
+            synchronized(BRIDGE_STATE_LOCK) {
+                backgroundPaused = false
+                eqJobs.values.forEach { it.cancel() }
+                eqJobs.clear()
+                eqBefore.clear()
+                toneJob?.cancel()
+                toneJob = null
+                presenceJob?.cancel()
+                presenceJob = null
+                client = null
+                connectedDeviceKey = null
+                channel?.let { runCatching { it.close() } }
+                channel = null
+                runCatching { bridge.resetSession() }
+                SnapLiveMirror.clear()
+                spectrumSupported = false
+                _liveMeters.value = null
+                _liveSpectrum.value = null
+                _state.update {
+                    KumiState(
+                        log = it.log,
+                        permissionDenied = it.permissionDenied,
+                        error = it.error.takeIf { _ -> it.permissionDenied },
+                    )
+                }
+            }
         }
     }
 
     private suspend fun connect(wait: Boolean = false): KumiClient? {
         if (wait) connecting.lock() else if (!connecting.tryLock()) return null
         try {
-            client?.let { return it }
-            val key = port.deviceKey()
-            val opened = try {
-                port.openKumi()
-            } catch (denied: PermissionDeniedException) {
-                _state.update { it.copy(loading = false, permissionDenied = true, error = denied.message, errorKind = null) }
-                return null
-            } catch (error: Exception) {
-                fail(error)
-                return null
+            return USB_SESSION_MUTEX.withLock {
+                client?.let { return@withLock it }
+                val key = port.deviceKey()
+                val opened = try {
+                    port.openKumi()
+                } catch (denied: PermissionDeniedException) {
+                    backgroundPaused = false
+                    _state.update {
+                        it.copy(
+                            connected = false,
+                            device = null,
+                            loading = false,
+                            permissionDenied = true,
+                            error = denied.message,
+                            errorKind = null,
+                        )
+                    }
+                    return@withLock null
+                } catch (error: Exception) {
+                    if (backgroundPaused) {
+                        backgroundPaused = false
+                        _state.update { it.copy(connected = false, device = null) }
+                    }
+                    fail(error)
+                    return@withLock null
+                }
+                synchronized(BRIDGE_STATE_LOCK) {
+                    channel = opened
+                    connectedDeviceKey = key
+                    KumiClient(bridge, opened, ::onTopic).also { client = it }
+                }
             }
-            channel = opened
-            connectedDeviceKey = key
-            return KumiClient(bridge, opened, ::onTopic).also { client = it }
         } finally {
             connecting.unlock()
         }
@@ -932,6 +1000,8 @@ class KumiSession(
     }
 
     companion object {
+        internal val USB_SESSION_MUTEX = Mutex()
+        private val BRIDGE_STATE_LOCK = Any()
         const val EQ_SETTLE_MS = 250L
         const val PRESENCE_POLL_MS = 350L
         private const val PRESENCE_POLL_ATTEMPTS = 180

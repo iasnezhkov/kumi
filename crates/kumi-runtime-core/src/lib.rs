@@ -62,7 +62,7 @@ pub struct Storage<F> {
     flash_ok: bool,
     incoming: Option<Incoming>,
     reboot: Option<RebootTarget>,
-    logged_crash: Option<[u8; AREA_SIZE]>,
+    logged_crash: Option<Option<[u8; AREA_SIZE]>>,
 }
 
 pub fn slot_id(slot: Slot) -> SlotId {
@@ -86,9 +86,17 @@ fn version(header: &ImageHeader) -> Version {
 impl<F: NorFlash + WriteGuard> Storage<F> {
     #[inline(never)]
     #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.storage"))]
-    pub fn open(mut flash: F, info: Option<BootInfo>) -> Self {
+    pub fn open(flash: F, info: Option<BootInfo>) -> Self {
+        Self::open_with_state(flash, info, None)
+    }
+
+    #[inline(never)]
+    #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.storage"))]
+    pub fn open_with_state(mut flash: F, info: Option<BootInfo>, handed_state: Option<BootState>) -> Self {
         flash.set_writer(None);
-        let state = Journal::new(&mut flash, BOOT_JOURNAL).ok().and_then(|mut journal| journal.load().ok().flatten());
+        let state = handed_state
+            .filter(|s| info.is_some_and(|i| i.boot_count == s.boot_count && i.generation == s.slot(i.slot).generation))
+            .or_else(|| Journal::new(&mut flash, BOOT_JOURNAL).ok().and_then(|mut journal| journal.load().ok().flatten()));
         let mut table = SlotTable {
             booted: None,
             slots: [
@@ -132,10 +140,8 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
             })
         });
         table.booted = info.map(|info| wire_slot(info.slot));
-        let logged_crash =
-            CrashLog::new(&mut flash, CRASH_LOG).ok().and_then(|mut log| log.latest().ok().flatten()).map(|entry| entry.area);
         flash.set_writer(info.map(|info| Writer::Firmware { active: info.slot }));
-        Self { flash, info, state, table, flash_ok: true, incoming: None, reboot: None, logged_crash }
+        Self { flash, info, state, table, flash_ok: true, incoming: None, reboot: None, logged_crash: None }
     }
 
     pub fn booted(&self) -> Option<SlotId> {
@@ -418,15 +424,27 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
             .append(area)
             .map_err(|_| CaseError::HardwareFault)?;
         if appended {
-            self.logged_crash = Some(*area);
+            self.logged_crash = Some(Some(*area));
         }
         Ok(appended)
+    }
+
+    pub fn cached_logged_crash(&self) -> Option<[u8; AREA_SIZE]> {
+        self.logged_crash.flatten()
     }
 
     #[inline(never)]
     #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.storage"))]
     pub fn logged_crash(&mut self) -> Option<[u8; AREA_SIZE]> {
-        self.logged_crash
+        if let Some(cached) = self.logged_crash {
+            return cached;
+        }
+        let found = CrashLog::new(&mut self.flash, CRASH_LOG)
+            .ok()
+            .and_then(|mut log| log.latest().ok().flatten())
+            .map(|entry| entry.area);
+        self.logged_crash = Some(found);
+        found
     }
 
     pub fn update_in_progress(&self) -> bool {

@@ -1182,7 +1182,7 @@ class ImeKeyProcessor(
             null
         }
         if (!isPasswordField && chosen == typed && typed.length >= 3 && typed.all { it.isLetter() || it == '\'' }) {
-            personal?.learn(lang.code, typed.lowercase())
+            personal?.learn(lang.code, typed.lowercase(lang.locale()))
         }
         recordCommittedWord(chosen)
         suppressedAutoCorrectWord = null
@@ -1195,7 +1195,7 @@ class ImeKeyProcessor(
         val clean = word.trim()
         if (clean.isEmpty() || clean.contains(' ')) return
         if (!isPasswordField && previousWord.isNotEmpty()) {
-            personal?.learnBigram(lang.code, previousWord, if (lang.isCjkNoSpace || lang.isHangul) clean else clean.lowercase())
+            personal?.learnBigram(lang.code, previousWord, if (lang.isCjkNoSpace || lang.isHangul) clean else clean.lowercase(lang.locale()))
         }
         previousWord = clean
     }

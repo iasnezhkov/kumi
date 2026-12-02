@@ -37,8 +37,14 @@ enum class StripLang(val code: String, val label: String, val script: StripScrip
 
     fun next(): StripLang = entries[(ordinal + 1) % entries.size]
 
+    fun locale(): Locale = if (this == TR) TURKISH_LOCALE else Locale.ROOT
+
     companion object {
+        private val TURKISH_LOCALE: Locale = Locale.forLanguageTag("tr")
+
         fun fromCode(code: String?): StripLang = entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: EN
+
+        fun localeForCode(code: String?): Locale = fromCode(code).locale()
     }
 }
 
@@ -217,7 +223,7 @@ object LocaleVariations {
                 (specific + generic).distinct().ifEmpty { null }
             }
         } ?: return emptyList()
-        return if (upper) base.map { shiftExtra(it, true) } else base
+        return if (upper) base.map { shiftExtra(it, true, lang) } else base
     }
 
     fun extrasFor(lang: StripLang): List<String> = when (lang) {
@@ -231,8 +237,8 @@ object LocaleVariations {
         else -> extraRows[lang] ?: commonSymbols.take(12)
     }
 
-    fun shiftExtra(symbol: String, upper: Boolean): String {
+    fun shiftExtra(symbol: String, upper: Boolean, lang: StripLang = StripLang.EN): String {
         if (!upper || symbol.length != 1 || !symbol[0].isLetter() || symbol[0] == 'ß') return symbol
-        return symbol.uppercase(Locale.ROOT)
+        return symbol.uppercase(lang.locale())
     }
 }

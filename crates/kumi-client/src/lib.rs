@@ -2,8 +2,8 @@
 use std::fmt;
 
 use kumi_icd::{
-    AudioBench, AudioBenchRequest, AudioMeters, AudioSpectrum, AudioStart, AudioStatus, AuthChallenge, AuthPair, AuthRevoke,
-    AuthStatus, AuthUnpair, AuthVerify, AuthVerifyRequest, BYTE_BLOCK, ByteBlock, CaseError, CaseResult, ClearKeymap,
+    AudioBench, AudioBenchRequest, AudioMeters, AudioSpectrum, AudioStart, AudioStatus, AuthChallenge, AuthLock, AuthPair,
+    AuthRevoke, AuthStatus, AuthUnpair, AuthVerify, AuthVerifyRequest, BYTE_BLOCK, ByteBlock, CaseError, CaseResult, ClearKeymap,
     ComboSlotUpdate, ConfirmBoot, DacExtras, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek, DevPoke, DevUartSend, DevUnlock,
     DevUnlockRequest, DeviceInfo, Diagnostics, DspExtras, DspSettings, EqBaseSettings, EqProfile, EqSelection, EqSlotUpdate,
     EventMask, FaultKind, FlashTestReport, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
@@ -181,6 +181,10 @@ impl<T: Transport> Client<T> {
 
     pub fn auth_unpair(&mut self) -> Result<(), ClientError<T::Error>> {
         self.call_case::<AuthUnpair, _>(&())
+    }
+
+    pub fn auth_lock(&mut self) -> Result<(), ClientError<T::Error>> {
+        self.call_case::<AuthLock, _>(&())
     }
 
     pub fn rotate_serial(&mut self) -> Result<Option<[u8; 8]>, ClientError<T::Error>> {

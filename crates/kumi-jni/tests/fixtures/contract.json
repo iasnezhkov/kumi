@@ -886,6 +886,7 @@
     "auth/verify",
     "auth/revoke",
     "auth/unpair",
+    "auth/lock",
     "device/rotate-serial",
     "events/subscribe",
     "audio/status",
@@ -1320,6 +1321,10 @@
       "auth/challenge": {
         "request": "5afa2f30dc09b12f",
         "response": "8c8037ee35b8b283"
+      },
+      "auth/lock": {
+        "request": "e042f0ac872c7126",
+        "response": "f646f432b06ec486"
       },
       "auth/pair": {
         "request": "c98f92d46a6675ee",

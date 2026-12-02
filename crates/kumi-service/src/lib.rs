@@ -11,13 +11,13 @@ use kumi_icd::{
     TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest, WordsResult,
 };
 use kumi_icd::{
-    AuthPair, AuthRevoke, AuthUnpair, AuthVerify, ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c, DevPeek,
-    DevPoke, DevUartSend, DevUnlock, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus, GetCombo,
-    GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig, GetKeyboardStatus,
-    GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry, GetToneEq,
-    MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, RotateSerial, SaveSettings, SelectEq, SetCombo,
-    SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey, SetKeyConfig, SetMacro, SetMediaGestures, SetMic,
-    SetOutputSettings, SetToneEq, SubscribeEvents, UpdateBegin, UpdateChunk, UpdateFinish,
+    AuthLock, AuthPair, AuthRevoke, AuthUnpair, AuthVerify, ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c,
+    DevPeek, DevPoke, DevUartSend, DevUnlock, GetAudioMeters, GetAudioSpectrum, GetAudioStatus, GetAuthChallenge, GetAuthStatus,
+    GetCombo, GetDacExtras, GetDeviceInfo, GetDiagnostics, GetDspExtras, GetDspSettings, GetEq, GetEqBase, GetKeyConfig,
+    GetKeyboardStatus, GetKeymap, GetMacro, GetMediaGestures, GetMic, GetOutputSettings, GetPresence, GetSlots, GetTelemetry,
+    GetToneEq, MeasureImpedance, PingEndpoint, PlayTestTone, Reboot, ResetSettings, RotateSerial, SaveSettings, SelectEq,
+    SetCombo, SetDacExtras, SetDspExtras, SetDspSettings, SetEq, SetEqBase, SetKey, SetKeyConfig, SetMacro, SetMediaGestures,
+    SetMic, SetOutputSettings, SetToneEq, SubscribeEvents, UpdateBegin, UpdateChunk, UpdateFinish,
 };
 use kumi_settings::StoredSettings;
 use postcard_rpc::header::VarKey;
@@ -91,6 +91,9 @@ pub trait Provider {
     }
     fn auth_unpair(&mut self, controls: &mut Controls) -> Ack {
         let _ = controls;
+        Err(CaseError::Unsupported)
+    }
+    fn auth_lock(&mut self) -> Ack {
         Err(CaseError::Unsupported)
     }
     fn rotate_serial(&mut self, controls: &mut Controls) -> SerialResult {
@@ -221,6 +224,7 @@ fn route<P: Provider>(
             provider.auth_revoke(controls, slot)
         }),
         k if is::<AuthUnpair>(k) => reply::<AuthUnpair, _>(payload, out, |()| provider.auth_unpair(controls)),
+        k if is::<AuthLock>(k) => reply::<AuthLock, _>(payload, out, |()| provider.auth_lock()),
         k if is::<RotateSerial>(k) => reply::<RotateSerial, _>(payload, out, |()| {
             provider.require_tier1()?;
             provider.rotate_serial(controls)
@@ -330,14 +334,26 @@ fn route<P: Provider>(
             controls.reset(scope)
         }),
         k if is::<GetSlots>(k) => reply::<GetSlots, _>(payload, out, |()| provider.slots()),
-        k if is::<Reboot>(k) => reply::<Reboot, _>(payload, out, |target| provider.reboot(target)),
-        k if is::<ConfirmBoot>(k) => reply::<ConfirmBoot, _>(payload, out, |()| provider.confirm_boot()),
+        k if is::<Reboot>(k) => reply::<Reboot, _>(payload, out, |target| {
+            provider.require_tier1()?;
+            provider.reboot(target)
+        }),
+        k if is::<ConfirmBoot>(k) => reply::<ConfirmBoot, _>(payload, out, |()| {
+            provider.require_tier1()?;
+            provider.confirm_boot()
+        }),
         k if is::<UpdateBegin>(k) => reply::<UpdateBegin, _>(payload, out, |manifest| {
             provider.require_tier1()?;
             provider.update_begin(manifest)
         }),
-        k if is::<UpdateChunk>(k) => reply::<UpdateChunk, _>(payload, out, |block| provider.update_chunk(block)),
-        k if is::<UpdateFinish>(k) => reply::<UpdateFinish, _>(payload, out, |()| provider.update_finish()),
+        k if is::<UpdateChunk>(k) => reply::<UpdateChunk, _>(payload, out, |block| {
+            provider.require_tier1()?;
+            provider.update_chunk(block)
+        }),
+        k if is::<UpdateFinish>(k) => reply::<UpdateFinish, _>(payload, out, |()| {
+            provider.require_tier1()?;
+            provider.update_finish()
+        }),
         k if is::<DevUnlock>(k) => reply::<DevUnlock, _>(payload, out, |request: DevUnlockRequest| {
             valid(request.is_valid()).and_then(|()| provider.dev_unlock(request))
         }),

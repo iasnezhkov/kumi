@@ -200,6 +200,7 @@ pub struct Bench {
     halt: Option<AudioHalt>,
     usb: Option<UsbView>,
     test_tone_until_ms: Option<u32>,
+    test_tone_volume_centi_db: i16,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +225,7 @@ impl Bench {
             halt: None,
             usb: None,
             test_tone_until_ms: None,
+            test_tone_volume_centi_db: TONE_VOLUME_CENTI_DB,
         }
     }
 
@@ -288,6 +290,7 @@ impl Bench {
         if self.busy() || self.usb.is_some_and(|usb| usb.state != AudioBenchState::Failed) {
             return Err(CaseError::Busy);
         }
+        board::keep_awake();
         let mut mmio = Mmio;
         let cal = self.calibration().map_err(|_| CaseError::HardwareFault)?;
         if mmio.read(clock::AUDIO_PLL) & clock::PLL_ENABLE == 0 {
@@ -338,7 +341,7 @@ impl Bench {
 
     #[unsafe(link_section = ".text.cold")]
     #[inline(never)]
-    pub fn start_test_tone(&mut self, request: TestToneRequest, now_ms: u32) -> Ack {
+    pub fn start_test_tone(&mut self, request: TestToneRequest, now_ms: u32, volume_limit_centi_db: i16) -> Ack {
         if request.frequency_hz == 0 {
             if self.test_tone_until_ms.take().is_some() {
                 let _ = self.stop();
@@ -357,6 +360,7 @@ impl Bench {
         if self.test_tone_until_ms.take().is_some() {
             let _ = self.stop();
         }
+        self.test_tone_volume_centi_db = TONE_VOLUME_CENTI_DB.min(volume_limit_centi_db);
         let calibration = self.calibration().map_err(|_| CaseError::HardwareFault)?;
         let start =
             AudioStart { rate_hz, channel: request.channel, level_centi_dbfs: -2_000, tone_hz: u32::from(request.frequency_hz) };
@@ -502,6 +506,7 @@ impl Bench {
         }
         .ok_or(CaseError::InvalidArgument)?;
         let calibration = self.calibration.ok_or(CaseError::WrongState)?;
+        self.test_tone_volume_centi_db = TONE_VOLUME_CENTI_DB;
         self.begin_tone(request, profile, tone, calibration)?;
         Ok(self.snapshot())
     }
@@ -563,10 +568,11 @@ impl Bench {
         board::keep_awake();
         if tone {
             regs::apply_one(&mut mmio, pins::output(true));
-            let unmuted =
-                dac::run_blocking(&mut bus, &dac::volume(Volume::from_settings([TONE_VOLUME_CENTI_DB; 2], false, 0, 0)), |ms| {
-                    mmio.delay_us(1_000 * u32::from(ms))
-                });
+            let unmuted = dac::run_blocking(
+                &mut bus,
+                &dac::volume(Volume::from_settings([self.test_tone_volume_centi_db; 2], false, 0, 0)),
+                |ms| mmio.delay_us(1_000 * u32::from(ms)),
+            );
             if let Err(error) = unmuted {
                 let _ = stream::stop(&mut mmio, &mut bus, &mut dma);
                 regs::apply(&mut mmio, &pins::POWER_OFF);

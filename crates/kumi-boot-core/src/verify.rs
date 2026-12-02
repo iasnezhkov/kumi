@@ -4,7 +4,7 @@ use embedded_storage::nor_flash::ReadNorFlash;
 use kumi_layout::{HEADER_SIZE, HeaderError, ImageHeader, SIGNED_HEADER_LEN, SlotId};
 use sha2::{Digest, Sha256};
 
-pub const CHUNK: usize = 256;
+pub const CHUNK: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifyError<E> {

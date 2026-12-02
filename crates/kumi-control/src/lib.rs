@@ -358,7 +358,9 @@ impl Controls {
     }
 
     pub fn dac_extras_raises_risk(&self, next: &DacExtras) -> bool {
-        next.line_out && !self.settings.dac_extras.line_out
+        (next.line_out && !self.settings.dac_extras.line_out)
+            || next.auto_uac_on_jack != self.settings.dac_extras.auto_uac_on_jack
+            || next.stay_awake_while_active != self.settings.dac_extras.stay_awake_while_active
     }
 
     pub fn paired_hosts(&self) -> &[PairedHost] {

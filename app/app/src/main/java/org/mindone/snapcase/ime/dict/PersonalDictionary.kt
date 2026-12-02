@@ -2,19 +2,21 @@
 package org.mindone.snapcase.ime.dict
 
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import org.mindone.snapcase.ime.StripLang
 
 class PersonalDictionary(private val dir: File) {
     private val cache = ConcurrentHashMap<String, LinkedHashMap<String, Int>>()
     private val bigramCache = ConcurrentHashMap<String, LinkedHashMap<String, LinkedHashMap<String, Int>>>()
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "kumi-dict-io").apply { isDaemon = true } }
 
-    private fun fileFor(lang: String): File = File(dir, "personal_${lang.lowercase()}.tsv")
+    private fun fileFor(lang: String): File = File(dir, "personal_${lang.lowercase(Locale.ROOT)}.tsv")
 
-    private fun bigramFileFor(lang: String): File = File(dir, "personal_bigrams_${lang.lowercase()}.tsv")
+    private fun bigramFileFor(lang: String): File = File(dir, "personal_bigrams_${lang.lowercase(Locale.ROOT)}.tsv")
 
-    private fun mapFor(lang: String): LinkedHashMap<String, Int> = cache.computeIfAbsent(lang.lowercase()) {
+    private fun mapFor(lang: String): LinkedHashMap<String, Int> = cache.computeIfAbsent(lang.lowercase(Locale.ROOT)) {
         val loaded = LinkedHashMap<String, Int>()
         val file = fileFor(it)
         if (file.isFile) {
@@ -33,7 +35,7 @@ class PersonalDictionary(private val dir: File) {
     }
 
     private fun bigramsFor(lang: String): LinkedHashMap<String, LinkedHashMap<String, Int>> =
-        bigramCache.computeIfAbsent(lang.lowercase()) {
+        bigramCache.computeIfAbsent(lang.lowercase(Locale.ROOT)) {
             val loaded = LinkedHashMap<String, LinkedHashMap<String, Int>>()
             val file = bigramFileFor(it)
             if (file.isFile) {
@@ -104,7 +106,8 @@ class PersonalDictionary(private val dir: File) {
     fun forget(lang: String, word: String): Boolean {
         val map = mapFor(lang)
         synchronized(map) {
-            val removed = map.remove(word) != null || map.remove(word.lowercase()) != null
+            val locale = StripLang.localeForCode(lang)
+            val removed = map.remove(word) != null || map.remove(word.lowercase(locale)) != null
             if (removed) saveLocked(lang, map)
             return removed
         }

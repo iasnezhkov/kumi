@@ -55,8 +55,8 @@ matching replies, keeping topic events that arrive mid-call, and discarding stal
 
 | Transport | Type / Interface | Notes |
 |---|---|---|
-| direct desktop USB | `usb::UsbLink::open()` (`kumi --usb`) | claims vendor interface `FF/4B/01` (bulk IN `0x82` / OUT `0x03`) directly on macOS and Linux (on Windows, use browser WebUSB or the adb bridge). Connect via the case's **phone-facing male USB-C plug** with a female USB-C adapter or USB hub (the case's bottom USB-C port is charging-only) |
-| browser WebUSB | `navigator.usb` (Chrome / Edge / Brave on Desktop & Android) | Kumi advertises MS OS 2.0 (`WINUSB`) and a WebUSB BOS descriptor (`https://nonbiri.dev/mindone/case`) on interface `FF/4B/01`. Any web app can speak binary `postcard-rpc` frames directly to bulk endpoints `0x03` / `0x82` with short-packet / ZLP frame termination |
+| direct desktop USB | `usb::UsbLink::open()` (`kumi` / `kumi --usb`) | claims vendor interface `FF/4B/01` (bulk IN `0x82` / OUT `0x03`) directly on macOS, Linux, and Windows (`libusb-1.0.dll` + MS OS 2.0 WinUSB `DeviceInterfaceGUIDs`). Connect via the case's **phone-facing male USB-C plug** with a female USB-C adapter or USB hub (the case's bottom USB-C port is charging-only) |
+| browser WebUSB | `navigator.usb` (Chrome / Edge / Brave on Desktop & Android) | Kumi advertises MS OS 2.0 (`WINUSB` + `DeviceInterfaceGUIDs`) and opt-in WebUSB BOS (`--features webusb`, `https://nonbiri.dev/mindone/case`) on interface `FF/4B/01`. Any web app can speak binary `postcard-rpc` frames directly to bulk endpoints `0x03` / `0x82` with short-packet / ZLP frame termination and call `auth/lock` on tab close / disconnect |
 | adb bridge to a phone | `bridge::BridgeLink::adb(...)` | runs `tools/android/spv40-usb.c` over `adb shell`, framing packets with 2-byte little-endian lengths |
 | virtual case | `virtual_case::VirtualCase` | in-process simulator running the real `kumi-service`, `kumi-control`, and `kumi-keymap` crates with no hardware |
 | host emulator | `kumi --emulator CONFIG` (`tools/emulator_server.py`) | executes the real boot ROM, `stage0`, and RV32 runtime in Unicorn |
@@ -101,11 +101,12 @@ so `take_events()` drains events produced before a call and `events(max_frames)`
 - `kumi_client::PROTOCOL_VERSION` is the newest protocol the SDK knows; `device_info().protocol` is
   what the firmware serves. Existing endpoint paths and schemas stay frozen; new features add new
   endpoints.
-- Each `postcard-rpc` frame on bulk endpoints `0x03` (OUT) / `0x82` (IN) starts with an 8-byte
-  FNV1a-64 endpoint key (hashed over `(path, schema)`), a 4-byte little-endian `seq_no` (`!= 0` for
-  RPC calls, `0` for topics), and the `postcard`-serialized body. Frames whose length is an exact
-  multiple of `wMaxPacketSize` (512 B at High Speed, 64 B at Full Speed) terminate with a zero-length
-  packet (ZLP).
+- Each `postcard-rpc` frame on bulk endpoints `0x03` (OUT) / `0x82` (IN) starts with a 1-byte
+  `VarHeader` tag `(key_bits << 6) | (seq_bits << 4)` where `key_bits ∈ 0..=3` selects `[1, 2, 4, 8]`
+  key bytes and `seq_bits ∈ 0..=2` selects `[1, 2, 4]` little-endian `seq_no` bytes (for example
+  `0xD0` = 8-byte FNV1a-64 endpoint key + 2-byte `seq_no`, `!= 0` for RPC calls and `0` for topics),
+  followed by the `postcard`-serialized body. Frames whose length is an exact multiple of
+  `wMaxPacketSize` (512 B at High Speed, 64 B at Full Speed) terminate with a zero-length packet (ZLP).
 - All JSON shapes and enum variants for host bridges are pinned in
   `crates/kumi-jni/tests/fixtures/contract.json`.
 

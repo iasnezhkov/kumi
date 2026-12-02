@@ -100,7 +100,7 @@ pub(crate) fn check_stage0(stage0: &[u8], public_key: &[u8; 32]) -> Result<(), P
     Ok(())
 }
 
-pub(crate) fn check_image(image: &[u8], public_key: &[u8; 32]) -> Result<(), PlanError> {
+pub fn check_image(image: &[u8], public_key: &[u8; 32]) -> Result<(), PlanError> {
     if image.len() as u32 > SLOT_A.size {
         return Err(PlanError::ImageTooLarge);
     }

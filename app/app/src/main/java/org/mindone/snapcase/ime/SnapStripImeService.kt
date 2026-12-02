@@ -60,6 +60,7 @@ class SnapStripImeService : InputMethodService() {
 
     private val uiState = MutableStateFlow(ImeUiState())
     private val showQuickExtras = MutableStateFlow(true)
+    private val amoledWalkman = MutableStateFlow(true)
     @Volatile private var stripEnabled = true
     @Volatile private var alwaysShowStrip = true
     @Volatile private var showOnTypingOnly = true
@@ -108,6 +109,7 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        ImeAutoSwitchMonitor.attachImeService(this)
         lifecycleOwner.onCreate()
         powerManager = getSystemService(PowerManager::class.java)
         vibrator = getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -148,21 +150,39 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onEvaluateInputViewShown(): Boolean {
         super.onEvaluateInputViewShown()
-        if (!stripEnabled || !editableInput || actualPasswordField) return false
-        if (!hasHardwareKeyboard()) return alwaysShowStrip
-        if (userDismissed) return false
-        return if (showOnTypingOnly) typingActive else true
+        return shouldShowInputView(
+            stripEnabled = stripEnabled,
+            editableInput = editableInput,
+            actualPasswordField = actualPasswordField,
+            hasHardwareKeyboard = hasHardwareKeyboard(),
+            alwaysShowStrip = alwaysShowStrip,
+            userDismissed = userDismissed,
+            showOnTypingOnly = showOnTypingOnly,
+            typingActive = typingActive,
+        )
     }
 
     override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
-        if (!stripEnabled || !editableInput || actualPasswordField) return false
+        if (!editableInput) return false
+        val hw = hasHardwareKeyboard()
         @Suppress("DEPRECATION")
-        if ((flags and InputMethod.SHOW_EXPLICIT) != 0 && (!showOnTypingOnly || !hasHardwareKeyboard() || userDismissed)) {
+        val explicit = (flags and InputMethod.SHOW_EXPLICIT) != 0
+        if (explicit && (!hw || (stripEnabled && !actualPasswordField && (!showOnTypingOnly || userDismissed)))) {
             userDismissed = false
             typingActive = true
             return true
         }
-        return onEvaluateInputViewShown()
+        return shouldShowOnRequest(
+            flags = flags,
+            stripEnabled = stripEnabled,
+            editableInput = editableInput,
+            actualPasswordField = actualPasswordField,
+            hasHardwareKeyboard = hw,
+            alwaysShowStrip = alwaysShowStrip,
+            userDismissed = userDismissed,
+            showOnTypingOnly = showOnTypingOnly,
+            typingActive = typingActive,
+        )
     }
 
     private fun styleImeWindow() {
@@ -174,7 +194,7 @@ class SnapStripImeService : InputMethodService() {
         @Suppress("DEPRECATION")
         w.navigationBarColor = Color.TRANSPARENT
         w.isNavigationBarContrastEnforced = false
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val isDark = amoledWalkman.value || (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         WindowInsetsControllerCompat(w, w.decorView).isAppearanceLightNavigationBars = !isDark
     }
 
@@ -253,7 +273,8 @@ class SnapStripImeService : InputMethodService() {
             setContent {
                 val state by uiState.collectAsState()
                 val extras by showQuickExtras.collectAsState()
-                SnapTheme {
+                val walkman by amoledWalkman.collectAsState()
+                SnapTheme(amoledWalkman = walkman) {
                     SnapStripRoot(
                         state = state,
                         emojiCatalog = emojiCatalog,
@@ -297,7 +318,7 @@ class SnapStripImeService : InputMethodService() {
                             getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
                         },
                         onSwitchVirtualKeyboard = {
-                            if (!switchToNextInputMethod(false)) {
+                            if (!switchToPreviousInputMethod() && !switchToNextInputMethod(false)) {
                                 getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
                             }
                         },
@@ -349,6 +370,7 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        ImeAutoSwitchMonitor.onImeStartInput(this)
         editableInput = isEditableInput(attribute)
         editableInputActive = editableInput
         actualPasswordField = isActualPassword(attribute)
@@ -723,7 +745,26 @@ class SnapStripImeService : InputMethodService() {
         return super.onKeyUp(keyCode, event)
     }
 
+    internal fun restorePreviousInputMethod(targetImeId: String?, preferPrevious: Boolean): Boolean {
+        val kumiId = ImeAutoSwitchMonitor.kumiImeId(applicationContext)
+        fun leftKumi(): Boolean {
+            val active = ImeAutoSwitchMonitor.currentDefaultImeId(applicationContext) ?: return false
+            return !ImeAutoSwitchController.sameIme(active, kumiId)
+        }
+        if (!preferPrevious && !targetImeId.isNullOrBlank()) {
+            runCatching { switchInputMethod(targetImeId) }
+            if (leftKumi()) return true
+        }
+        if (runCatching { switchToPreviousInputMethod() }.getOrDefault(false)) return true
+        if (preferPrevious && !targetImeId.isNullOrBlank()) {
+            runCatching { switchInputMethod(targetImeId) }
+            if (leftKumi()) return true
+        }
+        return false
+    }
+
     override fun onDestroy() {
+        ImeAutoSwitchMonitor.detachImeService(this)
         editableInputActive = false
         detachClipboard?.invoke()
         detachClipboard = null
@@ -740,6 +781,8 @@ class SnapStripImeService : InputMethodService() {
         hapticMode = s.imeHapticMode
         hapticDurationMs = s.imeHapticDurationMs
         showQuickExtras.value = s.imeShowQuickExtras
+        amoledWalkman.value = s.amoledWalkmanTheme
+        styleImeWindow()
         val enabledLangs = s.imeEnabledLangs.map(StripLang::fromCode).distinct().ifEmpty { listOf(StripLang.EN, StripLang.RU) }
         serviceScope.launch(Dispatchers.IO) {
             enabledLangs.forEach { lang ->
@@ -855,6 +898,52 @@ class SnapStripImeService : InputMethodService() {
         @Volatile
         var editableInputActive: Boolean = false
             private set
+
+        internal fun shouldShowInputView(
+            stripEnabled: Boolean,
+            editableInput: Boolean,
+            actualPasswordField: Boolean,
+            hasHardwareKeyboard: Boolean,
+            alwaysShowStrip: Boolean,
+            userDismissed: Boolean,
+            showOnTypingOnly: Boolean,
+            typingActive: Boolean,
+        ): Boolean {
+            if (!editableInput) return false
+            if (!hasHardwareKeyboard) return alwaysShowStrip || actualPasswordField
+            if (!stripEnabled || actualPasswordField) return false
+            if (userDismissed) return false
+            return if (showOnTypingOnly) typingActive else true
+        }
+
+        internal fun shouldShowOnRequest(
+            flags: Int,
+            stripEnabled: Boolean,
+            editableInput: Boolean,
+            actualPasswordField: Boolean,
+            hasHardwareKeyboard: Boolean,
+            alwaysShowStrip: Boolean,
+            userDismissed: Boolean,
+            showOnTypingOnly: Boolean,
+            typingActive: Boolean,
+        ): Boolean {
+            if (!editableInput) return false
+            @Suppress("DEPRECATION")
+            val explicit = (flags and InputMethod.SHOW_EXPLICIT) != 0
+            if (!hasHardwareKeyboard) return explicit || alwaysShowStrip || actualPasswordField
+            if (!stripEnabled || actualPasswordField) return false
+            if (explicit && (!showOnTypingOnly || userDismissed)) return true
+            return shouldShowInputView(
+                stripEnabled = stripEnabled,
+                editableInput = editableInput,
+                actualPasswordField = actualPasswordField,
+                hasHardwareKeyboard = true,
+                alwaysShowStrip = alwaysShowStrip,
+                userDismissed = userDismissed,
+                showOnTypingOnly = showOnTypingOnly,
+                typingActive = typingActive,
+            )
+        }
 
         internal fun computeImeContentTopInsets(
             decorHeight: Int,

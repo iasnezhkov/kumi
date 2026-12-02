@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package org.mindone.snapcase.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -11,12 +14,15 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 
 private val FallbackLight = lightColorScheme(
     primary = Color(0xFF2F55A4),
@@ -61,6 +67,38 @@ private val FallbackDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2D3446),
 )
 
+val AmoledWalkmanDark = darkColorScheme(
+    primary = Color(0xFFE3C27D),
+    onPrimary = Color(0xFF1A1305),
+    primaryContainer = Color(0xFF271F0F),
+    onPrimaryContainer = Color(0xFFF4DFA9),
+    secondary = Color(0xFFA4B9CE),
+    onSecondary = Color(0xFF0E1720),
+    secondaryContainer = Color(0xFF121720),
+    onSecondaryContainer = Color(0xFFDCE6F2),
+    tertiary = Color(0xFFE59872),
+    onTertiary = Color(0xFF261108),
+    tertiaryContainer = Color(0xFF2D1B12),
+    onTertiaryContainer = Color(0xFFFFD8C4),
+    error = Color(0xFFFF7A7A),
+    onError = Color(0xFF2D0606),
+    errorContainer = Color(0xFF331114),
+    onErrorContainer = Color(0xFFFFC8C8),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF4F6FA),
+    surface = Color(0xFF000000),
+    onSurface = Color(0xFFF4F6FA),
+    surfaceVariant = Color(0xFF12151C),
+    onSurfaceVariant = Color(0xFF97A0AF),
+    outline = Color(0xFF2A2F3B),
+    outlineVariant = Color(0xFF181C24),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF07090D),
+    surfaceContainer = Color(0xFF0B0D12),
+    surfaceContainerHigh = Color(0xFF12151C),
+    surfaceContainerHighest = Color(0xFF1B1F29),
+)
+
 private val ExpressiveShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -82,14 +120,39 @@ private val ExpressiveTypography = Typography(
     labelSmall = TextStyle(fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
 )
 
+private fun Context.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
 @Composable
-fun SnapTheme(darkTheme: Boolean = isSystemInDarkTheme(), dynamicColor: Boolean = true, content: @Composable () -> Unit) {
+fun SnapTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = true,
+    amoledWalkman: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val effectiveDark = amoledWalkman || darkTheme
     val scheme = when {
+        amoledWalkman -> AmoledWalkmanDark
         dynamicColor && darkTheme -> dynamicDarkColorScheme(context)
         dynamicColor -> dynamicLightColorScheme(context)
         darkTheme -> FallbackDark
         else -> FallbackLight
+    }
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.isAppearanceLightStatusBars = !effectiveDark
+            controller.isAppearanceLightNavigationBars = !effectiveDark
+        }
     }
     MaterialTheme(colorScheme = scheme, shapes = ExpressiveShapes, typography = ExpressiveTypography, content = content)
 }

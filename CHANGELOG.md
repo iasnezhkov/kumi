@@ -1,5 +1,21 @@
 # Kumi Changelog
 
+## 1.3.0
+
+### Companion App, AMOLED Black Theme, Hi-Fi Player & Keyboard Auto-Switch
+- **AMOLED Black + warm gold theme:** pure `#000000` OLED canvas with hairline card borders and warm gold accents across the companion app and Kumi Strip IME (with a Settings toggle to switch back to system Material colors).
+- **Automatic keyboard switching with the case:** switches Android input to **Kumi Strip** when the Snap case attaches and restores the previous keyboard when detached. Works both ways automatically once `WRITE_SECURE_SETTINGS` is granted via ADB (persists across reboots); without that permission, detaching the case still restores the user's previous on-screen keyboard automatically. Debounces brief USB resets and firmware updates, never overrides manual keyboard switches made while the case stays attached, and ignores demo mode.
+- **Hi-Fi player screen & playback ergonomics:** adds a dedicated pure-black Now Playing screen driven by Android `NotificationListenerService` with Hi-Res format badge, album/track controls, live 24-band post-DSP RTA with LUFS/dBTP, buffered scrubbing, quick Class-H / LV 1 V / HV 2 V / Line-Out and EQ toggles, optional auto-open when headphones are plugged in, and opt-in playback auto-resume if plugging a USB-C charger into the case briefly resets the USB link.
+- **Clean background USB handoff & IME locale fixes:** releases the USB vendor interface when the app leaves the foreground (outside active firmware flashes) and reconnects cleanly on resume; fixes Turkish (`tr`) locale-aware casing (`i`/`İ`, `ı`/`I`) across layout translation, suggestions, and personal dictionary learning.
+
+### Firmware, Cold Boot & Security Hardening
+- **Faster cold boot & charger-plug stability:** speeds up `stage0` boot with a 4-word unrolled XIP copy under L1 I-cache, 32-bit RAM segment writes, 1 KiB flash verification chunks, `BootState` handoff to runtime, Turbo360 boot init, and lazy crash-log loading (cached without SPI flash scans while audio is streaming). Treats `Jack::Unknown` as audio-present on cold boot so plugging a charger into the case no longer triggers a second USB re-enumeration.
+- **OPSP-1 session lock, throttling & WinUSB:** adds the `auth/lock` endpoint to clear RAM host authorization without a USB reset, throttles failed `auth/verify` attempts (`500 ms` backoff, blocked while audio streams on unpaired sessions) and explicit flash saves (`2 s` cooldown, blocked while streaming), clamps test tones to the configured `volume_limit`, and publishes the WinUSB `DeviceInterfaceGUIDs` MSOS descriptor for driverless Windows access.
+
+### Desktop CLI & AutoEQ
+- **AutoEQ parametric EQ support & signed bundle updates:** adds AutoEQ text profile parsing and formatting in `kumi` CLI alongside direct verified `.kumi` bundle flashing in `kumi update`.
+- **Cross-platform release archives:** builds and checksums standalone `kumi` CLI binaries for Linux (`x86_64`, `aarch64`), macOS (`arm64`), and Windows (`x86_64`, native `BCryptGenRandom`).
+
 ## 1.2.0
 
 ### OPSP-1 Security Architecture & Zero-Friction Host Pairing

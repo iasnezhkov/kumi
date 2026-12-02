@@ -16,8 +16,8 @@ use kumi_icd::{
     AUDIO_MONITOR_POLLS, AUDIO_MONITOR_PROBE_RATE, AUDIO_MONITOR_QUEUED, AUDIO_MONITOR_UNDERRUNS, AUDIO_MONITOR_WORDS,
     AUDIO_MONITOR_WRAPS, AudioBench, AudioBenchRequest, AudioBenchState, AudioChannel, AudioStart, AudioStream, CaseError,
     ClassHMode, CrossfeedMode, DacExtras, DacFilter, DevAudio, DevI2c, DevPeek, DevPoke, DevUnlock, DevUnlockRequest, DspExtras,
-    DspSettings, EQ_MAX_BANDS, EQ_SLOTS, EqBand, EqProfile, EqSlotUpdate, FilterKind, I2cRequest, OutputSettings, PeekRequest,
-    PokeRequest, TestToneRequest,
+    DspSettings, EQ_MAX_BANDS, EQ_SLOTS, EqBand, EqProfile, EqSlotUpdate, FilterKind, I2cRequest, MicSettings, OutputSettings,
+    PeekRequest, PokeRequest, TestToneRequest, ToneEqSettings,
 };
 use serde_json::{Value, json};
 
@@ -1043,12 +1043,152 @@ pub fn eq(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
             client.select_eq(selection).map_err(|e| case_failure("audio/eq/select", e))?;
             Ok(json!({"selected": selection}))
         }
+        Some("base") => eq_base(client, &args[1..]),
+        Some("tone") => eq_tone(client, &args[1..]),
+        Some("import") => eq_import(client, &args[1..]),
+        Some("export") => eq_export(client, &args[1..]),
         Some(slot) if args.len() == 1 => {
             let slot = parse_eq_slot(slot)?;
             let profile = client.eq(slot).map_err(|e| case_failure("audio/eq/get", e))?;
             Ok(json!({"slot": slot, "profile": profile}))
         }
-        _ => Err(usage("eq [SLOT] | eq set SLOT PREAMP_DB [BAND ...] | eq select SLOT|off")),
+        _ => Err(usage(
+            "eq [SLOT] | eq set SLOT PREAMP_DB [BAND ...] | eq select SLOT|off | eq base [set ...] | eq tone [set ...] | eq import SLOT FILE [--auto-preamp] [--activate] | eq export SLOT",
+        )),
+    }
+}
+
+pub fn eq_base(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    let shape = "eq base [set [--enable on|off] [--preamp DB] [BAND ...]]";
+    match args.first().map(String::as_str) {
+        None => Ok(json!(client.eq_base().map_err(|e| case_failure("audio/eq/base/get", e))?)),
+        Some("set") => {
+            let mut next = client.eq_base().map_err(|e| case_failure("audio/eq/base/get", e))?;
+            let rest = &args[1..];
+            if rest.is_empty() {
+                return Err(usage(shape));
+            }
+            let mut i = 0;
+            let mut new_bands: Option<heapless::Vec<EqBand, EQ_MAX_BANDS>> = None;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--enable" => {
+                        let value = rest.get(i + 1).ok_or_else(|| usage(shape))?;
+                        next.enabled = parse_bool(value, "--enable")?;
+                        i += 2;
+                    }
+                    "--preamp" => {
+                        let value = rest.get(i + 1).ok_or_else(|| usage(shape))?;
+                        next.profile.preamp_centi_db = parse_centi_db(value, EqProfile::MIN_PREAMP_CENTI_DB, 0, "preamp")?;
+                        i += 2;
+                    }
+                    "--clear-bands" => {
+                        new_bands = Some(heapless::Vec::new());
+                        i += 1;
+                    }
+                    spec => {
+                        let bands = new_bands.get_or_insert_with(heapless::Vec::new);
+                        bands.push(parse_eq_band(spec)?).map_err(|_| usage("at most 10 EQ bands are allowed"))?;
+                        i += 1;
+                    }
+                }
+            }
+            if let Some(bands) = new_bands {
+                next.profile.bands = bands;
+            }
+            if !next.is_valid() {
+                return Err(usage("eq base settings out of valid range"));
+            }
+            client.set_eq_base(next.clone()).map_err(|e| case_failure("audio/eq/base/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage(shape)),
+    }
+}
+
+pub fn eq_tone(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    let shape = "eq tone [set [--enable on|off] [--sub-bass DB] [--bass DB] [--mid DB] [--presence DB] [--treble DB]]";
+    match args.first().map(String::as_str) {
+        None => Ok(json!(client.tone_eq().map_err(|e| case_failure("audio/eq/tone/get", e))?)),
+        Some("set") => {
+            let mut next = client.tone_eq().map_err(|e| case_failure("audio/eq/tone/get", e))?;
+            let rest = &args[1..];
+            if rest.is_empty() {
+                return Err(usage(shape));
+            }
+            let max = ToneEqSettings::MAX_GAIN_CENTI_DB;
+            let mut i = 0;
+            while i < rest.len() {
+                let Some(value) = rest.get(i + 1) else { return Err(usage(shape)) };
+                match rest[i].as_str() {
+                    "--enable" => next.enabled = parse_bool(value, "--enable")?,
+                    "--sub-bass" => next.sub_bass_centi_db = parse_centi_db(value, -max, max, "sub-bass")?,
+                    "--bass" => next.bass_centi_db = parse_centi_db(value, -max, max, "bass")?,
+                    "--mid" => next.mid_centi_db = parse_centi_db(value, -max, max, "mid")?,
+                    "--presence" => next.presence_centi_db = parse_centi_db(value, -max, max, "presence")?,
+                    "--treble" => next.treble_centi_db = parse_centi_db(value, -max, max, "treble")?,
+                    _ => return Err(usage(shape)),
+                }
+                i += 2;
+            }
+            if !next.is_valid() {
+                return Err(usage("tone EQ values out of valid range (-12..12 dB)"));
+            }
+            client.set_tone_eq(next).map_err(|e| case_failure("audio/eq/tone/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage(shape)),
+    }
+}
+
+fn eq_import(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    let shape = "eq import SLOT FILE [--auto-preamp] [--activate]";
+    if args.len() < 2 {
+        return Err(usage(shape));
+    }
+    let slot = parse_eq_slot(&args[0])?;
+    let path = &args[1];
+    let mut auto_preamp = false;
+    let mut activate = false;
+    for flag in &args[2..] {
+        match flag.as_str() {
+            "--auto-preamp" => auto_preamp = true,
+            "--activate" => activate = true,
+            _ => return Err(usage(shape)),
+        }
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| Failure::from(format!("{path}: {e}")))?;
+    let profile = super::autoeq::parse_parametric_eq(&text, auto_preamp).map_err(|e| Failure { code: 2, message: e })?;
+    let update = EqSlotUpdate { slot, profile: profile.clone() };
+    client.set_eq(update).map_err(|e| case_failure("audio/eq/set", e))?;
+    if activate {
+        client.select_eq(Some(slot)).map_err(|e| case_failure("audio/eq/select", e))?;
+    }
+    Ok(json!({"slot": slot, "activated": activate, "profile": profile}))
+}
+
+fn eq_export(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    if args.len() != 1 {
+        return Err(usage("eq export SLOT"));
+    }
+    let slot = parse_eq_slot(&args[0])?;
+    let Some(profile) = client.eq(slot).map_err(|e| case_failure("audio/eq/get", e))? else {
+        return Err(Failure::from(format!("EQ slot {slot} is empty")));
+    };
+    let text = super::autoeq::format_parametric_eq(&profile);
+    Ok(json!({"slot": slot, "parametric_eq": text, "profile": profile}))
+}
+
+pub fn mic(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
+    match args.first().map(String::as_str) {
+        None => Ok(json!(client.mic().map_err(|e| case_failure("audio/mic/get", e))?)),
+        Some("set") if args.len() == 2 => {
+            let gain_centi_db = parse_centi_db(&args[1], -1_200, 3_600, "mic gain")?;
+            let next = MicSettings { gain_centi_db };
+            client.set_mic(next).map_err(|e| case_failure("audio/mic/set", e))?;
+            Ok(json!(next))
+        }
+        _ => Err(usage("mic [set GAIN_DB]")),
     }
 }
 

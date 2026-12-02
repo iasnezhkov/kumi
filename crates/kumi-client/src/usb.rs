@@ -180,7 +180,7 @@ pub fn parse_kumi_config(config: &[u8]) -> Option<KumiEndpoints> {
     if found && in_ep != 0 && out_ep != 0 { Some(KumiEndpoints { interface, in_ep, out_ep, in_max, out_max }) } else { None }
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(not(target_os = "android"))]
 mod native {
     const CONTROL_TIMEOUT_MS: u32 = 1_000;
     const IN_POLL_MS: u32 = 100;
@@ -204,6 +204,7 @@ mod native {
     use crate::bridge::{DEVICE_DESCRIPTOR, MAX_FRAME, POLL, REPLY_TIMEOUT};
     use crate::wire::FrameLink;
 
+    #[cfg(unix)]
     const RTLD_NOW: c_int = 2;
     const LIBUSB_ERROR_TIMEOUT: c_int = -7;
 
@@ -226,28 +227,70 @@ mod native {
         num_configurations: u8,
     }
 
+    #[cfg(unix)]
     unsafe extern "C" {
         fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
         fn dlclose(handle: *mut c_void) -> c_int;
     }
 
-    type FnInit = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
-    type FnExit = unsafe extern "C" fn(*mut c_void);
-    type FnGetDeviceList = unsafe extern "C" fn(*mut c_void, *mut *mut *mut c_void) -> isize;
-    type FnFreeDeviceList = unsafe extern "C" fn(*mut *mut c_void, c_int);
-    type FnGetDeviceDescriptor = unsafe extern "C" fn(*mut c_void, *mut LibusbDeviceDescriptor) -> c_int;
-    type FnGetBusNumber = unsafe extern "C" fn(*mut c_void) -> u8;
-    type FnGetDeviceAddress = unsafe extern "C" fn(*mut c_void) -> u8;
-    type FnGetDeviceSpeed = unsafe extern "C" fn(*mut c_void) -> c_int;
-    type FnOpen = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int;
-    type FnClose = unsafe extern "C" fn(*mut c_void);
-    type FnControlTransfer = unsafe extern "C" fn(*mut c_void, u8, u8, u16, u16, *mut c_uchar, u16, c_uint) -> c_int;
-    type FnClaimInterface = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
-    type FnReleaseInterface = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
-    type FnBulkTransfer = unsafe extern "C" fn(*mut c_void, u8, *mut c_uchar, c_int, *mut c_int, c_uint) -> c_int;
-    type FnErrorName = unsafe extern "C" fn(c_int) -> *const c_char;
-    type FnAutoDetach = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(filename: *const c_char) -> *mut c_void;
+        fn GetProcAddress(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn FreeLibrary(handle: *mut c_void) -> c_int;
+    }
+
+    unsafe fn lib_open(name: *const c_char) -> *mut c_void {
+        #[cfg(unix)]
+        {
+            unsafe { dlopen(name, RTLD_NOW) }
+        }
+        #[cfg(windows)]
+        {
+            unsafe { LoadLibraryA(name) }
+        }
+    }
+
+    unsafe fn lib_sym(handle: *mut c_void, name: *const c_char) -> *mut c_void {
+        #[cfg(unix)]
+        {
+            unsafe { dlsym(handle, name) }
+        }
+        #[cfg(windows)]
+        {
+            unsafe { GetProcAddress(handle, name) }
+        }
+    }
+
+    unsafe fn lib_close(handle: *mut c_void) {
+        #[cfg(unix)]
+        {
+            let _ = unsafe { dlclose(handle) };
+        }
+        #[cfg(windows)]
+        {
+            let _ = unsafe { FreeLibrary(handle) };
+        }
+    }
+
+    type FnInit = unsafe extern "system" fn(*mut *mut c_void) -> c_int;
+    type FnExit = unsafe extern "system" fn(*mut c_void);
+    type FnGetDeviceList = unsafe extern "system" fn(*mut c_void, *mut *mut *mut c_void) -> isize;
+    type FnFreeDeviceList = unsafe extern "system" fn(*mut *mut c_void, c_int);
+    type FnGetDeviceDescriptor = unsafe extern "system" fn(*mut c_void, *mut LibusbDeviceDescriptor) -> c_int;
+    type FnGetBusNumber = unsafe extern "system" fn(*mut c_void) -> u8;
+    type FnGetDeviceAddress = unsafe extern "system" fn(*mut c_void) -> u8;
+    type FnGetDeviceSpeed = unsafe extern "system" fn(*mut c_void) -> c_int;
+    type FnOpen = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> c_int;
+    type FnClose = unsafe extern "system" fn(*mut c_void);
+    type FnControlTransfer = unsafe extern "system" fn(*mut c_void, u8, u8, u16, u16, *mut c_uchar, u16, c_uint) -> c_int;
+    type FnClaimInterface = unsafe extern "system" fn(*mut c_void, c_int) -> c_int;
+    type FnReleaseInterface = unsafe extern "system" fn(*mut c_void, c_int) -> c_int;
+    type FnBulkTransfer = unsafe extern "system" fn(*mut c_void, u8, *mut c_uchar, c_int, *mut c_int, c_uint) -> c_int;
+    type FnErrorName = unsafe extern "system" fn(c_int) -> *const c_char;
+    type FnAutoDetach = unsafe extern "system" fn(*mut c_void, c_int) -> c_int;
 
     struct LibUsb {
         lib: *mut c_void,
@@ -277,7 +320,7 @@ mod native {
     impl Drop for LibUsb {
         fn drop(&mut self) {
             unsafe {
-                dlclose(self.lib);
+                lib_close(self.lib);
             }
         }
     }
@@ -303,7 +346,11 @@ mod native {
                 .map(String::from),
             );
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            paths.push("libusb-1.0.dll".to_string());
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             paths.extend(["libusb-1.0.so.0", "libusb-1.0.so"].into_iter().map(String::from));
         }
@@ -312,7 +359,7 @@ mod native {
 
     unsafe fn sym<T>(lib: *mut c_void, name: &str) -> io::Result<T> {
         let cname = CString::new(name).map_err(|_| io::Error::new(ErrorKind::InvalidInput, "invalid symbol"))?;
-        let ptr = unsafe { dlsym(lib, cname.as_ptr()) };
+        let ptr = unsafe { lib_sym(lib, cname.as_ptr()) };
         if ptr.is_null() {
             return Err(io::Error::new(ErrorKind::NotFound, format!("missing libusb symbol {name}")));
         }
@@ -324,7 +371,7 @@ mod native {
             let mut handle = ptr::null_mut();
             for candidate in candidate_paths() {
                 if let Ok(cpath) = CString::new(candidate) {
-                    let opened = unsafe { dlopen(cpath.as_ptr(), RTLD_NOW) };
+                    let opened = unsafe { lib_open(cpath.as_ptr()) };
                     if !opened.is_null() {
                         handle = opened;
                         break;
@@ -361,7 +408,7 @@ mod native {
             })();
             if result.is_err() {
                 unsafe {
-                    dlclose(handle);
+                    lib_close(handle);
                 }
             }
             result
@@ -608,7 +655,7 @@ mod native {
                         }
                         break;
                     }
-                    let count = transferred.max(0) as usize;
+                    let count = (transferred.max(0) as usize).min(chunk.len());
                     if frame.len() + count > MAX_FRAME {
                         let _ = sender
                             .send(Err(io::Error::new(ErrorKind::InvalidData, format!("device frame exceeds {MAX_FRAME} bytes"))));
@@ -1289,13 +1336,13 @@ mod native {
             if rc != 0 {
                 return Err(self.raw.lib.error("USB BROM IN", rc));
             }
-            reply.truncate(got.max(0) as usize);
+            reply.truncate((got.max(0) as usize).min(reply.len()));
             Ok(reply)
         }
     }
 }
 
-#[cfg(not(all(unix, not(target_os = "android"))))]
+#[cfg(target_os = "android")]
 mod native {
     use std::io::{self, ErrorKind};
     use std::time::Duration;
