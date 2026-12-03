@@ -11,9 +11,9 @@
 
 <br>
 
-<img src="docs/images/kumi-home.png" alt="Kumi 1.2.0 companion app on iKKO MindOne showing 192 kHz 32-bit PCM, live post-DSP spectrum, LUFS and True-Peak loudness meter, stereo VU bars, and physical keyboard shortcuts" width="380">
+<img src="docs/images/kumi-home.png" alt="Kumi 1.3.0 companion app on iKKO MindOne showing monochrome AMOLED theme, 192 kHz 32-bit PCM, live post-DSP spectrum, LUFS and True-Peak loudness meter, stereo VU bars, and physical keyboard shortcuts" width="380">
 
-<sub><em>Kumi 1.2.0 on iKKO MindOne: 192 kHz / 32-bit PCM, live post-DSP RTA, LUFS / True-Peak meter, stereo VU, and physical keyboard shortcuts.</em></sub>
+<sub><em>Kumi 1.3.0 on iKKO MindOne: monochrome AMOLED UI, 192 kHz / 32-bit PCM, live post-DSP RTA, LUFS / True-Peak meter, stereo VU, and physical keyboard shortcuts.</em></sub>
 
 </div>
 

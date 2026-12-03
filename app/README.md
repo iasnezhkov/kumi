@@ -150,4 +150,4 @@ python3 tools/build_zh_dict.py /tmp/zh-cache app/src/main/assets/dict/zh_cn.snap
 
 Licensed under **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)). Third-party notices
 for AOSP keyboard layouts, FrequencyWords, Google Mozc, Rime, Unicode Emoji, and Gradle Wrapper are
-listed in `THIRD_PARTY_NOTICES.md`.
+listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

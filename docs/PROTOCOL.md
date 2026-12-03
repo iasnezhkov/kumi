@@ -155,6 +155,7 @@ boots and carries the key, image signature valid, versions match) before anythin
 Apps ship packages in their resources and may fetch newer ones from release pages; both paths go
 through the same check.
 
-On Android a USB interface has one owner at a time. To let other apps use case features without
-fighting over it, the Kumi app will act as a broker with a public bound-service and intent API (EQ,
-profiles, key events) behind a `kumi.permission.CONTROL` permission.
+On Android a USB interface has one owner at a time. To keep the attack surface small under OPSP-1,
+the Kumi Android app does not expose a third-party `kumi.permission.CONTROL` control broker
+(see [ROADMAP.md](ROADMAP.md)); other hosts interact directly over the open USB `postcard-rpc`
+interface after explicit physical pairing.

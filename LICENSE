@@ -11,12 +11,14 @@ Ilia Snezhkov — iasnezhkov@nonbiri.dev · https://nonbiri.dev/about
 Third-party exceptions (see THIRD_PARTY_NOTICES.md):
 - Android keyboard layout overlays in `app/app/src/main/res/raw/*.kcm` are
   derived from AOSP and remain under the Apache License 2.0.
-- Bundled English, Russian, and Ukrainian wordlists in
-  `app/app/src/main/assets/dict/{en,ru,uk}.snapdict` are compiled from
-  hermitdave/FrequencyWords (MIT License).
+- Bundled wordlists in `app/app/src/main/assets/dict/{en,ru,uk,ko}.snapdict`
+  are compiled from hermitdave/FrequencyWords (MIT License).
 - Bundled Japanese Romaji-to-Kana/Kanji dictionary in
   `app/app/src/main/assets/dict/ja.snapja` is compiled from Google Mozc
   (BSD-3-Clause License).
+- Bundled Chinese Pinyin dictionaries (`zh_cn.snappy`, `zh_tw.snappy`) are
+  derived from Rime / OpenCC (LGPL-3.0 / Apache-2.0); emoji data (`emoji.tsv`)
+  is derived from Unicode Emoji (Unicode-3.0); Gradle Wrapper is Apache-2.0.
 
 ---
 

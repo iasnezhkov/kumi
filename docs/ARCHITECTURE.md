@@ -7,7 +7,7 @@
 
 ```
  community apps ─┐   Kumi app (Android) ─┐   kumi CLI ─┐   web configurator (WebUSB) ─┐
-                 └────────────── kumi-client (Rust; Kotlin/Swift/JS/Python bindings) ─┘
+                 └─────────────── kumi-client (Rust; JNI/Kotlin & WebUSB clients) ────┘
                                         │ USB vendor bulk interface, postcard-rpc
  ┌───────────────────────────── kumi-fw firmware (Embassy) ─────────────────────────────┐
  │ usb: UAC2 + HID + vendor │ audio: DMA/I2S, EQ, DAC │ keys: layers, remap │ rpc, log    │
@@ -66,35 +66,22 @@ RAM only.
 
 ## Stack
 
-The current development runtime uses `riscv32imc`, a cooperative polling loop, and a High Speed
-MUSB implementation under `firmware/runtime`. The loop polls Embassy USB, RPC and HID independently
-and drains UART without waiting for the host to read HID. Bounded queues preserve key transitions;
-overflow releases keys and increments the error counter. Read-only boot metadata is sampled before
-USB connects, so scanning the journal cannot block a live request. Started by stage0 from a signed
-slot, it receives the `BootInfo` address in `a0`, copies the record into its own memory and accepts it
-only from that entry; it saves settings, reaches a health point (USB configured for 30 seconds by
-frame count) where it confirms a trial or clears the journal's count of unhealthy starts and saves
-the last crash to the crash log, reboots and installs signed updates into the other slot. It writes
-only the journal, the settings store, the crash log and the inactive slot, through the same boot ROM
-flash adapter and write policy as stage0, and reads every write back. Loaded into RAM by a host, `a0`
-does not carry that address, so it has no slot and answers those requests `Unsupported`; the only flash
-it writes then is the scratch window, during an unlocked `dev/flash/test` (`docs/DIAGNOSTICS.md`).
-Audio setters are `Unsupported` in both cases. It runs with interrupts disabled and has no watchdog: the case has
-no machine timer at `0x12000000` (M1 probe), and no other interrupt source has been measured, so a
-hang lasts until the case is reset. Crash reports carry the uptime counted in USB frames. The stack
-below describes the intended complete firmware; the polling runtime does not provide an interrupt
-executor, audio playback or low-power sleep.
+The shipping runtime targets `riscv32imcf` (`riscv32imc-unknown-none-elf` with `+f` enabled for
+RV32F DSP) over a High Speed MUSB driver under `firmware/runtime`. The main loop services USB
+(UAC2 + HID + vendor `postcard-rpc`), UART keyboard relay, OPSP-1 authorization, hardware WDT,
+and power-cut-safe `AutoSave` while entering WFI idle sleep (>99.5% idle WFI when audio is quiet).
+Started by `stage0` from a signed slot, it receives `BootState` in `a0`, copies the record into
+DLM, confirms trials after USB enumeration health checks, records crash breadcrumbs, and installs
+signed A/B updates into the inactive slot with read-back verification. Loaded into RAM by a host,
+it runs without a flash slot (writing only the scratch window during an unlocked `dev/flash/test`).
 
-- Rust `no_std`, target `riscv32imc-unknown-none-elf`. DSP target builds add `+f` explicitly;
-  the base target does not introduce atomic instructions.
-- Embassy: the `arch-riscv32` executor and a time driver on a timer that still has to be found:
-  the M1 probe saw no machine timer at `0x12000000`.
-- `embassy-usb` with our own MUSB driver; `postcard-rpc` on the vendor interface.
-- `sequential-storage` for settings, `ed25519-dalek` for image signatures.
-- Audio does not run in async tasks: DMA and its interrupt move samples through lock-free rings,
-  and Embassy runs everything else.
-- Code and data execute from ILM/DLM. Flash is storage only, so erasing or programming it never
-  stalls execution.
+- Rust `no_std`, `riscv32imc` + `+f` single-precision FPU (`RV32IMCF`, no `A` atomics or `D` FPU).
+- Custom MUSB High Speed driver (`embassy-usb`), `postcard-rpc` on the vendor bulk interface,
+  Ed25519 (`ed25519-dalek`) for firmware images and OPSP-1 host pairing.
+- Audio runs on I2S0 + DMA channel 2 + CS43198 over I2C0 with real-time RV32F DSP (10-band
+  trapezoidal state-variable EQ, Sound Engine DSP, 24-band FFT spectrum, EBU R128 LUFS/True-Peak).
+- Code and hot data execute from ILM/DLM (`64 KiB` ILM / `256 KiB` DLM + `256 KiB` RT40 SRAM),
+  so flash erases and programming never stall execution or audio DMA.
 
 ## DSP
 

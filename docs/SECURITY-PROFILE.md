@@ -3,7 +3,7 @@
 
 # Open Peripheral Security Profile (OPSP-1)
 
-A practical security profile for open-source firmware and companion apps running on programmable USB-C and BLE smartphone accessories (keyboard cases, DAC dongles, game controllers) whose silicon lacks hardware Secure Boot or flash read-out protection.
+A practical security profile for open-source and source-available firmware and companion apps running on programmable USB-C and BLE smartphone accessories (keyboard cases, DAC dongles, game controllers) whose silicon lacks hardware Secure Boot or flash read-out protection.
 
 OPSP-1 adapts **NIST SP 800-193** (*Platform Firmware Resiliency*), **ETSI EN 303 645**, and **FIDO2/CTAP2 User Presence + Host Bonding** to resource-constrained consumer peripherals without sacrificing everyday UX.
 
