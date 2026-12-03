@@ -7,8 +7,7 @@ use kumi_control::Controls;
 use kumi_icd::{
     Ack, AudioCounters, AudioStatus, BYTE_BLOCK, Capabilities, CaseError, CountResult, CrashReason, CrashReport,
     DevUnlockRequest, DeviceInfo, Diagnostics, DiagnosticsResult, EventMask, EventsResult, FaultKind, I2cReply, I2cRequest,
-    I2cResult, Jack, KeyEventTopic, KeyEventV2Topic, KeyboardStatus, LogLevel, LogLine, LogTopic, MAX_PAYLOAD,
-    PROTOCOL_VERSION,
+    I2cResult, Jack, KeyEventTopic, KeyEventV2Topic, KeyboardStatus, LogLevel, LogLine, LogTopic, MAX_PAYLOAD, PROTOCOL_VERSION,
     PeekRequest, PokeRequest, RebootTarget, Slot, SlotInfo, SlotState, SlotTable, SystemTelemetry, TelemetryResult, Version,
     WordBlock, WordsResult, frame, stage,
 };

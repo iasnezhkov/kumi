@@ -422,6 +422,10 @@ class InstallFlow(
         if (kind == CaseKind.KUMI) kumi.reload()
     }
 
+    private fun Throwable.isPresenceRequired(): Boolean =
+        (this is CaseErrorException && error == CaseError.PresenceRequired) ||
+            (this is BridgeException && failure.kind == "Case" && failure.detail == "PresenceRequired")
+
     private suspend fun doUpdate(pkg: FirmwarePackage) {
         step(FlowKind.UPDATE, FlowStep.WRITING, 0f)
         kumi.ensureAuthenticated()
@@ -431,19 +435,28 @@ class InstallFlow(
         }
         val written = try {
             client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
-        } catch (err: BridgeException) {
-            if (err.failure.kind == "Case" && err.failure.detail == "PresenceRequired" && kumi.awaitPresence(1)) {
+        } catch (err: Exception) {
+            if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
                 client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
             } else {
                 throw err
             }
         }
         step(FlowKind.UPDATE, FlowStep.RESTARTING)
-        client.reboot(RebootTarget.Normal)
+        try {
+            client.reboot(RebootTarget.Normal)
+        } catch (err: Exception) {
+            if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
+                client.reboot(RebootTarget.Normal)
+            } else {
+                throw err
+            }
+        }
         kumi.disconnect()
         if (!port.simulated) service.waitWhile(CaseKind.KUMI, REENUMERATE_MS)
         if (!service.waitFor(CaseKind.KUMI, RESTART_WAIT_MS)) throw ReplugException("The case did not come back after the update")
         step(FlowKind.UPDATE, FlowStep.CONFIRMING)
+        kumi.ensureAuthenticated()
         val fresh = kumi.client() ?: throw IllegalStateException("The case did not reconnect")
         val running = fresh.slots().running
         val device = fresh.deviceInfo()
@@ -451,7 +464,22 @@ class InstallFlow(
         if (state != SlotState.Trial && state != SlotState.Confirmed) {
             throw IllegalStateException("The case still runs ${device.firmware}; it kept the previous firmware")
         }
-        if (state == SlotState.Trial) fresh.confirmBoot()
+        if (state == SlotState.Trial) {
+            try {
+                fresh.confirmBoot()
+            } catch (err: Exception) {
+                if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
+                    val refreshed = fresh.slots().running
+                    if (refreshed?.slot == written.slot && refreshed.state == SlotState.Trial) {
+                        fresh.confirmBoot()
+                    } else if (refreshed?.slot != written.slot || refreshed.state != SlotState.Confirmed) {
+                        throw err
+                    }
+                } else {
+                    throw err
+                }
+            }
+        }
         kumi.reload()
         step(FlowKind.UPDATE, FlowStep.DONE, 1f)
         onFinished(FlowKind.UPDATE)

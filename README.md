@@ -107,7 +107,7 @@ archives, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github
 |---|---|---|
 | Protocol (`kumi-icd`) | Version 1 wire schema, 74 endpoints + ping, 4 topics | Host- and emulator-tested |
 | Bootloader (`firmware/stage0`) | Ed25519 A/B slots, monotonic anti-rollback, crash-only escalation, fast XIP load, rollback | Hardware- and emulator-verified |
-| Runtime (`firmware/runtime`) | Embassy USB HS, UAC2/DSD + Sound Engine DSP/RTA/LUFS, CS43198 120-step vol &amp; HPLOAD auto-gain, HID/QMK/HOLD, OPSP-1 pairing, DVFS + WFI, settings v9 (`54 KiB` stack HWM / `80 KiB` free in RPC/HID emulator vector pass) | Emulator-verified (v1.3.0 features awaiting live hardware pass) |
+| Runtime (`firmware/runtime`) | Embassy USB HS, UAC2/DSD + Sound Engine DSP/RTA/LUFS, CS43198 120-step vol &amp; HPLOAD auto-gain, HID/QMK/HOLD, OPSP-1 pairing, DVFS + WFI, settings v9 (`54 KiB` stack HWM / `80 KiB` free in RPC/HID emulator vector pass) | Hardware- and emulator-verified |
 | Core crates (`crates/`) | 19 Rust crates (`kumi-dsp`, `kumi-keymap`, `kumi-audio`, `kumi-control`, `kumi-install`, `kumi-flasher`, `kumi-jni`, etc.) | Host-tested (`no_std` where applicable) |
 | SDK &amp; CLI (`kumi-client`, `kumi-cli`) | Direct `libusb`, Android `adb` bridge, AutoEQ import/export, `doctor`, shell completions, emulator server, virtual case ([SDK](docs/SDK.md)) | Host- and hardware-verified |
 | Bundle tooling (`kumi-pack`) | Signed `.kumi` bundle packing, inspection, strict Ed25519 verification | Host-tested |

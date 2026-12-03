@@ -406,7 +406,10 @@ fn tier1_policy_blocks_high_impact_rpcs_and_allows_tier0_audio_dsp() {
         call::<SetMacro>(&mut c, &mut p, &MacroSlotUpdate { slot: 0, program: MacroProgram::default() }),
         Ok(Err(CaseError::PresenceRequired))
     );
-    assert_eq!(call::<SetComboV2>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: None }), Ok(Err(CaseError::PresenceRequired)));
+    assert_eq!(
+        call::<SetComboV2>(&mut c, &mut p, &ComboSlotUpdate { slot: 0, combo: None }),
+        Ok(Err(CaseError::PresenceRequired))
+    );
     assert_eq!(call::<SetKeyConfig>(&mut c, &mut p, &KeyConfig::default()), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<SetMediaGestures>(&mut c, &mut p, &MediaGestures::default()), Ok(Err(CaseError::PresenceRequired)));
     assert_eq!(call::<AuthRevoke>(&mut c, &mut p, &0u8), Ok(Err(CaseError::PresenceRequired)));
@@ -495,7 +498,11 @@ fn v1_2_client_keys_work_against_v1_3_service_and_degrade_v2_only_items() {
     mixed_bands.push(EqBand { kind: FilterKind::Peak, frequency_hz: 200, q_milli: 1_000, gain_centi_db: 100 }).unwrap();
     mixed_bands.push(EqBand { kind: FilterKind::AllPass, frequency_hz: 800, q_milli: 707, gain_centi_db: 0 }).unwrap();
     assert_eq!(
-        call::<SetEqBaseV2>(&mut c, &mut p, &EqBaseSettings { enabled: true, profile: EqProfile { preamp_centi_db: 0, bands: mixed_bands } }),
+        call::<SetEqBaseV2>(
+            &mut c,
+            &mut p,
+            &EqBaseSettings { enabled: true, profile: EqProfile { preamp_centi_db: 0, bands: mixed_bands } }
+        ),
         Ok(Ok(()))
     );
     let (k, body) = roundtrip(&mut c, &mut p, GetEqBase::REQ_KEY, &[]);
@@ -505,10 +512,15 @@ fn v1_2_client_keys_work_against_v1_3_service_and_degrade_v2_only_items() {
     assert_eq!(base_v1.profile.bands[0].kind, FilterKind::Peak);
 
     assert_eq!(
-        call::<SetKeyV2>(&mut c, &mut p, &KeymapEntry { layer: 0, source: 4, action: KeyAction::CaseControl(CaseHotkey::CycleHold) }),
+        call::<SetKeyV2>(
+            &mut c,
+            &mut p,
+            &KeymapEntry { layer: 0, source: 4, action: KeyAction::CaseControl(CaseHotkey::CycleHold) }
+        ),
         Ok(Ok(()))
     );
-    let (k, body) = roundtrip(&mut c, &mut p, GetKeymap::REQ_KEY, &postcard::to_stdvec(&KeymapPage { layer: 0, start: 0 }).unwrap());
+    let (k, body) =
+        roundtrip(&mut c, &mut p, GetKeymap::REQ_KEY, &postcard::to_stdvec(&KeymapPage { layer: 0, start: 0 }).unwrap());
     assert_eq!(k, GetKeymap::RESP_KEY);
     let chunk: KeymapChunk = postcard::from_bytes::<KeymapResult>(&body).unwrap().unwrap();
     assert_eq!(chunk.entries.len(), 1);

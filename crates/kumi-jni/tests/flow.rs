@@ -314,9 +314,7 @@ fn an_unconfirmed_update_rolls_back_after_its_trial_boots() {
 #[test]
 fn jni_bridge_reads_and_writes_v1_2_only_firmware_seamlessly() {
     use kumi_client::wire::FrameLink;
-    use kumi_icd::{
-        GetComboV2, GetEqBaseV2, GetEqV2, GetKeymapV2, SetComboV2, SetEqBaseV2, SetEqV2, SetKeyV2, frame,
-    };
+    use kumi_icd::{GetComboV2, GetEqBaseV2, GetEqV2, GetKeymapV2, SetComboV2, SetEqBaseV2, SetEqV2, SetKeyV2, frame};
     use postcard_rpc::Endpoint;
     use postcard_rpc::header::VarKey;
     use postcard_rpc::standard_icd::{ERROR_KEY, WireError};
@@ -374,20 +372,11 @@ fn jni_bridge_reads_and_writes_v1_2_only_firmware_seamlessly() {
     });
     assert_eq!(ok(&api::call(&mut link, &mut wire, "audio/eq/set", &eq_req.to_string())), &json!({ "Ok": null }));
     assert_eq!(ok(&api::call(&mut link, &mut wire, "audio/eq/get", "0"))["Ok"]["preamp_centi_db"], -100);
-    assert_eq!(
-        ok(&api::call(&mut link, &mut wire, "audio/eq/base/get", "null"))["enabled"],
-        false
-    );
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "audio/eq/base/get", "null"))["enabled"], false);
     let key_req = json!({ "layer": 0, "source": 4, "action": { "CaseControl": "CycleEq" } });
     assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/map/set", &key_req.to_string())), &json!({ "Ok": null }));
-    assert_eq!(
-        ok(&api::call(&mut link, &mut wire, "keys/map/get", r#"{"layer":0,"start":0}"#))["Ok"]["entries"][0]["source"],
-        4
-    );
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/map/get", r#"{"layer":0,"start":0}"#))["Ok"]["entries"][0]["source"], 4);
     assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/combo/get", "0")), &json!({ "Ok": null }));
     let v2_key = json!({ "layer": 0, "source": 5, "action": { "CaseControl": "CycleHold" } });
-    assert_eq!(
-        ok(&api::call(&mut link, &mut wire, "keys/map/set", &v2_key.to_string())),
-        &json!({ "Err": "Unsupported" })
-    );
+    assert_eq!(ok(&api::call(&mut link, &mut wire, "keys/map/set", &v2_key.to_string())), &json!({ "Err": "Unsupported" }));
 }

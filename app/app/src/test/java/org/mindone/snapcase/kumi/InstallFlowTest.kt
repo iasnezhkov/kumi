@@ -51,9 +51,15 @@ class InstallFlowTest {
         }
     }
 
-    private class Access(private val bridge: KumiBridge, private val port: FakePort) : KumiAccess {
+    private class Access(
+        private val bridge: KumiBridge,
+        private val port: FakePort,
+        private val onAwaitPresence: (Int) -> Boolean = { false },
+    ) : KumiAccess {
         var reloads = 0
         var disconnects = 0
+        var authCalls = 0
+        val presenceTiers = mutableListOf<Int>()
         private var client: KumiClient? = null
         override suspend fun client(): KumiClient? = client ?: if (port.kind == CaseKind.KUMI) KumiClient(bridge, FakeChannel()).also { client = it } else null
         override fun disconnect() {
@@ -62,6 +68,13 @@ class InstallFlowTest {
         }
         override suspend fun reload() {
             reloads++
+        }
+        override suspend fun ensureAuthenticated() {
+            authCalls++
+        }
+        override suspend fun awaitPresence(tier: Int): Boolean {
+            presenceTiers += tier
+            return onAwaitPresence(tier)
         }
     }
 
@@ -486,6 +499,67 @@ class InstallFlowTest {
         advanceUntilIdle()
         assertEquals(FlowStep.DONE, flow.state.value?.step)
         assertFalse("no confirm for a slot that confirmed itself", bridge.calls.contains("system/confirm"))
+    }
+
+    @Test
+    fun anUpdateReauthenticatesAndPromptsPresenceBeforeConfirmingTrialSlot() = runTest {
+        val rig = Rig(this, CaseKind.KUMI, simulated = true)
+        var trial = false
+        var presenceGranted = false
+        val target = FirmwarePackage(FirmwareSource.RELEASE, "kumi-0.2.0.kumi", PackageInfo(KumiVersion(0, 2, 0), 2, "t", 1, 1, "00"), rig.pkg.file)
+        val bridge = object : CaseBridge(rig.port) {
+            override fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String =
+                """{"ok":{"slot":"B","state":"Trial","version":{"major":0,"minor":2,"patch":0},"size":1}}"""
+        }
+        bridge.handlers["system/reboot"] = { trial = true; """{"ok":{"Ok":null}}""" }
+        bridge.handlers["system/slots"] = {
+            if (trial) """{"ok":{"booted":"B","slots":[{"slot":"A","state":"Confirmed","version":null,"size":1},{"slot":"B","state":"Trial","version":null,"size":1}]}}"""
+            else """{"ok":${CaseBridge.SLOTS}}"""
+        }
+        bridge.handlers["device/info"] = { """{"ok":${CaseBridge.DEVICE.replace("\"minor\":1", if (trial) "\"minor\":2" else "\"minor\":1")}}""" }
+        bridge.handlers["system/confirm"] = {
+            if (presenceGranted) """{"ok":{"Ok":null}}""" else """{"ok":{"Err":"PresenceRequired"}}"""
+        }
+        val access = Access(bridge, rig.port) {
+            presenceGranted = true
+            true
+        }
+        val flow = InstallFlow(this, StandardTestDispatcher(testScheduler), bridge, rig.port, rig.service, access, rig.store, rig.backups, { "" })
+        flow.update(target)
+        advanceUntilIdle()
+        assertEquals(FlowStep.DONE, flow.state.value?.step)
+        assertEquals(2, access.authCalls)
+        assertEquals(listOf(1), access.presenceTiers)
+        assertEquals(2, bridge.calls.count { it == "system/confirm" })
+    }
+
+    @Test
+    fun anUpdateAcceptsAutoConfirmedSlotAfterWaitingForPresence() = runTest {
+        val rig = Rig(this, CaseKind.KUMI, simulated = true)
+        var slotState = "Trial"
+        var restarted = false
+        val target = FirmwarePackage(FirmwareSource.RELEASE, "kumi-0.2.0.kumi", PackageInfo(KumiVersion(0, 2, 0), 2, "t", 1, 1, "00"), rig.pkg.file)
+        val bridge = object : CaseBridge(rig.port) {
+            override fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String =
+                """{"ok":{"slot":"B","state":"Trial","version":{"major":0,"minor":2,"patch":0},"size":1}}"""
+        }
+        bridge.handlers["system/reboot"] = { restarted = true; """{"ok":{"Ok":null}}""" }
+        bridge.handlers["system/slots"] = {
+            if (restarted) """{"ok":{"booted":"B","slots":[{"slot":"A","state":"Confirmed","version":null,"size":1},{"slot":"B","state":"$slotState","version":null,"size":1}]}}"""
+            else """{"ok":${CaseBridge.SLOTS}}"""
+        }
+        bridge.handlers["device/info"] = { """{"ok":${CaseBridge.DEVICE.replace("\"minor\":1", if (restarted) "\"minor\":2" else "\"minor\":1")}}""" }
+        bridge.handlers["system/confirm"] = { """{"ok":{"Err":"PresenceRequired"}}""" }
+        val access = Access(bridge, rig.port) {
+            slotState = "Confirmed"
+            true
+        }
+        val flow = InstallFlow(this, StandardTestDispatcher(testScheduler), bridge, rig.port, rig.service, access, rig.store, rig.backups, { "" })
+        flow.update(target)
+        advanceUntilIdle()
+        assertEquals(FlowStep.DONE, flow.state.value?.step)
+        assertEquals(listOf(1), access.presenceTiers)
+        assertEquals(1, bridge.calls.count { it == "system/confirm" })
     }
 
     @Test

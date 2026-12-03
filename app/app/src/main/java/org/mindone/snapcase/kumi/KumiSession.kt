@@ -1019,13 +1019,13 @@ class KumiSession(
         }
     }
 
-    fun confirmBoot(): Job = command {
+    fun confirmBoot(): Job = commandWithPresence(tier = 1) {
         it.confirmBoot()
         val slots = it.slots()
         _state.update { s -> s.copy(slots = slots) }
     }
 
-    fun switchSlot(): Job = command {
+    fun switchSlot(): Job = commandWithPresence(tier = 1) {
         it.reboot(RebootTarget.OtherSlot)
         disconnect()
     }
@@ -1176,6 +1176,25 @@ class KumiSession(
         runCatching { action(c) }.onFailure(::fail)
     }
 
+    private fun commandWithPresence(
+        tier: Int = 1,
+        allowReauth: Boolean = true,
+        action: (KumiClient) -> Unit,
+    ): Job = scope.launch(dispatcher) {
+        val c = client ?: return@launch
+        runCatching { action(c) }.onFailure { error ->
+            if (error is CaseErrorException && error.error == CaseError.PresenceRequired) {
+                if (allowReauth && trySilentReauth(c)) {
+                    commandWithPresence(tier, allowReauth = false, action = action)
+                } else {
+                    requestPresence(tier) { commandWithPresence(tier, allowReauth = false, action = action) }
+                }
+            } else {
+                fail(error)
+            }
+        }
+    }
+
     fun resetSettings(settingsScope: SettingsScope, allowReauth: Boolean = true): Job = scope.launch(dispatcher) {
         val c = client ?: return@launch
         runCatching {
@@ -1216,7 +1235,7 @@ class KumiSession(
 
     fun audioBench(request: AudioBenchRequest): Job = developer("dev/audio") { DeveloperResult.Bench(it.audioBench(request)) }
 
-    fun restartCase(): Job = command {
+    fun restartCase(): Job = commandWithPresence(tier = 1) {
         it.reboot(RebootTarget.Normal)
         disconnect()
     }

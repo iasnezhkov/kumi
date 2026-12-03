@@ -7,10 +7,9 @@ use kumi_icd::{
     Ack, AudioBenchRequest, AudioBenchResult, AudioMeters, AudioSpectrum, AudioStatus, AuthChallengeResult, AuthStatus,
     AuthVerifyRequest, ByteBlock, CaseError, ComboSlotUpdate, CountResult, DacExtras, DevUnlockRequest, DeviceInfo,
     DiagnosticsResult, EqBaseSettings, EqSelection, EqSlotUpdate, EventMask, EventsResult, FaultKind, FlashTestResult, HoldMode,
-    HoldStatus, HwVolumeSettings, I2cRequest, I2cResult, ImpedanceResult, JackAutoStatus, KeyAction, KeyboardStatus,
-    KeymapEntry, KeymapPage, PairHostRequest, PeekRequest, PokeRequest, PresenceStatus, RebootTarget, SerialResult,
-    SettingsScope, SlotIndexResult, SlotResult, SlotTable, TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest,
-    WordsResult,
+    HoldStatus, HwVolumeSettings, I2cRequest, I2cResult, ImpedanceResult, JackAutoStatus, KeyAction, KeyboardStatus, KeymapEntry,
+    KeymapPage, PairHostRequest, PeekRequest, PokeRequest, PresenceStatus, RebootTarget, SerialResult, SettingsScope,
+    SlotIndexResult, SlotResult, SlotTable, TelemetryResult, TestToneRequest, UpdateBlock, UpdateManifest, WordsResult,
 };
 use kumi_icd::{
     AuthLock, AuthPair, AuthRevoke, AuthUnpair, AuthVerify, ClearKeymap, ConfirmBoot, DevAudio, DevFault, DevFlashTest, DevI2c,

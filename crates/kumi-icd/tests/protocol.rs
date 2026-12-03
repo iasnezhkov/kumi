@@ -483,11 +483,8 @@ fn validation_rules() {
 #[test]
 fn v1_2_0_endpoint_and_topic_keys_are_frozen() {
     let hex = |key: postcard_rpc::Key| key.to_bytes().iter().map(|b| format!("{b:02x}")).collect::<std::string::String>();
-    let endpoints: std::collections::HashMap<&str, (std::string::String, std::string::String)> = ENDPOINT_LIST
-        .endpoints
-        .iter()
-        .map(|(path, req, resp)| (*path, (hex(*req), hex(*resp))))
-        .collect();
+    let endpoints: std::collections::HashMap<&str, (std::string::String, std::string::String)> =
+        ENDPOINT_LIST.endpoints.iter().map(|(path, req, resp)| (*path, (hex(*req), hex(*resp)))).collect();
     let topics: std::collections::HashMap<&str, std::string::String> =
         TOPICS_OUT_LIST.topics.iter().map(|(path, key)| (*path, hex(*key))).collect();
 

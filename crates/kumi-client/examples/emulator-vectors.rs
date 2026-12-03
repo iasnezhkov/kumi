@@ -512,7 +512,12 @@ fn main() {
             Err(CaseError::InvalidArgument),
         );
         add::<ResetSettings>(&mut vectors, "reset_keymap", SettingsScope::Keymap, Ok(()));
-        add::<SetKeyV2>(&mut vectors, "layer_hold", KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) }, Ok(()));
+        add::<SetKeyV2>(
+            &mut vectors,
+            "layer_hold",
+            KeymapEntry { layer: 0, source: 57, action: KeyAction::LayerHold(1) },
+            Ok(()),
+        );
         add::<SetKeyV2>(&mut vectors, "layer_one_a_to_c", KeymapEntry { layer: 1, source: 4, action: KeyAction::Key(6) }, Ok(()));
     }
     add::<SaveSettings>(

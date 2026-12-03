@@ -604,4 +604,47 @@ class KumiSessionTest {
         assertTrue(rig.state.connected)
         assertFalse(rig.state.loading)
     }
+
+    @Test
+    fun confirmBootAndRebootCommandsRetryViaSilentReauthAndPresence() = runTest {
+        val hostKey = FakeHostKey()
+        val rig = Rig(this, hostKey = hostKey)
+        var sessionAuthed = false
+        var tier1 = false
+        rig.bridge.handlers["auth/status"] = {
+            """{"ok":{"session_paired":$sessionAuthed,"paired_slot":${if (sessionAuthed) 0 else "null"},"hosts":[{"slot":0,"fingerprint":[17,34,51,68,85,102,119,136],"label":"MindOne"}]}}"""
+        }
+        rig.bridge.handlers["auth/verify"] = {
+            sessionAuthed = true
+            """{"ok":{"Ok":0}}"""
+        }
+        rig.bridge.handlers["system/confirm"] = {
+            if (sessionAuthed) """{"ok":{"Ok":null}}""" else """{"ok":{"Err":"PresenceRequired"}}"""
+        }
+        rig.bridge.handlers["system/reboot"] = {
+            if (tier1) """{"ok":{"Ok":null}}""" else """{"ok":{"Err":"PresenceRequired"}}"""
+        }
+        rig.bridge.handlers["system/presence"] = {
+            """{"ok":{"tier":${if (tier1) 1 else 0},"remaining_ms":${if (tier1) 30000 else 0},"passthrough":false}}"""
+        }
+
+        rig.session.refreshNow()
+        sessionAuthed = false
+        rig.session.confirmBoot()
+        advanceUntilIdle()
+        assertEquals(2, hostKey.signed)
+        assertNull(rig.state.error)
+        assertEquals(2, rig.bridge.calls.count { it == "system/confirm" })
+
+        sessionAuthed = false
+        rig.bridge.handlers["auth/verify"] = { """{"ok":{"Err":"VerifyFailed"}}""" }
+        rig.session.switchSlot()
+        testScheduler.advanceTimeBy(100)
+        assertEquals(PresencePrompt(1), rig.state.presencePrompt)
+        tier1 = true
+        advanceUntilIdle()
+        assertNull(rig.state.presencePrompt)
+        assertNull(rig.state.error)
+        assertEquals(2, rig.bridge.calls.count { it == "system/reboot" })
+    }
 }

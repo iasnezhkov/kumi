@@ -227,8 +227,7 @@ where
     T: Transport<Error = FrameError<String>>,
     F: FnOnce(&mut Client<T>, Req) -> Result<Resp, ClientError<FrameError<String>>>,
 {
-    let request: Req =
-        serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
+    let request: Req = serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
     let response = run(client, request).map_err(client_error)?;
     serde_json::to_value(response).map_err(|_| fail("Encode"))
 }
@@ -240,8 +239,7 @@ where
     T: Transport<Error = FrameError<String>>,
     F: FnOnce(&mut Client<T>, Req) -> Result<Resp, ClientError<FrameError<String>>>,
 {
-    let request: Req =
-        serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
+    let request: Req = serde_json::from_str(request).map_err(|e| fail_with("Request", json!({ "detail": e.to_string() })))?;
     let response: CaseResult<Resp> = match run(client, request) {
         Ok(value) => Ok(value),
         Err(ClientError::Case(error)) => Err(error),
