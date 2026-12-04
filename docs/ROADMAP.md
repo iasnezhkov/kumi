@@ -30,7 +30,7 @@ column says whether the open part can be finished without the case.
 | hardware watchdog (`0x20003020`, `watchdog_armed: true`, kicked in 1-wire verify) | M1 | hardware | — | — |
 | USB High Speed, combined HID keyboard + consumer + 3-button mouse/wheel, vendor RPC, MS OS 2.0 (`WINUSB` + `DeviceInterfaceGUIDs`) + opt-in WebUSB URL descriptors, Remote Wakeup | M2 | hardware | — | — |
 | CLI over direct host USB (`kumi`, macOS/Linux/Windows `libusb-1.0`), ADB (`--adb`), AutoEQ import/export, `.kumi` bundles, `doctor`, `--format text\|json`, shell completions | M2 | hardware | live Windows WinUSB check | yes |
-| SDK `kumi-client` + `kumi-flasher` (`no-JNI`) with transports and a virtual case ([SDK](SDK.md)) | M2 | hardware (through the CLI & Kotlin JNI) | Rust + Kotlin JNI + WebUSB JS (Python/Swift dropped — no consumers) | yes |
+| SDK `kumi-client` + `kumi-flasher` + `kumi-bridge` + `kumi-jni` + `kumi-wasm` ([SDK](SDK.md)) | M2 | hardware (CLI & Kotlin JNI) + wasm32 (`kumi-wasm`) | live Windows WinUSB check (Python/Swift dropped — no consumers) | yes |
 | Android app (`app/`, pure monochrome AMOLED + warm gold Material 3, 13 UI locales, Sony-style Sound Mode presets + 3 user snapshots, GitHub Releases updates, Stock-to-Kumi wizard, **Kumi Strip** 20-language IME with attach/detach auto-switch and Turkish `TR` casing, Speed Keys, background USB release, charger-plug playback resume, Android 15–17 without root) | M2 | hardware | stock Android 15 end-to-end install pass | no |
 | web configurator (WebUSB at `nonbiri.dev/mindone/case`) | M2 | code | live Chrome desktop/Android WebUSB check | code yes, acceptance no |
 | remapping in the case, key tester (`keys/events`), hold/toggle layers | M3 | hardware | live multi-key layer acceptance on phone | no |

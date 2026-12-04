@@ -38,7 +38,7 @@ jobs:
         with:
           toolchain: "1.95.0"
           components: rustfmt, clippy
-          targets: riscv32imc-unknown-none-elf
+          targets: riscv32imc-unknown-none-elf, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -58,6 +58,8 @@ jobs:
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked -p kumi-jni --no-default-features -- -D warnings
+          cargo check --locked -p kumi-client --no-default-features --features usb
+          cargo check --locked -p kumi-wasm --target wasm32-unknown-unknown
           (cd firmware && cargo clippy --locked --release -- -D warnings)
           (cd firmware && cargo clippy --locked --release -p kumi-fw --features lab -- -D warnings)
           (cd firmware && cargo clippy --locked --release -p kumi-fw --features webusb -- -D warnings)

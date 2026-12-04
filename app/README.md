@@ -119,7 +119,7 @@ cd app
 | `org.mindone.snapcase.ui` | Material 3 Compose screens (`KumiHome`, `KumiAudio`, `KumiEq`, `KumiKeys`, `KumiFirmware`, `KumiDeveloper`, `KumiDetailsScreen`, `SystemShortcutsScreen`, `AppSettingsScreen`, `KeyTesterScreen`, `CaseKeyNav`, `MindOneCaseIllustration`, `ImeSettingsScreen`, `SnapStripBar`) |
 | `org.mindone.snapcase.remap` | `RemapAccessibilityService` (`Kumi Keyboard Shortcuts`) for Home overlay type-to-search, Backspace-as-Back, Speed Keys, lockscreen guards, and optional Android-side key remapping |
 
-JSON models and enum contracts are pinned against `crates/kumi-jni/tests/fixtures/contract.json`
+JSON models and enum contracts are pinned against `crates/kumi-bridge/tests/fixtures/contract.json`
 and checked in both Rust and JVM unit tests (`ContractTest`).
 
 ## Rebuilding offline dictionaries

@@ -1,0 +1,45 @@
+[package]
+name = "kumi-bridge"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["flasher", "sim"]
+flasher = ["dep:kumi-buxx", "dep:kumi-flasher"]
+sim = [
+    "flasher",
+    "dep:kumi-control",
+    "dep:kumi-diag",
+    "dep:kumi-layout",
+    "dep:kumi-runtime-core",
+    "dep:kumi-service",
+    "dep:kumi-settings",
+    "dep:embedded-storage",
+]
+host-transports = ["flasher", "kumi-client/adb", "kumi-client/usb", "kumi-flasher/host-transports"]
+
+[dependencies]
+ed25519-dalek.workspace = true
+embedded-storage = { workspace = true, optional = true }
+heapless.workspace = true
+kumi-boot-core = { path = "../kumi-boot-core" }
+kumi-buxx = { path = "../kumi-buxx", optional = true }
+kumi-client = { path = "../kumi-client", default-features = false }
+kumi-control = { path = "../kumi-control", optional = true }
+kumi-diag = { path = "../kumi-diag", optional = true }
+kumi-dsp = { path = "../kumi-dsp" }
+kumi-flasher = { path = "../kumi-flasher", default-features = false, optional = true }
+kumi-icd = { path = "../kumi-icd" }
+kumi-install = { path = "../kumi-install" }
+kumi-layout = { path = "../kumi-layout", optional = true }
+kumi-runtime-core = { path = "../kumi-runtime-core", optional = true }
+kumi-service = { path = "../kumi-service", optional = true }
+kumi-settings = { path = "../kumi-settings", optional = true }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+postcard-rpc.workspace = true
+serde.workspace = true
+serde_json = "1"
+sha2.workspace = true

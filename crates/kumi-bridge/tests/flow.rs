@@ -3,10 +3,10 @@ use kumi_install::GateEvidence;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use kumi_bridge::api;
+use kumi_bridge::sim::{self, Mode, Sim};
 use kumi_client::wire::{FrameLink, WireState};
 use kumi_icd::{ENDPOINT_LIST, UNSERVED_PATHS};
-use kumi_jni::api;
-use kumi_jni::sim::{self, Mode, Sim};
 use serde_json::{Value, json};
 
 #[derive(Clone)]

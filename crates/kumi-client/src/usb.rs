@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind};
 
 use kumi_icd::{USB_PRODUCT_ID, USB_VENDOR_ID, VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_PROTOCOL, VENDOR_INTERFACE_SUBCLASS};
 
-use crate::bridge::DEVICE_DESCRIPTOR;
+use crate::wire::DEVICE_DESCRIPTOR;
 
 pub const OUT_TIMEOUT_MS: u32 = 3_000;
 pub const BROM_VENDOR_ID: u16 = 0x0666;
@@ -201,8 +201,7 @@ mod native {
         BROM_PACKET, BROM_PRODUCT_ID, BROM_VENDOR_ID, KumiEndpoints, OUT_TIMEOUT_MS, UsbDeviceInfo, brom_reply_timeout_ms,
         device_mode, is_kumi_device_descriptor, parse_kumi_config,
     };
-    use crate::bridge::{DEVICE_DESCRIPTOR, MAX_FRAME, POLL, REPLY_TIMEOUT};
-    use crate::wire::FrameLink;
+    use crate::wire::{DEVICE_DESCRIPTOR, FrameLink, MAX_FRAME, POLL, REPLY_TIMEOUT};
 
     #[cfg(unix)]
     const RTLD_NOW: c_int = 2;
@@ -499,6 +498,10 @@ mod native {
             Ok(found)
         }
 
+        pub fn open() -> io::Result<Self> {
+            Self::open_kumi()
+        }
+
         pub fn open_kumi() -> io::Result<Self> {
             Self::open_kumi_at(None)
         }
@@ -737,11 +740,12 @@ mod native {
             }
             if frame.len().is_multiple_of(usize::from(self.endpoints.out_max)) {
                 let mut zero = 0;
+                let mut zlp_buf = [0u8; 1];
                 let rc = unsafe {
                     (self.raw.lib.bulk_transfer)(
                         self.raw.dev,
                         self.endpoints.out_ep,
-                        ptr::null_mut(),
+                        zlp_buf.as_mut_ptr(),
                         0,
                         &mut zero,
                         OUT_TIMEOUT_MS,
@@ -1360,6 +1364,10 @@ mod native {
 
         pub fn list_case_devices() -> io::Result<Vec<UsbDeviceInfo>> {
             Err(io::Error::new(ErrorKind::Unsupported, "direct USB transport is unavailable on this platform"))
+        }
+
+        pub fn open() -> io::Result<Self> {
+            Self::open_kumi()
         }
 
         pub fn open_kumi() -> io::Result<Self> {

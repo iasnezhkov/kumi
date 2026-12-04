@@ -224,7 +224,7 @@ android {
     }
 }
 
-val kumiContract = kumiWorkspace.file("crates/kumi-jni/tests/fixtures/contract.json")
+val kumiContract = kumiWorkspace.file("crates/kumi-bridge/tests/fixtures/contract.json")
 
 tasks.withType<Test>().configureEach {
     inputs.file(kumiContract).withPathSensitivity(PathSensitivity.NONE).withPropertyName("kumiContract")

@@ -817,6 +817,62 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         self.assertEqual(self.emu.system.peek(0x21010040), 1)
         self.assertFalse(self.emu.guest_traps)
 
+    def test_lradc1_ctia_headset_buttons_emit_hid_consumer_and_trs_stays_silent(self):
+        self.emu = Emulator(rom_abi_fixture(), b'\xff' * FLASH_SIZE, boot_flag=spv5048.SERVICE_MODE_BIT)
+        self.emu.system.words[0x21010050] = 0
+        self.emu.system.words[0x21010054] = 450
+        self.emu.write_memory(spv5048.BOOT_INFO_ADDRESS, stage0_boot_info())
+        self.emu.write_reg(10, spv5048.BOOT_INFO_ADDRESS)
+        self.host = RamHost(self.emu, self.lab)
+        self.host.enumerate()
+        self.host.drain_in(1)
+        self.assertEqual(self.emu.system.peek(0x21010040), 3)
+        for _ in range(35):
+            self.emu.advance_ms(80)
+            self.host.pump(2)
+            self.host.drain_in(1)
+        for adc, expected in (
+            (20, bytes.fromhex('02cd00')),
+            (101, bytes.fromhex('02e900')),
+            (180, bytes.fromhex('02ea00')),
+            (59, bytes.fromhex('02cf00')),
+        ):
+            self.emu.system.words[0x21010054] = adc
+            reports = []
+            for _ in range(6):
+                self.emu.advance_ms(80)
+                self.host.pump(2)
+                reports.extend(p for p in self.host.drain_in(1) if p[:1] == b'\x02')
+            self.assertIn(expected, reports)
+            self.emu.system.words[0x21010054] = 450
+            rel_reports = []
+            for _ in range(6):
+                self.emu.advance_ms(80)
+                self.host.pump(2)
+                rel_reports.extend(p for p in self.host.drain_in(1) if p[:1] == b'\x02')
+            self.assertIn(bytes.fromhex('020000'), rel_reports)
+        self.host.suspend(True)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x21010040), 0)
+        self.assertFalse(self.emu.guest_traps)
+
+    def test_lradc1_trs_short_to_ground_emits_no_headset_buttons(self):
+        self.emu = Emulator(rom_abi_fixture(), b'\xff' * FLASH_SIZE, boot_flag=spv5048.SERVICE_MODE_BIT)
+        self.emu.system.words[0x21010050] = 0
+        self.emu.system.words[0x21010054] = 0
+        self.emu.write_memory(spv5048.BOOT_INFO_ADDRESS, stage0_boot_info())
+        self.emu.write_reg(10, spv5048.BOOT_INFO_ADDRESS)
+        self.host = RamHost(self.emu, self.lab)
+        self.host.enumerate()
+        self.host.drain_in(1)
+        reports = []
+        for _ in range(40):
+            self.emu.advance_ms(80)
+            self.host.pump(2)
+            reports.extend(p for p in self.host.drain_in(1) if p[:1] == b'\x02')
+        self.assertEqual(reports, [])
+        self.assertFalse(self.emu.guest_traps)
+
 
 @requires(*NATIVE_LAB)
 class LabImageDeveloperTests(SlotGates, unittest.TestCase):

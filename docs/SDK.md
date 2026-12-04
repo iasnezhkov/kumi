@@ -3,15 +3,17 @@
 
 # SDK
 
-Three pure-Rust crates plus an optional JNI bridge make up the Kumi SDK. All of them are the exact
-code the `kumi` CLI and the Android app run — never a second implementation:
+Six pure-Rust crates make up the Kumi SDK. All of them are the exact
+code the `kumi` CLI, Android app, and WebUSB configurator run — never a second implementation:
 
 | Crate | What it gives an app |
 |---|---|
 | `kumi-icd` | `no_std` protocol schema (`postcard-rpc` endpoints, topics, types, limits, and frame helpers) shared between firmware and hosts |
-| `kumi-client` | typed client for all 74 endpoints and 4 topics of the [protocol](PROTOCOL.md), native USB (`--usb` via `libusb` / IOKit), adb bridge, virtual case for tests, and signed A/B updates; re-exports `kumi-icd` as `kumi_client::kumi_icd` |
+| `kumi-client` | typed client for all 74 endpoints and 4 topics of the [protocol](PROTOCOL.md), native USB (`--usb` via `libusb` / IOKit, `UsbLink::open()`), adb bridge, virtual case for tests, and signed A/B updates; re-exports `kumi-icd` as `kumi_client::kumi_icd` |
 | `kumi-flasher` | installing Kumi, returning to stock, backing up the full 4 MiB flash, and rebooting out of the boot ROM service mode (`0666:0888`) over any `kumi_buxx::Link` — zero JNI dependency |
-| `kumi-jni` | Android `cdylib` (`libkumi_jni.so`) exposing a JSON bridge (`kumi_jni::api`), EQ response math (`kumi-dsp`), and a simulated case (`kumi_jni::sim`) over the same crates; re-exports `kumi-flasher` as `kumi_jni::installer` |
+| `kumi-bridge` | shared JSON bridge (`kumi_bridge::api`), sans-I/O `postcard-rpc` frame codec (`kumi_bridge::codec`), AutoEQ parser/formatter (`kumi_bridge::autoeq`), EQ response math (`kumi-dsp`), and optional simulated case (`sim`); pins `crates/kumi-bridge/tests/fixtures/contract.json` |
+| `kumi-jni` | thin Android `cdylib` (`libkumi_jni.so`) wrapping `kumi-bridge` over JNI; re-exports `kumi-bridge` modules and `kumi-flasher` as `kumi_jni::installer` |
+| `kumi-wasm` | `wasm-bindgen` bindings over `kumi-bridge` (`default-features = false`, zero `libusb`/`std::fs`) for browser WebUSB (`nonbiri.dev/mindone/case`) |
 
 The crates are not on crates.io (`publish = false`); depend on them by path or git:
 
@@ -59,12 +61,12 @@ matching replies, keeping topic events that arrive mid-call, and discarding stal
 
 | Transport | Type / Interface | Notes |
 |---|---|---|
-| direct desktop USB | `usb::UsbLink::open()` (`kumi` / `kumi --usb`) | claims vendor interface `FF/4B/01` (bulk IN `0x82` / OUT `0x03`) directly on macOS, Linux, and Windows (`libusb-1.0.dll` + MS OS 2.0 WinUSB `DeviceInterfaceGUIDs`). Connect via the case's **phone-facing male USB-C plug** with a female USB-C adapter or USB hub (the case's bottom USB-C port is charging-only) |
-| browser WebUSB | `navigator.usb` (Chrome / Edge / Brave on Desktop & Android) | Kumi advertises MS OS 2.0 (`WINUSB` + `DeviceInterfaceGUIDs`) and opt-in WebUSB BOS (`--features webusb`, `https://nonbiri.dev/mindone/case`) on interface `FF/4B/01`. Any web app can speak binary `postcard-rpc` frames directly to bulk endpoints `0x03` / `0x82` with short-packet / ZLP frame termination and call `auth/lock` on tab close / disconnect |
+| direct desktop USB | `usb::UsbLink::open()` (`kumi` / `kumi --usb`) | claims vendor interface `FF/4B/01` (bulk IN `0x82` / OUT `0x03`) directly on macOS, Linux, and Windows (`libusb-1.0.dll` + MS OS 2.0 WinUSB `DeviceInterfaceGUIDs`). Connect via the case's **phone-facing male USB-C plug** with a female USB-C adapter or USB hub (the case's bottom USB-C port is charging-only). Note: on Windows, runtime `1209:4B55` binds WinUSB automatically via MS OS 2.0, while immutable BROM `0666:0888` is USB HID (`hidusb.sys`) and requires Zadig WinUSB for raw BROM flashing |
+| browser WebUSB | `navigator.usb` + `kumi-wasm` (`WasmSession`) | Kumi advertises MS OS 2.0 (`WINUSB` + `DeviceInterfaceGUIDs`) and opt-in WebUSB BOS (`--features webusb`, `https://nonbiri.dev/mindone/case`) on interface `FF/4B/01`. `kumi-wasm` encodes/decodes binary `postcard-rpc` frames + AutoEQ + EQ curves over `kumi-bridge::codec` with short-packet / ZLP framing and `auth/lock` on disconnect |
 | adb bridge to a phone | `bridge::BridgeLink::adb(...)` | runs `tools/android/spv40-usb.c` over `adb shell`, framing packets with 2-byte little-endian lengths |
 | virtual case | `virtual_case::VirtualCase` | in-process simulator running the real `kumi-service`, `kumi-control`, and `kumi-keymap` crates with no hardware |
 | host emulator | `kumi --emulator CONFIG` (`tools/emulator_server.py`) | executes the real boot ROM, `stage0`, and RV32 runtime in Unicorn |
-| Android native | `kumi-jni` (`libkumi_jni.so`) | built with `--no-default-features` (no desktop `libusb`/`adb`); JSON contract pinned in `crates/kumi-jni/tests/fixtures/contract.json` |
+| Android native | `kumi-jni` (`libkumi_jni.so`) | thin JNI wrapper over `kumi-bridge`, built with `--no-default-features` (no desktop `libusb`/`adb`); JSON contract pinned in `crates/kumi-bridge/tests/fixtures/contract.json` |
 
 A custom transport implements `wire::FrameLink` (`send`, `receive`, optional `try_receive`):
 
@@ -112,7 +114,7 @@ so `take_events()` drains events produced before a call and `events(max_frames)`
   followed by the `postcard`-serialized body. Frames whose length is an exact multiple of
   `wMaxPacketSize` (512 B at High Speed, 64 B at Full Speed) terminate with a zero-length packet (ZLP).
 - All JSON shapes and enum variants for host bridges are pinned in
-  `crates/kumi-jni/tests/fixtures/contract.json`.
+  `crates/kumi-bridge/tests/fixtures/contract.json`.
 
 ## Installing Kumi and returning to stock
 

@@ -11,9 +11,12 @@ pub use gates::{Gate, GateEvidence, GateRecord, REQUIRED_FOR_INSTALL};
 pub use kumi_layout::{FlashTarget, TargetError};
 pub use plan::{BootAfter, Op, Plan, PlanError, PlanKind, RestoreMode, Step, plan_install, plan_restore_stock, sha256};
 
+use std::fmt;
+
 use kumi_layout::{FLASH_SIZE, SECTOR};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ExecError {
     Target { step: usize, error: TargetError },
     Readback { step: usize },
@@ -21,6 +24,20 @@ pub enum ExecError {
     VerifyFailed { step: usize },
     Range { step: usize },
 }
+
+impl fmt::Display for ExecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ExecError::Target { step, error } => write!(f, "flash target error at step {step}: {error:?}"),
+            ExecError::Readback { step } => write!(f, "flash readback mismatch at step {step}"),
+            ExecError::NotErased { step } => write!(f, "sector not erased at step {step}"),
+            ExecError::VerifyFailed { step } => write!(f, "verify failed at step {step}"),
+            ExecError::Range { step } => write!(f, "address out of flash range at step {step}"),
+        }
+    }
+}
+
+impl std::error::Error for ExecError {}
 
 impl ExecError {
     pub fn step(&self) -> usize {

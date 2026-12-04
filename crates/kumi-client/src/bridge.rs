@@ -8,13 +8,10 @@ use std::time::{Duration, Instant};
 use kumi_icd::{USB_PRODUCT_ID, USB_VENDOR_ID};
 
 use crate::wire::FrameLink;
+pub use crate::wire::{DEVICE_DESCRIPTOR, MAX_FRAME, POLL, REPLY_TIMEOUT};
 
-pub const MAX_FRAME: usize = 4096;
-pub const MAX_MESSAGE: usize = 18 + 4096;
-pub const DEVICE_DESCRIPTOR: usize = 18;
+pub const MAX_MESSAGE: usize = DEVICE_DESCRIPTOR + MAX_FRAME;
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
-pub const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
-pub const POLL: Duration = Duration::from_millis(50);
 pub const DEFAULT_DEADLINE: u32 = 900;
 pub const MAX_DEADLINE: u32 = 86_400;
 pub const HELPER_MODE: &str = "kumi-bridge";

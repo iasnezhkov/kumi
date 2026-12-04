@@ -15,7 +15,7 @@ import org.mindone.snapcase.transport.CaseUsb
 import org.mindone.snapcase.transport.UsbId
 
 class ContractTest {
-    private val fixture = JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-jni/tests/fixtures/contract.json").readText())
+    private val fixture = JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-bridge/tests/fixtures/contract.json").readText())
 
     @Test
     fun deviceInfoAndAudioStatusParse() {

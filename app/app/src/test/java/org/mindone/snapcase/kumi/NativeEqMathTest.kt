@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeEqMathTest {
-    private val replies = JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-jni/tests/fixtures/contract.json").readText())
+    private val replies = JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-bridge/tests/fixtures/contract.json").readText())
         .getJSONObject("bridge_replies")
     private val profile = EqProfile(-600, listOf(ParametricBand(BandKind.Peak, 1_000, 2_000, 600)))
 

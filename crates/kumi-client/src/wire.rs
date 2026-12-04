@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use std::collections::VecDeque;
 use std::fmt;
+use std::time::Duration;
 
 use kumi_icd::frame;
 use postcard_rpc::Key;
@@ -10,6 +11,10 @@ use postcard_rpc::standard_icd::{ERROR_KEY, WireError};
 use crate::Transport;
 use crate::events::Event;
 
+pub const DEVICE_DESCRIPTOR: usize = 18;
+pub const MAX_FRAME: usize = 4096;
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+pub const POLL: Duration = Duration::from_millis(50);
 pub const EVENT_BACKLOG: usize = 64;
 pub const MAX_FOREIGN_FRAMES: usize = 256;
 

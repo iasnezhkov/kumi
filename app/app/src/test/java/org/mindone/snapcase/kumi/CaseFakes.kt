@@ -54,7 +54,7 @@ class FakePort(var kind: CaseKind, override val simulated: Boolean = false, over
 
 object Contract {
     val json: JSONObject by lazy {
-        JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-jni/tests/fixtures/contract.json").readText())
+        JSONObject(File(System.getProperty("kumi.contract") ?: "../../kumi/crates/kumi-bridge/tests/fixtures/contract.json").readText())
     }
 
     fun reply(name: String): String = json.getJSONObject("bridge_replies").getJSONObject(name).toString()

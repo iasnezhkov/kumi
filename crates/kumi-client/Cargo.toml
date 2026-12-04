@@ -10,7 +10,7 @@ rust-version.workspace = true
 default = ["virtual-case", "adb", "usb"]
 virtual-case = ["dep:kumi-control", "dep:kumi-keymap", "dep:kumi-service", "dep:kumi-settings"]
 adb = []
-usb = ["adb"]
+usb = []
 
 [dependencies]
 kumi-icd = { path = "../kumi-icd" }

@@ -654,6 +654,7 @@ where
                     shared.touch_activity();
                 }
                 if was_plugged && state == Jack::Empty {
+                    shared.clear_headset_button();
                     shared.uac.borrow_mut().on_jack_unplug();
                     shared.settings_revision.set(shared.settings_revision.get().wrapping_add(1));
                     if jack_settings.auto_pause_on_unplug {
@@ -662,6 +663,15 @@ where
                 } else if !was_plugged && now_plugged && jack_settings.auto_impedance && !line_out && audio_function {
                     shared.uac.borrow_mut().arm_auto_impedance(mono_ms.wrapping_add(120));
                 }
+                loop_busy = true;
+            }
+            let (promoted_jack, headset_event) = jack.poll_button(&mut board::Mmio, mono_ms);
+            if let Some(promoted) = promoted_jack {
+                shared.uac.borrow_mut().set_jack(promoted);
+                loop_busy = true;
+            }
+            if let Some(ev) = headset_event {
+                shared.set_headset_button(ev);
                 loop_busy = true;
             }
         }
@@ -831,6 +841,7 @@ where
             && !shared.presence_chord_active()
             && !shared.hold_chord_active()
             && !shared.unplug_pause_pending()
+            && !jack.button_active()
             && !shared.uac.borrow().auto_impedance_pending()
             && (configured || suspended || !boot_grace)
             && tx.is_empty()

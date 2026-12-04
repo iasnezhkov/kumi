@@ -6,11 +6,11 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use heapless::{String, Vec};
+use kumi_bridge::api;
+use kumi_bridge::sim::{self, Mode, Sim};
 use kumi_client::events::Event;
 use kumi_client::wire::{FrameLink, WireState};
 use kumi_icd::*;
-use kumi_jni::api;
-use kumi_jni::sim::{self, Mode, Sim};
 use postcard_rpc::Topic;
 use serde_json::{Map, Value, json};
 

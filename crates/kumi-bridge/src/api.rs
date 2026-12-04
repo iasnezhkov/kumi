@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use ed25519_dalek::{Signer, SigningKey};
 use kumi_boot_core::{AUTH_DOMAIN, pubkey_fingerprint};
+#[cfg(feature = "flasher")]
 use kumi_buxx::{Brom, EXPECTED_CHIP, Link};
+#[cfg(feature = "flasher")]
 use kumi_client::update::UpdateError;
 use kumi_client::wire::{FrameError, FrameLink, FrameTransport, WireState};
 use kumi_client::{Client, ClientError, Transport};
 use kumi_icd::*;
-use kumi_install::{BootAfter, GateEvidence, REQUIRED_FOR_INSTALL, RestoreMode, bundle, sha256};
+use kumi_install::bundle;
+use kumi_install::sha256;
+#[cfg(feature = "flasher")]
+use kumi_install::{BootAfter, GateEvidence, REQUIRED_FOR_INSTALL, RestoreMode};
 use postcard_rpc::Endpoint;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+#[cfg(feature = "flasher")]
 use crate::installer::{self, Backup, InstallError, Outcome};
+#[cfg(feature = "flasher")]
+pub use crate::installer::{Progress, StockSource, stock_source};
 
 pub const BRIDGE_VERSION: u32 = 1;
-
-pub use crate::installer::{Progress, StockSource, stock_source};
+pub const SERVICE_VENDOR_ID: u16 = 0x0666;
+pub const SERVICE_PRODUCT_ID: u16 = 0x0888;
 
 pub fn ok(value: Value) -> Value {
     json!({ "ok": value })
@@ -26,23 +34,38 @@ pub fn fail(kind: impl Into<String>) -> Value {
     json!({ "err": { "kind": kind.into() } })
 }
 
-fn fail_with(kind: impl Into<String>, mut extra: Value) -> Value {
+pub(crate) fn fail_with(kind: impl Into<String>, mut extra: Value) -> Value {
     extra["kind"] = Value::String(kind.into());
     json!({ "err": extra })
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    installer::hex(bytes)
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
 }
 
-fn key(hex: &str) -> Option<[u8; 32]> {
-    installer::parse_key(hex)
+pub fn parse_key(hex_str: &str) -> Option<[u8; 32]> {
+    let trimmed = hex_str.trim();
+    if trimmed.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (idx, chunk) in trimmed.as_bytes().chunks_exact(2).enumerate() {
+        let s = std::str::from_utf8(chunk).ok()?;
+        out[idx] = u8::from_str_radix(s, 16).ok()?;
+    }
+    Some(out)
 }
 
 fn version_text(v: [u8; 3]) -> String {
     format!("{}.{}.{}", v[0], v[1], v[2])
 }
 
+#[cfg(feature = "flasher")]
 pub fn install_gates(gates: &GateEvidence) -> Value {
     ok(json!({ "missing": gates.missing(&REQUIRED_FOR_INSTALL).map(|gate| format!("{gate:?}")) }))
 }
@@ -55,14 +78,17 @@ pub fn info() -> Value {
         "vendorId": USB_VENDOR_ID,
         "productId": USB_PRODUCT_ID,
         "interface": [VENDOR_INTERFACE_CLASS, VENDOR_INTERFACE_SUBCLASS, VENDOR_INTERFACE_PROTOCOL],
-        "serviceVendorId": kumi_buxx::VENDOR_ID,
-        "serviceProductId": kumi_buxx::PRODUCT_ID,
+        "serviceVendorId": SERVICE_VENDOR_ID,
+        "serviceProductId": SERVICE_PRODUCT_ID,
         "packageExtension": bundle::EXTENSION,
     })
 }
 
 pub fn open_package(data: &[u8], key_hex: &str) -> Value {
-    match installer::open_package(data, key_hex) {
+    let Some(public) = parse_key(key_hex) else {
+        return fail("Key");
+    };
+    match bundle::open(data, &public) {
         Ok(b) => ok(json!({
             "version": version_text(b.version),
             "generation": b.generation,
@@ -71,10 +97,11 @@ pub fn open_package(data: &[u8], key_hex: &str) -> Value {
             "image": b.image.len(),
             "sha256": hex(&sha256(data)),
         })),
-        Err(e) => failure(e),
+        Err(e) => fail(format!("{e:?}")),
     }
 }
 
+#[cfg(feature = "flasher")]
 pub fn identify<L: Link>(link: L) -> Value {
     let mut brom = Brom::new(link);
     match brom.identify() {
@@ -89,6 +116,7 @@ pub fn identify<L: Link>(link: L) -> Value {
     }
 }
 
+#[cfg(feature = "flasher")]
 fn boot_name(boot: BootAfter) -> &'static str {
     match boot {
         BootAfter::Stock => "Stock",
@@ -98,6 +126,7 @@ fn boot_name(boot: BootAfter) -> &'static str {
     }
 }
 
+#[cfg(feature = "flasher")]
 pub fn failure(error: InstallError) -> Value {
     match &error {
         InstallError::Storage(detail) | InstallError::BackupMissing(detail) => {
@@ -116,6 +145,7 @@ pub fn failure(error: InstallError) -> Value {
     }
 }
 
+#[cfg(feature = "flasher")]
 fn outcome(result: Result<Outcome, InstallError>) -> Value {
     match result {
         Ok(done) => ok(json!({ "steps": done.steps as u64, "boots": boot_name(done.boots) })),
@@ -123,6 +153,7 @@ fn outcome(result: Result<Outcome, InstallError>) -> Value {
     }
 }
 
+#[cfg(feature = "flasher")]
 pub fn backup<L: Link>(link: L, path: &str, progress: &mut impl Progress) -> Value {
     match installer::backup(link, path, progress) {
         Ok(report) => ok(json!({
@@ -134,10 +165,12 @@ pub fn backup<L: Link>(link: L, path: &str, progress: &mut impl Progress) -> Val
     }
 }
 
+#[cfg(feature = "flasher")]
 fn stored(path: &str, sha: &str) -> Backup {
     Backup { path: path.to_string(), sha256: sha.to_string() }
 }
 
+#[cfg(feature = "flasher")]
 #[allow(clippy::too_many_arguments)]
 pub fn install<L: Link>(
     link: L,
@@ -152,6 +185,7 @@ pub fn install<L: Link>(
     outcome(installer::install(link, &stored(backup_path, backup_sha), package, key_hex, gates, from, progress))
 }
 
+#[cfg(feature = "flasher")]
 pub fn restore_stock<L: Link>(
     link: L,
     backup_path: &str,
@@ -164,6 +198,7 @@ pub fn restore_stock<L: Link>(
     outcome(installer::restore_stock(link, &stored(backup_path, backup_sha), mode, from, progress))
 }
 
+#[cfg(feature = "flasher")]
 pub fn reboot_from_service<L: Link>(link: L) -> Value {
     match installer::reboot(link) {
         Ok(()) => ok(Value::Null),
@@ -371,6 +406,7 @@ pub fn call<L: FrameLink<Error = String>>(link: L, wire: &mut WireState, path: &
     value
 }
 
+#[cfg(feature = "flasher")]
 pub fn update<L: FrameLink<Error = String>>(
     link: L,
     wire: &mut WireState,
@@ -378,7 +414,7 @@ pub fn update<L: FrameLink<Error = String>>(
     key_hex: &str,
     progress: &mut impl Progress,
 ) -> Value {
-    let Some(public) = key(key_hex) else {
+    let Some(public) = parse_key(key_hex) else {
         return fail("Key");
     };
     let package = match bundle::open(package, &public) {
@@ -454,6 +490,24 @@ pub fn eq_auto_preamp(profile: &str, sample_rate: u32) -> Value {
         (-cut).max(EqProfile::MIN_PREAMP_CENTI_DB as i32) as i16
     };
     ok(json!({ "preamp_centi_db": preamp, "peak_db": f64::from(peak) }))
+}
+
+pub fn autoeq_parse(text: &str, auto_preamp: bool) -> Value {
+    match crate::autoeq::parse_parametric_eq(text, auto_preamp) {
+        Ok(profile) => match serde_json::to_value(profile) {
+            Ok(v) => ok(v),
+            Err(_) => fail("Encode"),
+        },
+        Err(detail) => fail_with("Request", json!({ "detail": detail })),
+    }
+}
+
+pub fn autoeq_export(profile: &str) -> Value {
+    let profile = match profile_of(profile) {
+        Ok(profile) => profile,
+        Err(error) => return error,
+    };
+    ok(Value::String(crate::autoeq::format_parametric_eq(&profile)))
 }
 
 pub fn ed25519_public_key(seed: &[u8]) -> Value {

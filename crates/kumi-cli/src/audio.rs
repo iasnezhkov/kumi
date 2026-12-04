@@ -1160,7 +1160,7 @@ fn eq_import(client: &mut Connection, args: &[String]) -> Result<Value, Failure>
         }
     }
     let text = std::fs::read_to_string(path).map_err(|e| Failure::from(format!("{path}: {e}")))?;
-    let profile = super::autoeq::parse_parametric_eq(&text, auto_preamp).map_err(|e| Failure { code: 2, message: e })?;
+    let profile = kumi_bridge::autoeq::parse_parametric_eq(&text, auto_preamp).map_err(|e| Failure { code: 2, message: e })?;
     let update = EqSlotUpdate { slot, profile: profile.clone() };
     client.set_eq(update).map_err(|e| case_failure("audio/eq/set", e))?;
     if activate {
@@ -1177,7 +1177,7 @@ fn eq_export(client: &mut Connection, args: &[String]) -> Result<Value, Failure>
     let Some(profile) = client.eq(slot).map_err(|e| case_failure("audio/eq/get", e))? else {
         return Err(Failure::from(format!("EQ slot {slot} is empty")));
     };
-    let text = super::autoeq::format_parametric_eq(&profile);
+    let text = kumi_bridge::autoeq::format_parametric_eq(&profile);
     Ok(json!({"slot": slot, "parametric_eq": text, "profile": profile}))
 }
 

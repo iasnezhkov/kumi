@@ -90,12 +90,13 @@ class SystemRegisters(RegisterFile):
     def __init__(self, on_reset, boot_flag=0, on_timer3_irq=None):
         super().__init__({BOOT_FLAG: boot_flag, 0x20000000: CHIP_ID, 0x20000010: 0x400D0002, 0x20005000: 0x0000FFFF,
                           0x20090000: 0x0100F700, 0x20090008: 0x00000030, 0x21004000: 0x00001700,
-                          0x21004004: 0x012D6425, 0x21004010: 0x0002120F, 0x2101004C: 0x00000001, 0x21010050: 1023},
+                          0x21004004: 0x012D6425, 0x21004010: 0x0002120F, 0x2101004C: 0x00000001, 0x21010050: 1023,
+                          0x21010054: 1023},
                          modeled={RESET_CONTROL, *self.SELF_CLEARING, self.USB_CLOCK, self.USB_RESET,
                                   self.CLOCK_STATUS, self.USB_PHY, 0x20002010, 0x2000206C, 0x20005000,
                                   0x20010004, 0x20010008, 0x20010080, 0x20010084, 0x21000004, 0x21001000,
-                                  0x21004000, 0x21004004, 0x21010000, 0x21010030, 0x21010040, 0x2101004C,
-                                  0x21010050})
+                                  0x21004000, 0x21004004, 0x21005004, 0x21010000, 0x21010004, 0x21010030,
+                                  0x21010040, 0x2101004C, 0x21010050, 0x21010054})
         self.on_reset = on_reset
         self.on_timer3_irq = on_timer3_irq
 
@@ -104,7 +105,7 @@ class SystemRegisters(RegisterFile):
             return self.CLOCK_READY if self.peek(self.USB_CLOCK) & self.peek(self.USB_RESET) & self.CLOCK_BLOCK else 0
         if aligned == 0x2101004C:
             base = super().read_word(aligned)
-            return base | (1 if (self.peek(0x21010040) & 1) else 0)
+            return base | (self.peek(0x21010040) & 3)
         return super().read_word(aligned) & ~self.SELF_CLEARING.get(aligned, 0)
 
     def write_word(self, aligned, value, bits):

@@ -45,6 +45,7 @@ pub const AON_RMU_RESET: usize = 0x2100_3000;
 pub const AON_PMU_PWR_CTL: usize = 0x2100_4000;
 pub const AON_PMU_VOL_CTL: usize = 0x2100_4004;
 pub const AON_SPIO0_PAD: usize = 0x2100_5000;
+pub const AON_SPIO1_PAD: usize = 0x2100_5004;
 pub const RETAINED: usize = 0x2100_801C;
 pub const SERVICE_ON_RESET: u32 = 1 << 31;
 pub const LRADC_BASE: usize = 0x2101_0000;

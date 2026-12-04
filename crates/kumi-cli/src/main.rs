@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 mod audio;
-mod autoeq;
 mod brom;
 mod emulator;
 

@@ -50,7 +50,7 @@ Android. CDC-ACM remains an optional console in developer mode.
   actions.
 - Paths and types of version 1 freeze at release; later versions add endpoints and never change
   existing ones. `wire_format_is_stable` in `kumi-icd` pins encodings, and the `keys` section of
-  `crates/kumi-jni/tests/fixtures/contract.json` pins every request, response and topic key, so a
+  `crates/kumi-bridge/tests/fixtures/contract.json` pins every request, response and topic key, so a
   schema change cannot pass unnoticed.
 - The wire format is `postcard`: varints, zigzag for signed integers, length-prefixed sequences;
   see the [postcard specification](https://postcard.jamesmunns.com/wire-format).
@@ -141,7 +141,7 @@ checks, install plans, updates and EQ response curves run in the shared Rust cod
 the link are serialized inside the library, so `pollTopics` cannot take the reply of a concurrent
 `call`. Values cross the boundary as JSON in serde's default representation of the `kumi-icd`
 types (error codes as names, capability and event sets as objects of booleans);
-`crates/kumi-jni/tests/fixtures/contract.json` pins that representation, the bridge's own replies,
+`crates/kumi-bridge/tests/fixtures/contract.json` pins that representation, the bridge's own replies,
 the enum names and the limits, and the app's tests parse the same file. The built-in simulated
 case runs the firmware's own storage, journal and boot policy (`kumi-runtime-core`,
 `kumi-boot-core`) over a RAM flash.

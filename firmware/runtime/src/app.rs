@@ -43,6 +43,8 @@ pub struct Shared {
     pub controls: RefCell<Controls>,
     pub status: Cell<KeyboardStatus>,
     keyboard: Cell<KeyboardReport>,
+    kbd_consumer: Cell<u16>,
+    headset_consumer: Cell<u16>,
     consumer: Cell<u16>,
     mouse: Cell<MouseReport>,
     reports: RefCell<Deque<(KeyboardReport, u16, MouseReport), 32>>,
@@ -115,6 +117,8 @@ impl Shared {
             controls: RefCell::new(Controls::new(settings)),
             status: Cell::new(KeyboardStatus::default()),
             keyboard: Cell::new(KeyboardReport::default()),
+            kbd_consumer: Cell::new(0),
+            headset_consumer: Cell::new(0),
             consumer: Cell::new(0),
             mouse: Cell::new(MouseReport::default()),
             reports: RefCell::new(Deque::new()),
@@ -234,7 +238,70 @@ impl Shared {
     }
 
     pub fn clear_hid_outputs(&self) {
+        self.headset_consumer.set(0);
         self.report(&Output::default());
+    }
+
+    pub fn clear_headset_button(&self) {
+        if self.headset_consumer.replace(0) != 0 {
+            self.sync_headset_consumer();
+        }
+    }
+
+    #[unsafe(link_section = ".text.cold")]
+    #[inline(never)]
+    pub fn set_headset_button(&self, event: kumi_audio::jack::HeadsetEvent) {
+        match event {
+            kumi_audio::jack::HeadsetEvent::Released(_) => {
+                self.clear_headset_button();
+            }
+            kumi_audio::jack::HeadsetEvent::Pressed(btn) => {
+                if !self.configured.get()
+                    || self.suspended.get()
+                    || self.protocol.get() != HidProtocolMode::Report
+                    || self.unplug_pause_pending()
+                {
+                    return;
+                }
+                if self.hold_mode.get() == HoldMode::FullLock {
+                    self.note_hold_blocked();
+                    return;
+                }
+                self.touch_activity();
+                if matches!(btn, kumi_audio::jack::HeadsetButton::VolumeUp | kumi_audio::jack::HeadsetButton::VolumeDown)
+                    && self.controls.borrow().hw_volume().intercept_consumer_volume
+                {
+                    let sign = if btn == kumi_audio::jack::HeadsetButton::VolumeUp { 1 } else { -1 };
+                    self.adjust_hw_volume(sign);
+                    return;
+                }
+                self.headset_consumer.set(btn.consumer_usage());
+                self.sync_headset_consumer();
+            }
+        }
+    }
+
+    fn sync_headset_consumer(&self) {
+        let effective = if self.kbd_consumer.get() != 0 || self.unplug_pause_pending() {
+            self.kbd_consumer.get()
+        } else {
+            self.headset_consumer.get()
+        };
+        if effective == self.consumer.get() {
+            return;
+        }
+        self.consumer.set(effective);
+        let kbd = self.keyboard.get();
+        let mouse = MouseReport { buttons: self.mouse.get().buttons, dx: 0, dy: 0, wheel: 0 };
+        let mut reports = self.reports.borrow_mut();
+        if reports.push_back((kbd, effective, mouse)).is_err() {
+            reports.clear();
+            let _ = reports.push_back((KeyboardReport::default(), 0, MouseReport::default()));
+            let _ = reports.push_back((kbd, effective, mouse));
+            let mut status = self.status.get();
+            status.bad_frames = status.bad_frames.wrapping_add(1);
+            self.status.set(status);
+        }
     }
 }
 
@@ -708,18 +775,21 @@ impl Shared {
                 }
             }
         }
+        self.kbd_consumer.set(output.consumer);
+        let effective_consumer =
+            if output.consumer != 0 || self.unplug_pause_pending() { output.consumer } else { self.headset_consumer.get() };
         let mouse_changed = output.mouse.buttons != self.mouse.get().buttons || output.mouse.has_motion();
-        if output.keyboard == self.keyboard.get() && output.consumer == self.consumer.get() && !mouse_changed {
+        if output.keyboard == self.keyboard.get() && effective_consumer == self.consumer.get() && !mouse_changed {
             return;
         }
         self.keyboard.set(output.keyboard);
-        self.consumer.set(output.consumer);
+        self.consumer.set(effective_consumer);
         self.mouse.set(MouseReport { buttons: output.mouse.buttons, dx: 0, dy: 0, wheel: 0 });
         let mut reports = self.reports.borrow_mut();
-        if reports.push_back((output.keyboard, output.consumer, output.mouse)).is_err() {
+        if reports.push_back((output.keyboard, effective_consumer, output.mouse)).is_err() {
             reports.clear();
             let _ = reports.push_back((KeyboardReport::default(), 0, MouseReport::default()));
-            let _ = reports.push_back((output.keyboard, output.consumer, output.mouse));
+            let _ = reports.push_back((output.keyboard, effective_consumer, output.mouse));
             let mut status = self.status.get();
             status.bad_frames = status.bad_frames.wrapping_add(1);
             self.status.set(status);
@@ -753,8 +823,13 @@ impl embassy_usb::Handler for Lifecycle<'_> {
         self.0.hold_chord_swallow.set(false);
         self.0.hold_chord_buffered.set(None);
         self.0.hold_release_pending.set(false);
+        if self.0.headset_consumer.replace(0) != 0 || self.0.kbd_consumer.replace(0) != 0 {
+            self.0.consumer.set(0);
+            self.0.hid_resync.set(true);
+        }
         if self.0.unplug_pause_release_at.take().is_some() && self.0.consumer.get() == kumi_keymap::CONSUMER_PAUSE {
             self.0.consumer.set(0);
+            self.0.hid_resync.set(true);
         }
         self.0.stop_mirror();
         self.0.uart_tx.borrow_mut().clear();
@@ -777,6 +852,10 @@ impl embassy_usb::Handler for Lifecycle<'_> {
             self.0.hold_chord_since.set(None);
             self.0.hold_chord_swallow.set(false);
             self.0.hold_chord_buffered.set(None);
+            if self.0.headset_consumer.replace(0) != 0 && self.0.kbd_consumer.get() == 0 {
+                self.0.consumer.set(0);
+                self.0.hid_resync.set(true);
+            }
             if self.0.unplug_pause_release_at.take().is_some() && self.0.consumer.get() == kumi_keymap::CONSUMER_PAUSE {
                 self.0.consumer.set(0);
                 self.0.hid_resync.set(true);

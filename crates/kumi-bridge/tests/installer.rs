@@ -2,9 +2,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use kumi_bridge::installer::{self, Backup, InstallError, StockSource};
+use kumi_bridge::sim::{self, Mode, Sim};
 use kumi_install::{BootAfter, ExecError, GateEvidence, PlanError, RestoreMode, TargetError};
-use kumi_jni::installer::{self, Backup, InstallError, StockSource};
-use kumi_jni::sim::{self, Mode, Sim};
 
 #[derive(Clone)]
 struct Port(Rc<RefCell<Sim>>, Rc<RefCell<Option<usize>>>);
