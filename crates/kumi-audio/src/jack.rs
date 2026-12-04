@@ -22,10 +22,14 @@ pub const LRADC_ENABLE: u32 = LRADC_BASE + 0x40;
 pub const LRADC_PENDING: u32 = LRADC_BASE + 0x4C;
 pub const LRADC0_DATA: u32 = LRADC_BASE + 0x50;
 pub const LRADC0_CTRL_VALUE: u32 = 0x0035_2C0F;
+pub const LRADC0_ENABLE_BIT: u32 = 1;
+pub const LRADC0_SAMPLE_EN_BIT: u32 = 1 << 18;
+pub const LRADC0_STOP_CLEAR: u32 = LRADC0_ENABLE_BIT | LRADC0_SAMPLE_EN_BIT;
 pub const LRADC0_READY: u32 = 1;
 pub const UNPLUGGED_THRESHOLD: u32 = 900;
 pub const PLUGGED_THRESHOLD: u32 = 850;
 pub const DEBOUNCE_SAMPLES: u8 = 4;
+pub const RESUME_DISCARD_SAMPLES: u8 = 1;
 
 pub const SETUP: [MmioOp; 12] = [
     MmioOp::Update { address: RMU_RESET, clear: 0, set: AON_BIT },
@@ -55,6 +59,8 @@ pub fn classify(raw: u32, current: Jack) -> Jack {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detector {
     initialized: bool,
+    paused: bool,
+    discard_samples: u8,
     state: Jack,
     candidate: Jack,
     streak: u8,
@@ -69,12 +75,53 @@ impl Default for Detector {
 
 impl Detector {
     pub const fn new() -> Self {
-        Self { initialized: false, state: Jack::Unknown, candidate: Jack::Unknown, streak: 0, last_raw: None }
+        Self {
+            initialized: false,
+            paused: false,
+            discard_samples: 0,
+            state: Jack::Unknown,
+            candidate: Jack::Unknown,
+            streak: 0,
+            last_raw: None,
+        }
     }
 
     pub fn init<R: Registers>(&mut self, registers: &mut R) {
         apply(registers, &SETUP);
         self.initialized = true;
+        self.paused = false;
+        self.discard_samples = 0;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn suspend<R: Registers>(&mut self, registers: &mut R) {
+        if !self.initialized || self.paused {
+            return;
+        }
+        registers.update(LRADC_ENABLE, LRADC0_ENABLE_BIT, 0);
+        registers.update(LRADC0_CTRL, LRADC0_STOP_CLEAR, 0);
+        registers.write(LRADC_PENDING, LRADC0_READY);
+        self.paused = true;
+        self.discard_samples = 0;
+        self.candidate = self.state;
+        self.streak = 0;
+    }
+
+    pub fn resume<R: Registers>(&mut self, registers: &mut R) {
+        if !self.initialized || !self.paused {
+            return;
+        }
+        registers.write(LRADC0_CTRL, LRADC0_CTRL_VALUE);
+        registers.write(LRADC_SAMPLE, 0x101);
+        registers.update(LRADC_ENABLE, 0, LRADC0_ENABLE_BIT);
+        registers.write(LRADC_PENDING, LRADC0_READY);
+        self.paused = false;
+        self.discard_samples = RESUME_DISCARD_SAMPLES;
+        self.candidate = self.state;
+        self.streak = 0;
     }
 
     pub fn sample_now<R: Registers>(&mut self, registers: &mut R, polls: u32) -> Jack {
@@ -110,11 +157,15 @@ impl Detector {
     }
 
     pub fn poll<R: Registers>(&mut self, registers: &mut R) -> Option<Jack> {
-        if !self.initialized || registers.read(LRADC_PENDING) & LRADC0_READY == 0 {
+        if !self.initialized || self.paused || registers.read(LRADC_PENDING) & LRADC0_READY == 0 {
             return None;
         }
         let raw = registers.read(LRADC0_DATA) & 0x3FF;
         registers.write(LRADC_PENDING, LRADC0_READY);
+        if self.discard_samples > 0 {
+            self.discard_samples -= 1;
+            return None;
+        }
         self.observe(raw)
     }
 
@@ -200,5 +251,47 @@ mod tests {
         assert_eq!(detector.init_and_sample(&mut r, 10), Jack::Headphones);
         assert_eq!(detector.state(), Jack::Headphones);
         assert_eq!(detector.last_raw(), Some(0));
+    }
+
+    #[test]
+    fn suspend_disables_lradc0_without_clearing_aon_pmu_bias() {
+        let mut r = Recorder::default();
+        let mut detector = Detector::new();
+        detector.init(&mut r);
+        detector.suspend(&mut r);
+        assert!(detector.is_paused());
+        assert_eq!(r.get(LRADC_ENABLE), 0);
+        assert_eq!(r.get(LRADC0_CTRL) & LRADC0_STOP_CLEAR, 0);
+        assert_eq!(r.get(AON_PMU_CONTROL) & AON_PMU_LRADC_BIAS, AON_PMU_LRADC_BIAS);
+        assert_eq!(r.get(SPIO0_PAD), SPIO0_INPUT_PULLUP);
+        r.script(LRADC_PENDING, &[LRADC0_READY; 4]);
+        r.script(LRADC0_DATA, &[0; 4]);
+        for _ in 0..4 {
+            assert_eq!(detector.poll(&mut r), None);
+        }
+    }
+
+    #[test]
+    fn resume_reenables_lradc0_discards_first_sample_and_detects_change() {
+        let mut r = Recorder::default();
+        r.script(LRADC_PENDING, &[LRADC0_READY; 10]);
+        r.script(LRADC0_DATA, &[1023, 0, 0, 500, 12, 10, 11, 9]);
+        let mut detector = Detector::new();
+        assert_eq!(detector.init_and_sample(&mut r, 1), Jack::Empty);
+        assert_eq!(detector.poll(&mut r), None);
+        assert_eq!(detector.poll(&mut r), None);
+        detector.suspend(&mut r);
+        detector.resume(&mut r);
+        assert!(!detector.is_paused());
+        assert_eq!(r.get(LRADC_ENABLE), 1);
+        assert_eq!(r.get(LRADC0_CTRL), LRADC0_CTRL_VALUE);
+        assert_eq!(r.get(LRADC_SAMPLE), 0x101);
+        assert_eq!(detector.poll(&mut r), None);
+        for _ in 0..3 {
+            assert_eq!(detector.poll(&mut r), None);
+            assert_eq!(detector.state(), Jack::Empty);
+        }
+        assert_eq!(detector.poll(&mut r), Some(Jack::Headphones));
+        assert_eq!(detector.state(), Jack::Headphones);
     }
 }

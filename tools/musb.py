@@ -12,7 +12,8 @@ FADDR, POWER, INTRTX, INTRRX, INTRTXE, INTRRXE, INTRUSB, INTRUSBE, FRAME, INDEX 
 TXMAXP, CSR0, RXMAXP, RXCSR, COUNT, DEVCTL, TXFIFOSZ, RXFIFOSZ, TXFIFOADD, RXFIFOADD = (
     0x10, 0x12, 0x14, 0x16, 0x18, 0x60, 0x62, 0x63, 0x64, 0x66)
 FIFO_START, FIFO_END = 0x20, 0x60
-POWER_SOFTCONN, POWER_HSENAB, POWER_HSMODE, POWER_RESUME = 0x40, 0x20, 0x10, 0x04
+POWER_SOFTCONN, POWER_HSENAB, POWER_HSMODE, POWER_RESUME, POWER_SUSPENDM, POWER_ENSUSPEND = (
+    0x40, 0x20, 0x10, 0x04, 0x02, 0x01)
 CSR0_RXPKTRDY, CSR0_TXPKTRDY, CSR0_SENTSTALL, CSR0_DATAEND, CSR0_SETUPEND = 0x01, 0x02, 0x04, 0x08, 0x10
 CSR0_SENDSTALL, CSR0_SERVICEDRX, CSR0_SERVICEDSETUPEND, CSR0_FLUSH = 0x20, 0x40, 0x80, 0x100
 TX_PKTRDY, TX_UNDERRUN, TX_FLUSH, TX_SENDSTALL, TX_SENTSTALL, TX_CLRDATATOG, TX_INCOMP = 0x01, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80
@@ -219,10 +220,12 @@ class Musb:
             if changed:
                 self.device_event()
         elif offset == POWER:
-            if value & POWER_RESUME and not self.power & POWER_RESUME and self.suspended:
+            resume_start = bool(value & POWER_RESUME and not self.power & POWER_RESUME and self.suspended)
+            if resume_start:
                 self.remote_wakeups += 1
             changed = (self.power ^ value) & POWER_SOFTCONN
-            self.power = (value & ~(0x02 | 0x08 | POWER_HSMODE)) | (self.power & POWER_HSMODE)
+            preserved = self.power & (POWER_HSMODE | (0 if resume_start else POWER_SUSPENDM))
+            self.power = (value & ~(POWER_SUSPENDM | 0x08 | POWER_HSMODE)) | preserved
             self.update_sof()
             if changed:
                 self.device_event()
@@ -433,13 +436,17 @@ class Musb:
         self.ep0_stall = False
         self.ep0_phase = "idle"
         hs = bool(self.power & POWER_HSENAB) and self.host_high_speed
-        self.power = (self.power & ~POWER_HSMODE) | (POWER_HSMODE if hs else 0)
+        self.power = (self.power & ~(POWER_HSMODE | POWER_SUSPENDM)) | (POWER_HSMODE if hs else 0)
         self.update_sof()
         self.raise_usb(USB_RESET)
 
     def host_suspend(self, suspended):
         self.update_sof()
         self.suspended = suspended
+        if suspended and (self.power & POWER_ENSUSPEND):
+            self.power |= POWER_SUSPENDM
+        elif not suspended:
+            self.power &= ~POWER_SUSPENDM
         self.update_sof()
         self.raise_usb(USB_SUSPEND if suspended else USB_RESUME)
 

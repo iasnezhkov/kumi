@@ -1,5 +1,11 @@
 # Kumi Changelog
 
+## 1.3.2
+
+### Firmware USB Deep Suspend (Phase 1)
+- **Lower SPV5048 power draw during USB Suspend:** enables `MUSB_POWER_ENSUSPEND` and clears `USB_PHY_CTRL0` bit 7 after Bus Reset (preserving `ENSUSPEND` across remote wakeup and clearing it on `start`/`disable`), prioritizes `INTRUSB` Resume before Suspend so combined flags never trap the controller in suspend, and restores active state immediately on self-driven Mentor MUSB remote wakeup even without a host Resume IRQ.
+- **Slower wake timer & paused LRADC0 in suspend:** stops Timer3 cleanly before reloading `LOAD`, slows periodic WFI ticks from 20 ms to 250 ms during suspend (keeping a 33x margin below the 8.30 s watchdog), defers suspend power-down cleanly until any active audio finishes, and pauses LRADC0 ch0 conversions during suspend (preserving `AON_PMU_LRADC_BIAS` / AVCC and discarding the first post-resume sample).
+
 ## 1.3.1
 
 ### Firmware Standby & Battery Life

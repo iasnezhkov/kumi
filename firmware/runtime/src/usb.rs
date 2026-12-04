@@ -10,7 +10,10 @@ use embassy_usb_driver::{
 };
 
 const BASE: usize = 0x200d_0000;
+const USB_PHY_CTRL0: usize = 0x2000_6000;
+const USB_PHY_RESET_CLEAR: u32 = 1 << 7;
 const POWER: usize = BASE + 0x01;
+const POWER_ENSUSPEND: u8 = 0x01;
 const POWER_RESUME: u8 = 0x04;
 const POWER_HSMODE: u8 = 0x10;
 const POWER_HSENAB: u8 = 0x20;
@@ -303,7 +306,7 @@ impl<'d> DriverTrait<'d> for Driver<'d> {
 
     fn start(self, control_max_packet_size: u16) -> (Self::Bus, Self::ControlPipe) {
         assert_eq!(control_max_packet_size, 64);
-        write8(POWER, read8(POWER) & !(POWER_HSENAB | POWER_SOFTCONN));
+        write8(POWER, read8(POWER) & !(POWER_HSENAB | POWER_SOFTCONN | POWER_ENSUSPEND));
         write16(BASE + 6, 0);
         write16(BASE + 8, 0);
         write8(BASE + 0x0b, 0);
@@ -362,7 +365,7 @@ impl BusTrait for Bus<'_> {
     }
 
     async fn disable(&mut self) {
-        write8(POWER, read8(POWER) & !POWER_SOFTCONN);
+        write8(POWER, read8(POWER) & !(POWER_SOFTCONN | POWER_ENSUSPEND));
         self.reset();
     }
 
@@ -374,12 +377,14 @@ impl BusTrait for Bus<'_> {
         poll_fn(|_| {
             let flags = read8(BASE + 0x0a);
             if flags & 4 != 0 {
+                unsafe { kumi_chip::regs::update(USB_PHY_CTRL0, USB_PHY_RESET_CLEAR, 0) };
                 self.reset();
+                write8(POWER, read8(POWER) | POWER_ENSUSPEND);
                 Poll::Ready(Event::Reset)
-            } else if flags & 1 != 0 {
-                Poll::Ready(Event::Suspend)
             } else if flags & 2 != 0 {
                 Poll::Ready(Event::Resume)
+            } else if flags & 1 != 0 {
+                Poll::Ready(Event::Suspend)
             } else {
                 Poll::Pending
             }

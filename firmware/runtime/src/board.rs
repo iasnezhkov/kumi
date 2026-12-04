@@ -82,6 +82,7 @@ pub fn uart_rx_ready() -> bool {
 }
 
 pub const WAKE_TIMER_MS: u32 = 20;
+pub const SUSPEND_WAKE_TIMER_MS: u32 = 250;
 const WAKE_SOURCES: [u32; 3] = [kumi_chip::plic::IRQ_TIMER3, kumi_chip::plic::IRQ_UART0, kumi_chip::plic::IRQ_USB_MAC];
 const WAKE_ABORT_MASK: u64 = (1u64 << kumi_chip::plic::IRQ_UART0) | (1u64 << kumi_chip::plic::IRQ_USB_MAC);
 
@@ -98,11 +99,32 @@ pub static mut KUMI_IDLE_STATS: IdleStats =
     IdleStats { magic: u32::from_le_bytes(*b"KWFI"), wfi_count: 0, timer_ticks: 0, wfi_cycles: 0 };
 
 static mut WFI_US: u64 = 0;
+static mut WAKE_TIMER_PERIOD_MS: u32 = WAKE_TIMER_MS;
+
+#[unsafe(link_section = ".text.hot")]
+pub fn wake_timer_ms() -> u32 {
+    unsafe { core::ptr::read_volatile(&raw const WAKE_TIMER_PERIOD_MS) }
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+pub fn set_wake_timer_ms(ms: u32) {
+    let target = ms.max(1);
+    unsafe {
+        let current = core::ptr::read_volatile(&raw const WAKE_TIMER_PERIOD_MS);
+        if current == target && kumi_chip::timer::is_running(kumi_chip::timer::TimerId::T3) {
+            return;
+        }
+        core::ptr::write_volatile(&raw mut WAKE_TIMER_PERIOD_MS, target);
+        kumi_chip::timer::start_periodic(kumi_chip::timer::TimerId::T3, target, true);
+    }
+}
 
 #[unsafe(link_section = ".text.cold")]
 #[inline(never)]
 pub fn enable_idle_wake() {
     unsafe {
+        core::ptr::write_volatile(&raw mut WAKE_TIMER_PERIOD_MS, WAKE_TIMER_MS);
         kumi_chip::timer::start_periodic(kumi_chip::timer::TimerId::T3, WAKE_TIMER_MS, true);
         kumi_chip::plic::enable_sources(&WAKE_SOURCES);
     }
@@ -113,7 +135,7 @@ pub fn enable_idle_wake() {
 pub fn enter_idle_wfi() -> (bool, u32) {
     unsafe {
         if !kumi_chip::timer::is_running(kumi_chip::timer::TimerId::T3) {
-            kumi_chip::timer::start_periodic(kumi_chip::timer::TimerId::T3, WAKE_TIMER_MS, true);
+            kumi_chip::timer::start_periodic(kumi_chip::timer::TimerId::T3, wake_timer_ms(), true);
             kumi_chip::plic::enable_sources(&WAKE_SOURCES);
         }
         if kumi_chip::timer::pending(kumi_chip::timer::TimerId::T3) {

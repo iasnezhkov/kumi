@@ -152,8 +152,8 @@ android {
         applicationId = "org.mindone.snapcase"
         minSdk = 35
         targetSdk = 36
-        versionCode = providers.gradleProperty("kumi.versionCode").map(String::toInt).getOrElse(1030199)
-        versionName = providers.gradleProperty("kumi.versionName").orElse("1.3.1").get()
+        versionCode = providers.gradleProperty("kumi.versionCode").map(String::toInt).getOrElse(1030201)
+        versionName = providers.gradleProperty("kumi.versionName").orElse("1.3.2-rc1").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SYSTEM_BUILD", "false")
         buildConfigField("String", "KUMI_RELEASE_KEY", "\"$releaseKeyProp\"")

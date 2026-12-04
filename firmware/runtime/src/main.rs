@@ -220,8 +220,10 @@ fn poll_uart_rx(
                             *sent = true;
                             *grace_until = now_us.saturating_add(wakeup_grace_us);
                             board::set_cpu_profile(CpuProfile::Idle90);
+                            board::set_wake_timer_ms(board::WAKE_TIMER_MS);
                             board::keep_awake();
                             usb::trigger_remote_wakeup();
+                            shared.suspended.set(false);
                         }
                     };
                     kumi_kbdlink::apply_hid(input, &report);
@@ -505,6 +507,7 @@ where
     let mut wakeup_grace_until_us = 0u64;
     let mut boot_grace = true;
     let mut was_suspended = false;
+    let mut suspend_power_applied = false;
     let mut remote_wakeup_sent = false;
     let mut idle_streak = 0u8;
     let mut last_rpc = shared.rpc_activity.get();
@@ -636,7 +639,7 @@ where
             loop_busy = true;
         }
         shared.tick_mirror();
-        if mono_ms.wrapping_sub(jack_tick) >= 10 {
+        if !shared.suspended.get() && mono_ms.wrapping_sub(jack_tick) >= 10 {
             jack_tick = mono_ms;
             if let Some(state) = jack.poll(&mut board::Mmio) {
                 let prev_jack = shared.uac.borrow().jack();
@@ -667,21 +670,31 @@ where
             audio.poll(shared);
         }
         let suspended = shared.suspended.get();
-        if !suspended {
+        if !suspended && now_us >= wakeup_grace_until_us {
             remote_wakeup_sent = false;
         }
-        if !was_suspended && suspended {
-            if let Some(audio) = audio.as_mut() {
-                audio.suspend(shared);
-            }
-            if !shared.audio.borrow().busy() {
-                regs::apply(&mut board::Mmio, &pins::POWER_OFF);
-                board::set_cpu_profile(CpuProfile::Suspend30);
-            }
+        if !was_suspended
+            && suspended
+            && let Some(audio) = audio.as_mut()
+        {
+            audio.suspend(shared);
+        }
+        if suspended && !suspend_power_applied && !shared.audio.borrow().busy() {
+            regs::apply(&mut board::Mmio, &pins::POWER_OFF);
+            board::set_cpu_profile(CpuProfile::Suspend30);
+            board::set_wake_timer_ms(board::SUSPEND_WAKE_TIMER_MS);
+            jack.suspend(&mut board::Mmio);
+            suspend_power_applied = true;
         }
         if was_suspended && !suspended {
-            if !shared.audio.borrow().busy() {
-                board::set_cpu_profile(CpuProfile::Idle90);
+            if suspend_power_applied {
+                if !shared.audio.borrow().busy() {
+                    board::set_cpu_profile(CpuProfile::Idle90);
+                }
+                board::set_wake_timer_ms(board::WAKE_TIMER_MS);
+                jack.resume(&mut board::Mmio);
+                jack_tick = mono_ms;
+                suspend_power_applied = false;
             }
             if let Some(audio) = audio.as_mut() {
                 audio.resume(shared);
@@ -836,7 +849,7 @@ where
             if timer_fired {
                 let measured_us = u64::from(wfi_cycles / board::cpu_mhz().max(1));
                 if measured_us < 100 {
-                    board::advance_monotonic_us(u64::from(board::WAKE_TIMER_MS) * 1_000);
+                    board::advance_monotonic_us(u64::from(board::wake_timer_ms()) * 1_000);
                 }
             }
         }

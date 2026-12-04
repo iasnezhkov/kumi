@@ -67,6 +67,7 @@ pub unsafe fn start_periodic(timer: TimerId, milliseconds: u32, irq: bool) {
         regs::update(RMU_RESET, 0, GATE_BIT);
         #[cfg(target_arch = "riscv32")]
         core::arch::asm!("fence iorw, iorw", options(nostack));
+        regs::write(timer.block(), 0);
         regs::write(timer.clock_select(), CLOCK_XTAL);
         regs::write(timer.block() + 0x04, periodic_load(milliseconds));
         regs::write(INT_STATUS, timer.irq_bit());

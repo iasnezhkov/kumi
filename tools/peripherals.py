@@ -94,13 +94,17 @@ class SystemRegisters(RegisterFile):
                          modeled={RESET_CONTROL, *self.SELF_CLEARING, self.USB_CLOCK, self.USB_RESET,
                                   self.CLOCK_STATUS, self.USB_PHY, 0x20002010, 0x2000206C, 0x20005000,
                                   0x20010004, 0x20010008, 0x20010080, 0x20010084, 0x21000004, 0x21001000,
-                                  0x21004000, 0x21004004, 0x21010050})
+                                  0x21004000, 0x21004004, 0x21010000, 0x21010030, 0x21010040, 0x2101004C,
+                                  0x21010050})
         self.on_reset = on_reset
         self.on_timer3_irq = on_timer3_irq
 
     def read_word(self, aligned):
         if aligned == self.CLOCK_STATUS:
             return self.CLOCK_READY if self.peek(self.USB_CLOCK) & self.peek(self.USB_RESET) & self.CLOCK_BLOCK else 0
+        if aligned == 0x2101004C:
+            base = super().read_word(aligned)
+            return base | (1 if (self.peek(0x21010040) & 1) else 0)
         return super().read_word(aligned) & ~self.SELF_CLEARING.get(aligned, 0)
 
     def write_word(self, aligned, value, bits):
@@ -108,6 +112,9 @@ class SystemRegisters(RegisterFile):
             self.words[aligned] = self.peek(aligned) & ~(value & bits)
             if self.on_timer3_irq is not None:
                 self.on_timer3_irq(bool(self.words[aligned] & 0x8))
+            return
+        if aligned == 0x2101004C:
+            self.words[aligned] = self.peek(aligned) & ~(value & bits)
             return
         super().write_word(aligned, value, bits)
         if aligned == RESET_CONTROL and value & bits & RESET_REQUEST_BIT:
