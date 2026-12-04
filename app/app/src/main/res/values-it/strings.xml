@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Cambio automatico con cover</string>
     <string name="ime_auto_switch_desc">Usa Kumi Strip con cover collegata e ripristina la tua tastiera quando la rimuovi.</string>
     <string name="ime_auto_switch_active">Attivo in entrambi i sensi</string>
+    <string name="ime_auto_switch_detach_active">Ripristino alla rimozione attivo</string>
+    <string name="ime_auto_switch_setup_attach">Al collegamento (ADB)</string>
     <string name="ime_auto_switch_need_ime">Attiva prima Kumi Strip nel passaggio 1 sopra.</string>
     <string name="ime_auto_switch_need_accessibility">Attiva Accessibilità Kumi per cambiare tastiera al collegamento anche con app chiusa.</string>
     <string name="ime_auto_switch_open_accessibility">Apri accessibilità</string>

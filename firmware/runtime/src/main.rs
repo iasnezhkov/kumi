@@ -488,7 +488,6 @@ where
     const SLEEP_BOOT_GRACE_US: u64 = 15_000_000;
     const SLEEP_SOF_TIMEOUT_US: u64 = 5_000_000;
     const WAKEUP_GRACE_US: u64 = 2_000_000;
-    const IDLE_SLEEP_MS: u32 = 30_000;
     const AUTOSAVE_QUIET_MS: u32 = 250;
     let boot_us = board::monotonic_us();
     {
@@ -637,7 +636,6 @@ where
             loop_busy = true;
         }
         shared.tick_mirror();
-        let ms = shared.milliseconds.get();
         if mono_ms.wrapping_sub(jack_tick) >= 10 {
             jack_tick = mono_ms;
             if let Some(state) = jack.poll(&mut board::Mmio) {
@@ -649,6 +647,9 @@ where
                 };
                 let was_plugged = matches!(prev_jack, Jack::Headphones | Jack::Headset);
                 let now_plugged = matches!(state, Jack::Headphones | Jack::Headset);
+                if was_plugged != now_plugged {
+                    shared.touch_activity();
+                }
                 if was_plugged && state == Jack::Empty {
                     shared.uac.borrow_mut().on_jack_unplug();
                     shared.settings_revision.set(shared.settings_revision.get().wrapping_add(1));
@@ -686,7 +687,6 @@ where
                 audio.resume(shared);
             }
             last_sof_us = now_us;
-            shared.touch_activity();
         }
         if was_suspended != suspended {
             loop_busy = true;
@@ -716,12 +716,19 @@ where
         let hold_awake = false;
         let waking = now_us < wakeup_grace_until_us;
         let usb_active = !suspended && (boot_grace || now_us.saturating_sub(last_sof_us) < SLEEP_SOF_TIMEOUT_US);
-        let recently_active = boot_grace
-            || audio_busy
-            || shared.developer().is_ok()
-            || ms.wrapping_sub(shared.last_activity_ms.get()) < IDLE_SLEEP_MS;
         let stay_awake = shared.controls.borrow().dac_extras().stay_awake_while_active;
-        let want_awake = hold_awake || waking || (usb_active && (board::raw_access() || stay_awake || recently_active));
+        let want_awake = kumi_runtime_core::want_awake(kumi_runtime_core::AwakeInputs {
+            hold_awake,
+            waking,
+            usb_active,
+            raw_access: board::raw_access(),
+            stay_awake,
+            boot_grace,
+            audio_busy,
+            developer: shared.developer().is_ok(),
+            now_ms: (board::monotonic_us() / 1_000) as u32,
+            last_activity_ms: shared.last_activity_ms.get(),
+        });
         if !audio_busy && want_awake != board::is_awake() {
             board::set_awake(want_awake);
         }
@@ -822,7 +829,7 @@ where
             idle_streak = 0;
         }
         #[cfg(feature = "lab")]
-        lab::tick(ms);
+        lab::tick(shared.milliseconds.get());
         kumi_poll();
         if idle_streak >= 4 && !usb::prepare_idle_wake() {
             let (timer_fired, wfi_cycles) = board::enter_idle_wfi();

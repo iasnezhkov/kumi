@@ -42,7 +42,15 @@ data class SnapInputDevice(
     val batteryCapacity: Float?,
 )
 
-data class UsbPresence(val normal: Boolean = false, val service: Boolean = false, val audioInterface: Boolean = false)
+data class UsbPresence(
+    val normal: Boolean = false,
+    val service: Boolean = false,
+    val audioInterface: Boolean = false,
+    val kumi: Boolean = false,
+) {
+    val anyCaseUsb: Boolean
+        get() = normal || kumi || service
+}
 
 data class UsbAudioInfo(
     val id: Int,
@@ -60,9 +68,13 @@ object DeviceState {
     fun usbPresence(context: Context): UsbPresence {
         val devices = context.getSystemService(UsbManager::class.java)?.deviceList?.values ?: return UsbPresence()
         val normal = devices.firstOrNull { CaseUsb.STOCK.matches(it.vendorId, it.productId) }
+        val kumi = devices.firstOrNull { CaseUsb.KUMI.matches(it.vendorId, it.productId) }
         val service = devices.any { CaseUsb.SERVICE.matches(it.vendorId, it.productId) }
-        val audio = normal != null && (0 until normal.interfaceCount).any { normal.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO }
-        return UsbPresence(normal != null, service, audio)
+        val activeCase = kumi ?: normal
+        val audio = activeCase != null && (0 until activeCase.interfaceCount).any {
+            activeCase.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO
+        }
+        return UsbPresence(normal != null, service, audio, kumi != null)
     }
 
     fun usbManagerInfo(context: Context, vendorId: Int, productId: Int): UsbDeviceInfo? {
@@ -176,6 +188,18 @@ object DeviceState {
     }
 
     fun isCaseKeyboard(device: InputDevice?): Boolean = device != null && CaseUsb.isKeyboard(device.vendorId, device.productId)
+
+    fun hasOtherHardwareKeyboard(context: Context): Boolean {
+        val manager = context.getSystemService(InputManager::class.java) ?: return false
+        return manager.inputDeviceIds.any { id ->
+            val device = manager.getInputDevice(id)
+            device != null &&
+                !device.isVirtual &&
+                device.isExternal &&
+                device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
+                !isCaseKeyboard(device)
+        }
+    }
 
     private fun InputDevice.optionalString(method: String): String? = runCatching {
         InputDevice::class.java.getMethod(method).invoke(this) as? String

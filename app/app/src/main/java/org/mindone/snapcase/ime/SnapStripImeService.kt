@@ -31,8 +31,10 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -83,6 +85,11 @@ class SnapStripImeService : InputMethodService() {
     private var kumiSnapshot = KumiLiveSnapshot()
     private var inputRoot: FrameLayout? = null
     private var lastBarHeight = -1
+
+    @Volatile
+    private var inputTokenReady = false
+    private var lastConfigKeyboard = Configuration.KEYBOARD_UNDEFINED
+    private var manualSwitchJob: Job? = null
     private var vibrator: Vibrator? = null
     private var powerManager: PowerManager? = null
 
@@ -109,6 +116,7 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        lastConfigKeyboard = resources.configuration.keyboard
         ImeAutoSwitchMonitor.attachImeService(this)
         lifecycleOwner.onCreate()
         powerManager = getSystemService(PowerManager::class.java)
@@ -146,6 +154,12 @@ class SnapStripImeService : InputMethodService() {
         }
     }
 
+    override fun onBindInput() {
+        super.onBindInput()
+        inputTokenReady = true
+        ImeAutoSwitchMonitor.onImeTokenReady(this)
+    }
+
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onEvaluateInputViewShown(): Boolean {
@@ -159,11 +173,14 @@ class SnapStripImeService : InputMethodService() {
             userDismissed = userDismissed,
             showOnTypingOnly = showOnTypingOnly,
             typingActive = typingActive,
+            suppressForRestore = ImeAutoSwitchMonitor.shouldSuppressInputView(applicationContext),
         )
     }
 
     override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
         if (!editableInput) return false
+        val suppressForRestore = ImeAutoSwitchMonitor.shouldSuppressInputView(applicationContext)
+        if (suppressForRestore) return false
         val hw = hasHardwareKeyboard()
         @Suppress("DEPRECATION")
         val explicit = (flags and InputMethod.SHOW_EXPLICIT) != 0
@@ -182,6 +199,7 @@ class SnapStripImeService : InputMethodService() {
             userDismissed = userDismissed,
             showOnTypingOnly = showOnTypingOnly,
             typingActive = typingActive,
+            suppressForRestore = false,
         )
     }
 
@@ -247,6 +265,14 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val previousKeyboard = lastConfigKeyboard
+        lastConfigKeyboard = newConfig.keyboard
+        if (previousKeyboard != Configuration.KEYBOARD_NOKEYS &&
+            previousKeyboard != Configuration.KEYBOARD_UNDEFINED &&
+            newConfig.keyboard == Configuration.KEYBOARD_NOKEYS
+        ) {
+            ImeAutoSwitchMonitor.onHardwareKeyboardRemoved(applicationContext)
+        }
         styleImeWindow()
         updateInputViewShown()
         publishState()
@@ -318,8 +344,14 @@ class SnapStripImeService : InputMethodService() {
                             getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
                         },
                         onSwitchVirtualKeyboard = {
-                            if (!switchToPreviousInputMethod() && !switchToNextInputMethod(false)) {
-                                getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+                            if (manualSwitchJob?.isActive != true) {
+                                manualSwitchJob = serviceScope.launch {
+                                    val target = ImeAutoSwitchMonitor.preferredVirtualKeyboardId(applicationContext)
+                                    val switched = restorePreviousInputMethod(targetImeId = target, preferPrevious = true)
+                                    if (!switched) {
+                                        getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+                                    }
+                                }
                             }
                         },
                         onPinClip = { clipboardStore.togglePin(it) },
@@ -370,8 +402,9 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        ImeAutoSwitchMonitor.onImeStartInput(this)
+        inputTokenReady = true
         editableInput = isEditableInput(attribute)
+        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput)
         editableInputActive = editableInput
         actualPasswordField = isActualPassword(attribute)
         numericField = isNumericField(attribute)
@@ -411,6 +444,13 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        inputTokenReady = true
+        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput)
+        if (ImeAutoSwitchMonitor.shouldSuppressInputView(applicationContext)) {
+            hidingSelf = true
+            requestHideSelf(0)
+            return
+        }
         styleImeWindow()
         lifecycleOwner.onStart()
         publishState()
@@ -745,25 +785,33 @@ class SnapStripImeService : InputMethodService() {
         return super.onKeyUp(keyCode, event)
     }
 
-    internal fun restorePreviousInputMethod(targetImeId: String?, preferPrevious: Boolean): Boolean {
+    internal suspend fun restorePreviousInputMethod(targetImeId: String?, preferPrevious: Boolean): Boolean {
+        if (!inputTokenReady) return false
         val kumiId = ImeAutoSwitchMonitor.kumiImeId(applicationContext)
         fun leftKumi(): Boolean {
             val active = ImeAutoSwitchMonitor.currentDefaultImeId(applicationContext) ?: return false
             return !ImeAutoSwitchController.sameIme(active, kumiId)
         }
-        if (!preferPrevious && !targetImeId.isNullOrBlank()) {
-            runCatching { switchInputMethod(targetImeId) }
-            if (leftKumi()) return true
+        suspend fun awaitChange(): Boolean {
+            repeat(8) {
+                if (leftKumi()) return true
+                delay(40L)
+            }
+            return leftKumi()
         }
-        if (runCatching { switchToPreviousInputMethod() }.getOrDefault(false)) return true
-        if (preferPrevious && !targetImeId.isNullOrBlank()) {
-            runCatching { switchInputMethod(targetImeId) }
-            if (leftKumi()) return true
-        }
-        return false
+        return ImeAutoSwitchController.executeRestore(
+            targetImeId = targetImeId,
+            preferPrevious = preferPrevious,
+            switchById = { id -> switchInputMethod(id) },
+            switchToPrevious = { switchToPreviousInputMethod() },
+            switchToNext = { switchToNextInputMethod(false) },
+            leftKumi = ::leftKumi,
+            awaitChange = ::awaitChange,
+        )
     }
 
     override fun onDestroy() {
+        inputTokenReady = false
         ImeAutoSwitchMonitor.detachImeService(this)
         editableInputActive = false
         detachClipboard?.invoke()
@@ -908,8 +956,9 @@ class SnapStripImeService : InputMethodService() {
             userDismissed: Boolean,
             showOnTypingOnly: Boolean,
             typingActive: Boolean,
+            suppressForRestore: Boolean = false,
         ): Boolean {
-            if (!editableInput) return false
+            if (!editableInput || suppressForRestore) return false
             if (!hasHardwareKeyboard) return alwaysShowStrip || actualPasswordField
             if (!stripEnabled || actualPasswordField) return false
             if (userDismissed) return false
@@ -926,8 +975,9 @@ class SnapStripImeService : InputMethodService() {
             userDismissed: Boolean,
             showOnTypingOnly: Boolean,
             typingActive: Boolean,
+            suppressForRestore: Boolean = false,
         ): Boolean {
-            if (!editableInput) return false
+            if (!editableInput || suppressForRestore) return false
             @Suppress("DEPRECATION")
             val explicit = (flags and InputMethod.SHOW_EXPLICIT) != 0
             if (!hasHardwareKeyboard) return explicit || alwaysShowStrip || actualPasswordField
@@ -942,6 +992,7 @@ class SnapStripImeService : InputMethodService() {
                 userDismissed = userDismissed,
                 showOnTypingOnly = showOnTypingOnly,
                 typingActive = typingActive,
+                suppressForRestore = false,
             )
         }
 

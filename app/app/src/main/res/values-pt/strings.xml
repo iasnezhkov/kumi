@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Troca automática com a capa</string>
     <string name="ime_auto_switch_desc">Usar Kumi Strip ao acoplar a capa e restaurar seu teclado ao remover.</string>
     <string name="ime_auto_switch_active">Ativo nos dois sentidos</string>
+    <string name="ime_auto_switch_detach_active">Restauração ao remover ativa</string>
+    <string name="ime_auto_switch_setup_attach">Ao conectar (ADB)</string>
     <string name="ime_auto_switch_need_ime">Ative primeiro o Kumi Strip no passo 1 acima.</string>
     <string name="ime_auto_switch_need_accessibility">Ative a Acessibilidade Kumi para trocar ao acoplar mesmo com o app fechado.</string>
     <string name="ime_auto_switch_open_accessibility">Abrir acessibilidade</string>

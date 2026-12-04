@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Автопереключение по кейсу</string>
     <string name="ime_auto_switch_desc">Включать Kumi Strip при подключении кейса и возвращать вашу клавиатуру при снятии.</string>
     <string name="ime_auto_switch_active">Работает в обе стороны</string>
+    <string name="ime_auto_switch_detach_active">Возврат при снятии активен</string>
+    <string name="ime_auto_switch_setup_attach">При подключении (ADB)</string>
     <string name="ime_auto_switch_need_ime">Сначала включите Kumi Strip на шаге 1 выше.</string>
     <string name="ime_auto_switch_need_accessibility">Включите службу спецвозможностей Kumi, чтобы переключение при подключении работало и в фоне.</string>
     <string name="ime_auto_switch_open_accessibility">Открыть спецвозможности</string>

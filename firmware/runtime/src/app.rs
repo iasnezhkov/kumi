@@ -136,7 +136,7 @@ impl Shared {
             configured: Cell::new(false),
             suspended: Cell::new(false),
             remote_wakeup_enabled: Cell::new(false),
-            last_activity_ms: Cell::new(0),
+            last_activity_ms: Cell::new((crate::board::monotonic_us() / 1_000) as u32),
             rpc_activity: Cell::new(0),
             flush: Cell::new(None),
             safe_mode,
@@ -178,7 +178,7 @@ impl Shared {
     }
 
     pub fn touch_activity(&self) {
-        self.last_activity_ms.set(self.milliseconds.get());
+        self.last_activity_ms.set((crate::board::monotonic_us() / 1_000) as u32);
     }
 
     pub fn has_pending_work(&self) -> bool {
@@ -788,8 +788,6 @@ impl embassy_usb::Handler for Lifecycle<'_> {
             }
             drop(reports);
             self.0.flush.set(Some(SaveTrigger::Sleeping));
-        } else {
-            self.0.touch_activity();
         }
     }
 

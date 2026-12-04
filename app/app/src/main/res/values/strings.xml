@@ -1079,6 +1079,8 @@
     <string name="ime_auto_switch_title">Auto-switch with case</string>
     <string name="ime_auto_switch_desc">Use Kumi Strip when the case is attached and restore your keyboard when detached.</string>
     <string name="ime_auto_switch_active">Active both ways</string>
+    <string name="ime_auto_switch_detach_active">Restore on detach active</string>
+    <string name="ime_auto_switch_setup_attach">Auto-attach (ADB)</string>
     <string name="ime_auto_switch_need_ime">Enable Kumi Strip in step 1 above first.</string>
     <string name="ime_auto_switch_need_accessibility">Enable Kumi Accessibility so attaching the case switches keyboards even when the app is closed.</string>
     <string name="ime_auto_switch_open_accessibility">Open Accessibility settings</string>

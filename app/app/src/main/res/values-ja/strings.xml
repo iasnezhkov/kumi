@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">ケース装着で自動切替</string>
     <string name="ime_auto_switch_desc">ケース装着時にKumi Stripへ切り替え、取り外し時に元のキーボードへ戻します。</string>
     <string name="ime_auto_switch_active">双方向で有効</string>
+    <string name="ime_auto_switch_detach_active">取り外し時の復元が有効</string>
+    <string name="ime_auto_switch_setup_attach">装着時の切替 (ADB)</string>
     <string name="ime_auto_switch_need_ime">先に上の手順1でKumi Stripを有効にしてください。</string>
     <string name="ime_auto_switch_need_accessibility">アプリを閉じていても装着時に切り替えるには、Kumiのユーザー補助を有効にしてください。</string>
     <string name="ime_auto_switch_open_accessibility">ユーザー補助を開く</string>

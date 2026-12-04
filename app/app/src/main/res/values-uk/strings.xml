@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Автоперемикання за кейсом</string>
     <string name="ime_auto_switch_desc">Вмикати Kumi Strip при підключенні кейса і повертати вашу клавіатуру при знятті.</string>
     <string name="ime_auto_switch_active">Працює в обидва боки</string>
+    <string name="ime_auto_switch_detach_active">Повернення при знятті активне</string>
+    <string name="ime_auto_switch_setup_attach">При підключенні (ADB)</string>
     <string name="ime_auto_switch_need_ime">Спочатку увімкніть Kumi Strip на кроці 1 вище.</string>
     <string name="ime_auto_switch_need_accessibility">Увімкніть службу спеціальних можливостей Kumi, щоб перемикання працювало і у фоні.</string>
     <string name="ime_auto_switch_open_accessibility">Відкрити спецможливості</string>

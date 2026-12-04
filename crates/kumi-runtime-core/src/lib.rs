@@ -18,6 +18,29 @@ use sha2::{Digest, Sha256};
 pub const HEALTHY_AFTER_MS: u32 = 30_000;
 pub const CONFIRMED_HEALTHY_MS: u32 = 10_000;
 pub const SETTINGS_SETTLE_MS: u32 = 2_000;
+pub const IDLE_SLEEP_MS: u32 = 30_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AwakeInputs {
+    pub hold_awake: bool,
+    pub waking: bool,
+    pub usb_active: bool,
+    pub raw_access: bool,
+    pub stay_awake: bool,
+    pub boot_grace: bool,
+    pub audio_busy: bool,
+    pub developer: bool,
+    pub now_ms: u32,
+    pub last_activity_ms: u32,
+}
+
+pub const fn want_awake(inputs: AwakeInputs) -> bool {
+    let recently_active = inputs.boot_grace
+        || inputs.audio_busy
+        || inputs.developer
+        || inputs.now_ms.wrapping_sub(inputs.last_activity_ms) < IDLE_SLEEP_MS;
+    inputs.hold_awake || inputs.waking || (inputs.usb_active && (inputs.raw_access || inputs.stay_awake || recently_active))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
@@ -460,5 +483,66 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
 
     pub fn take_reboot(&mut self) -> Option<RebootTarget> {
         self.reboot.take()
+    }
+}
+
+#[cfg(test)]
+mod awake_tests {
+    use super::{AwakeInputs, IDLE_SLEEP_MS, want_awake};
+
+    fn idle_usb_active(now_ms: u32, last_activity_ms: u32) -> AwakeInputs {
+        AwakeInputs {
+            hold_awake: false,
+            waking: false,
+            usb_active: true,
+            raw_access: false,
+            stay_awake: false,
+            boot_grace: false,
+            audio_busy: false,
+            developer: false,
+            now_ms,
+            last_activity_ms,
+        }
+    }
+
+    #[test]
+    fn usb_resume_without_user_activity_does_not_hold_gpio5_awake() {
+        assert!(want_awake(idle_usb_active(1_000 + IDLE_SLEEP_MS - 1, 1_000)));
+        assert!(!want_awake(idle_usb_active(1_000 + IDLE_SLEEP_MS, 1_000)));
+        assert!(!want_awake(idle_usb_active(1_000 + IDLE_SLEEP_MS + 120_000, 1_000)));
+    }
+
+    #[test]
+    fn monotonic_wraparound_expires_idle_window() {
+        let last = u32::MAX - 5_000;
+        assert!(want_awake(idle_usb_active(last.wrapping_add(IDLE_SLEEP_MS - 1), last)));
+        assert!(!want_awake(idle_usb_active(last.wrapping_add(IDLE_SLEEP_MS), last)));
+    }
+
+    #[test]
+    fn suspended_usb_releases_gpio5_unless_waking_or_held() {
+        let mut s = idle_usb_active(2_000, 1_000);
+        s.usb_active = false;
+        assert!(!want_awake(s));
+        s.waking = true;
+        assert!(want_awake(s));
+        s.waking = false;
+        s.hold_awake = true;
+        assert!(want_awake(s));
+    }
+
+    #[test]
+    fn audio_stay_awake_developer_and_raw_access_keep_awake_while_usb_active() {
+        for modify in [
+            |s: &mut AwakeInputs| s.audio_busy = true,
+            |s: &mut AwakeInputs| s.stay_awake = true,
+            |s: &mut AwakeInputs| s.developer = true,
+            |s: &mut AwakeInputs| s.raw_access = true,
+            |s: &mut AwakeInputs| s.boot_grace = true,
+        ] {
+            let mut s = idle_usb_active(1_000 + IDLE_SLEEP_MS + 60_000, 1_000);
+            modify(&mut s);
+            assert!(want_awake(s));
+        }
     }
 }

@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">케이스 연결 시 자동 전환</string>
     <string name="ime_auto_switch_desc">케이스를 연결하면 Kumi Strip을 쓰고, 분리하면 원래 키보드로 되돌립니다.</string>
     <string name="ime_auto_switch_active">양방향 활성화됨</string>
+    <string name="ime_auto_switch_detach_active">분리 시 복원 활성화됨</string>
+    <string name="ime_auto_switch_setup_attach">장착 시 전환 (ADB)</string>
     <string name="ime_auto_switch_need_ime">먼저 위 1단계에서 Kumi Strip을 켜세요.</string>
     <string name="ime_auto_switch_need_accessibility">앱이 닫혀 있어도 연결 시 자동 전환하려면 Kumi 접근성 서비스를 켜세요.</string>
     <string name="ime_auto_switch_open_accessibility">접근성 설정 열기</string>

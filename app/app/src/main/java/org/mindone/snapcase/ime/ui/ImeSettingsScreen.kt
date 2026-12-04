@@ -584,6 +584,7 @@ fun ImeSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ImeAutoSwitchCard(
     autoSwitchEnabled: Boolean,
@@ -596,6 +597,7 @@ private fun ImeAutoSwitchCard(
     onCopyCommand: (String) -> Unit,
 ) {
     var copied by remember { mutableStateOf(false) }
+    var showAdbSetup by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(2000L)
@@ -619,32 +621,52 @@ private fun ImeAutoSwitchCard(
                 when {
                     !imeEnabled -> Note(stringResource(R.string.ime_auto_switch_need_ime))
                     !canWriteSecure -> {
-                        Note(stringResource(R.string.ime_auto_switch_need_adb))
-                        Surface(
+                        FlowRow(
                             Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = adbCommand,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            StatusPill(
+                                text = stringResource(R.string.ime_auto_switch_detach_active),
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
+                            TextButton(
+                                onClick = { showAdbSetup = !showAdbSetup },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(stringResource(R.string.ime_auto_switch_setup_attach))
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                onCopyCommand(adbCommand)
-                                copied = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (copied) R.string.ime_auto_switch_copied else R.string.ime_auto_switch_copy_cmd,
-                                ),
-                            )
+                        if (showAdbSetup) {
+                            Note(stringResource(R.string.ime_auto_switch_need_adb))
+                            Surface(
+                                Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = adbCommand,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onCopyCommand(adbCommand)
+                                    copied = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (copied) R.string.ime_auto_switch_copied else R.string.ime_auto_switch_copy_cmd,
+                                    ),
+                                )
+                            }
                         }
                     }
                     !accessibilityActive -> {

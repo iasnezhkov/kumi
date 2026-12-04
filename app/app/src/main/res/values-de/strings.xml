@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Automatisch mit Case wechseln</string>
     <string name="ime_auto_switch_desc">Kumi Strip bei angeschlossenem Case verwenden und beim Abnehmen zur vorherigen Tastatur zurückkehren.</string>
     <string name="ime_auto_switch_active">Beidseitig aktiv</string>
+    <string name="ime_auto_switch_detach_active">Rückwechsel beim Abnehmen aktiv</string>
+    <string name="ime_auto_switch_setup_attach">Beim Anstecken (ADB)</string>
     <string name="ime_auto_switch_need_ime">Aktiviere zuerst Kumi Strip in Schritt 1 oben.</string>
     <string name="ime_auto_switch_need_accessibility">Aktiviere den Kumi-Bedienungshilfedienst, damit der Wechsel auch bei geschlossener App funktioniert.</string>
     <string name="ime_auto_switch_open_accessibility">Bedienungshilfen öffnen</string>

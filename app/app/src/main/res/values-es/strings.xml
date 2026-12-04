@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Cambio automático con funda</string>
     <string name="ime_auto_switch_desc">Usar Kumi Strip al acoplar la funda y restaurar tu teclado al quitarla.</string>
     <string name="ime_auto_switch_active">Activo en ambos sentidos</string>
+    <string name="ime_auto_switch_detach_active">Restauración al quitar activa</string>
+    <string name="ime_auto_switch_setup_attach">Al conectar (ADB)</string>
     <string name="ime_auto_switch_need_ime">Activa primero Kumi Strip en el paso 1 de arriba.</string>
     <string name="ime_auto_switch_need_accessibility">Activa Accesibilidad de Kumi para cambiar de teclado al acoplar la funda en segundo plano.</string>
     <string name="ime_auto_switch_open_accessibility">Abrir accesibilidad</string>

@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">隨保護殼自動切換</string>
     <string name="ime_auto_switch_desc">連接保護殼時切換為 Kumi Strip，取下時恢復您原本的輸入法。</string>
     <string name="ime_auto_switch_active">雙向均已啟用</string>
+    <string name="ime_auto_switch_detach_active">取下時自動恢復已啟用</string>
+    <string name="ime_auto_switch_setup_attach">連接時切換 (ADB)</string>
     <string name="ime_auto_switch_need_ime">請先在上方第 1 步啟用 Kumi Strip。</string>
     <string name="ime_auto_switch_need_accessibility">開啟 Kumi 無障礙服務，應用程式關閉時連接保護殼也能自動切換。</string>
     <string name="ime_auto_switch_open_accessibility">開啟無障礙設定</string>

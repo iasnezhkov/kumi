@@ -1,5 +1,13 @@
 # Kumi Changelog
 
+## 1.3.1
+
+### Firmware Standby & Battery Life
+- **Fix overnight standby drain while attached to the phone:** stops resetting the 180-second `GPIO5` keep-awake timer on bare USB bus resume (for example, brief phone wakeups for Wi-Fi or notifications), switches idle-timer tracking from SOF-coupled uptime to the hardware monotonic clock so suspended periods count cleanly, and still wakes the timer on real key presses, audio playback, RPC activity, or headphone jack events.
+
+### Companion App & Kumi Strip IME
+- **Restore reliable automatic keyboard switching on case detach:** re-enables zero-permission detach restoration by default (with the optional `WRITE_SECURE_SETTINGS` ADB setup collapsed behind an expandable row in Settings), fixes the async `switchInputMethod` + 20-subtype trap so Android switches back to the user's real on-screen keyboard instead of cycling back into Kumi Strip or a voice-typing auxiliary IME, suppresses the strip UI flash while detaching, and adds `USB_DETACHED` / `SCREEN_ON` / `USER_PRESENT` wake-sync guards with monotonic debounce.
+
 ## 1.3.0
 
 ### Audiophile Hardware & DSP Engine

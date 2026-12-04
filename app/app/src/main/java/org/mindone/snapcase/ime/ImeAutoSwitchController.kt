@@ -6,6 +6,8 @@ data class ImeSystemSnapshot(
     val enabledImeIds: List<String>,
     val currentImeId: String?,
     val canWriteSecureSettings: Boolean,
+    val auxiliaryImeIds: Set<String> = emptySet(),
+    val otherHardwareKeyboardAttached: Boolean = false,
 )
 
 data class ImeAutoSwitchState(
@@ -57,16 +59,26 @@ object ImeAutoSwitchController {
         return enabledIds.firstOrNull { canonicalImeId(it) == canonical }
     }
 
+    fun isAuxiliaryIme(id: String?, auxiliaryIds: Set<String>): Boolean {
+        val canonical = canonicalImeId(id) ?: return false
+        return auxiliaryIds.any { canonicalImeId(it) == canonical }
+    }
+
     fun decide(
         attached: Boolean,
         state: ImeAutoSwitchState,
         system: ImeSystemSnapshot,
         forceSync: Boolean = false,
+        liveDetach: Boolean = false,
     ): ImeSwitchDecision {
         if (!state.enabled) return ImeSwitchDecision.NoOp
-        if (!forceSync && attached == state.lastAppliedAttached) return ImeSwitchDecision.NoOp
+        val onKumi = sameIme(system.currentImeId, system.kumiImeId)
+        if (!forceSync && attached == state.lastAppliedAttached && !(liveDetach && !attached && onKumi)) {
+            return ImeSwitchDecision.NoOp
+        }
 
-        val sanitizedSaved = state.savedPreviousImeId?.takeUnless { sameIme(it, system.kumiImeId) }
+        val sanitizedSaved = state.savedPreviousImeId
+            ?.takeUnless { sameIme(it, system.kumiImeId) || isAuxiliaryIme(it, system.auxiliaryImeIds) }
 
         if (attached) {
             val kumiId = resolveEnabledImeId(system.kumiImeId, system.enabledImeIds)
@@ -77,7 +89,7 @@ object ImeAutoSwitchController {
             }
 
             val currentNonKumi = resolveEnabledImeId(system.currentImeId, system.enabledImeIds)
-                ?.takeUnless { sameIme(it, kumiId) }
+                ?.takeUnless { sameIme(it, kumiId) || isAuxiliaryIme(it, system.auxiliaryImeIds) }
             val previousToSave = currentNonKumi ?: sanitizedSaved
 
             return if (system.canWriteSecureSettings) {
@@ -93,7 +105,6 @@ object ImeAutoSwitchController {
             }
         }
 
-        val onKumi = sameIme(system.currentImeId, system.kumiImeId)
         if (!onKumi) {
             return ImeSwitchDecision.UpdateTracking(
                 savedPreviousImeId = null,
@@ -101,7 +112,14 @@ object ImeAutoSwitchController {
             )
         }
 
-        if (state.lastAppliedAttached != true && sanitizedSaved == null) {
+        if (system.otherHardwareKeyboardAttached) {
+            return ImeSwitchDecision.UpdateTracking(
+                savedPreviousImeId = sanitizedSaved,
+                lastAppliedAttached = false,
+            )
+        }
+
+        if (!liveDetach && state.lastAppliedAttached != true && sanitizedSaved == null) {
             return ImeSwitchDecision.UpdateTracking(
                 savedPreviousImeId = null,
                 lastAppliedAttached = false,
@@ -109,8 +127,17 @@ object ImeAutoSwitchController {
         }
 
         val resolvedSaved = resolveEnabledImeId(sanitizedSaved, system.enabledImeIds)
-        val fallbackOther = system.enabledImeIds.firstOrNull { !sameIme(it, system.kumiImeId) }
+        val nonKumiEnabled = system.enabledImeIds.filter { !sameIme(it, system.kumiImeId) }
+        val fallbackOther = nonKumiEnabled.firstOrNull { !isAuxiliaryIme(it, system.auxiliaryImeIds) }
+            ?: nonKumiEnabled.firstOrNull()
         val target = resolvedSaved ?: fallbackOther
+
+        if (system.enabledImeIds.isNotEmpty() && target == null) {
+            return ImeSwitchDecision.UpdateTracking(
+                savedPreviousImeId = null,
+                lastAppliedAttached = false,
+            )
+        }
 
         return when {
             resolvedSaved != null && system.canWriteSecureSettings -> ImeSwitchDecision.RestorePrevious(
@@ -132,5 +159,33 @@ object ImeAutoSwitchController {
                 useImeServiceFallback = true,
             )
         }
+    }
+
+    suspend fun executeRestore(
+        targetImeId: String?,
+        preferPrevious: Boolean,
+        switchById: (String) -> Unit,
+        switchToPrevious: () -> Boolean,
+        switchToNext: () -> Boolean,
+        leftKumi: () -> Boolean,
+        awaitChange: suspend () -> Boolean,
+    ): Boolean {
+        if (leftKumi()) return true
+        val target = targetImeId?.takeIf { it.isNotBlank() }
+        if (!preferPrevious && target != null) {
+            runCatching { switchById(target) }
+            if (awaitChange()) return true
+        }
+        val switchedPrev = runCatching { switchToPrevious() }.getOrDefault(false)
+        if (switchedPrev && (leftKumi() || awaitChange())) return true
+        if (preferPrevious && target != null) {
+            runCatching { switchById(target) }
+            if (awaitChange()) return true
+        }
+        repeat(2) {
+            val switchedNext = runCatching { switchToNext() }.getOrDefault(false)
+            if (switchedNext && (leftKumi() || awaitChange())) return true
+        }
+        return leftKumi()
     }
 }

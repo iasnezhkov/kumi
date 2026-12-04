@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Automatyczne przełączanie z etui</string>
     <string name="ime_auto_switch_desc">Używaj Kumi Strip po podłączeniu etui i przywracaj swoją klawiaturę po odłączeniu.</string>
     <string name="ime_auto_switch_active">Aktywne w obie strony</string>
+    <string name="ime_auto_switch_detach_active">Przywracanie po zdjęciu aktywne</string>
+    <string name="ime_auto_switch_setup_attach">Po podłączeniu (ADB)</string>
     <string name="ime_auto_switch_need_ime">Najpierw włącz Kumi Strip w kroku 1 powyżej.</string>
     <string name="ime_auto_switch_need_accessibility">Włącz ułatwienia dostępu Kumi, aby przełączanie działało też w tle.</string>
     <string name="ime_auto_switch_open_accessibility">Otwórz ułatwienia dostępu</string>

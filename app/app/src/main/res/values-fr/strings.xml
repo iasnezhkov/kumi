@@ -1063,6 +1063,8 @@
     <string name="ime_auto_switch_title">Bascule auto avec l\'étui</string>
     <string name="ime_auto_switch_desc">Utiliser Kumi Strip quand l\'étui est fixé et restaurer votre clavier au retrait.</string>
     <string name="ime_auto_switch_active">Actif dans les deux sens</string>
+    <string name="ime_auto_switch_detach_active">Restauration au retrait active</string>
+    <string name="ime_auto_switch_setup_attach">À la connexion (ADB)</string>
     <string name="ime_auto_switch_need_ime">Activez d\'abord Kumi Strip à l\'étape 1 ci-dessus.</string>
     <string name="ime_auto_switch_need_accessibility">Activez l\'accessibilité Kumi pour basculer au branchement même si l\'application est fermée.</string>
     <string name="ime_auto_switch_open_accessibility">Ouvrir l\'accessibilité</string>
