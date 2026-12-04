@@ -31,13 +31,13 @@ CLI (`kumi`), and a companion Android app (`Kumi`) with a physical-keyboard auto
 Chip support, board support, hardware-independent Rust crates, and the product layer stay separate
 so core logic can be tested on the host and reused on other SpaceTouch SPV5048 hardware.
 
-## Install prebuilt releases (`1.3.0`)
+## Install prebuilt releases (`1.3.1`)
 
 Signed firmware bundles (`kumi-<ver>.kumi`), signed Android APKs (`kumi-app-<ver>.apk`), desktop CLI
 archives, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/iasnezhkov/kumi/releases)
 (see [CHANGELOG.md](CHANGELOG.md) for release notes).
 
-1. Install `kumi-app-1.3.0.apk` on MindOne (stock Android 15 or LineageOS 23/24, no root needed).
+1. Install `kumi-app-1.3.1.apk` on MindOne (stock Android 15 or LineageOS 23/24, no root needed).
 2. Connect the Snap case and follow the guided installer in the **Case** tab. The app backs up the
    full 4 MiB stock flash with double-read verification before writing, and can restore stock
    firmware bit for bit at any time through the immutable boot ROM (`0666:0888`).
@@ -101,7 +101,7 @@ archives, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github
 5. **No vendor binaries or keys.** This repository holds our own source code, hardware notes, and
    checksums. It never includes vendor firmware images, flash dumps, or signing keys.
 
-## Status (`1.3.0`)
+## Status (`1.3.1`)
 
 | Component | Scope | State |
 |---|---|---|
@@ -204,9 +204,9 @@ and builds `.kumi` bundles:
 cargo run --release -p kumi-install --bin kumi-pack -- stage0 \
   firmware/target/riscv32imc-unknown-none-elf/release/kumi-stage0 stage0.bin <public key>
 cargo run --release -p kumi-install --bin kumi-pack -- image \
-  firmware/target/riscv32imc-unknown-none-elf/release/kumi-fw image.bin ~/kumi-dev.key 1.3.0 100300099
+  firmware/target/riscv32imc-unknown-none-elf/release/kumi-fw image.bin ~/kumi-dev.key 1.3.1 100300199
 cargo run --release -p kumi-install --bin kumi-pack -- bundle \
-  stage0.bin image.bin ~/kumi-dev.key 1.3.0 kumi-1.3.0.kumi
+  stage0.bin image.bin ~/kumi-dev.key 1.3.1 kumi-1.3.1.kumi
 cargo run --release -p kumi-install --bin kumi-pack -- inspect image.bin <public key>
 ```
 
@@ -224,7 +224,7 @@ cargo run --release -p kumi-install --bin kumi-pack -- inspect image.bin <public
 | [SDK](docs/SDK.md) | Rust client and flasher crates, transports, errors, events, examples |
 | [Roadmap](docs/ROADMAP.md) | Milestones, hardware feature status, comparison with stock firmware |
 | [Android app](app/README.md) | Companion app architecture, Kumi Strip IME, dictionaries, Gradle build |
-| [Changelog](CHANGELOG.md) | Release history from `1.0.0` to `1.3.0` |
+| [Changelog](CHANGELOG.md) | Release history from `1.0.0` to `1.3.1` |
 | [Contributing](CONTRIBUTING.md) | Issue reports, patch rules, pre-submit checks |
 
 ## Companion repositories
