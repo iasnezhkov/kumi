@@ -170,7 +170,12 @@ pub fn prepare_dacs() -> Result<heapless::Vec<Dac, 2>, AudioFault> {
         return Err(mismatch.into());
     }
     regs::apply(&mut mmio, &pins::DAC_RESET_PULSE);
-    let dacs = dac::answering(&mut Controller::new(Mmio, I2C0_BASE));
+    let mut dacs = dac::answering(&mut Controller::new(Mmio, I2C0_BASE).with_budget(STREAM_I2C_BUDGET_US));
+    if !dacs.contains(&Dac::Primary) {
+        mmio.delay_us(4_000);
+        regs::apply(&mut mmio, &pins::DAC_RESET_PULSE);
+        dacs = dac::answering(&mut Controller::new(Mmio, I2C0_BASE).with_budget(STREAM_I2C_BUDGET_US));
+    }
     if !dacs.contains(&Dac::Primary) {
         regs::apply(&mut mmio, &pins::QUIET);
         regs::apply(&mut mmio, &pins::POWER_OFF);

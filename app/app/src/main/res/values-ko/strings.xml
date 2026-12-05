@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">복사됨</string>
     <string name="settings_appearance_title">화면 테마</string>
     <string name="settings_theme_amoled">AMOLED 블랙 테마</string>
-    <string name="settings_theme_amoled_text">순수 블랙 OLED 배경과 골드 강조 (끄면 시스템 Material 색상 사용)</string>
+    <string name="settings_theme_amoled_text">순수 블랙 OLED 배경 (끄면 시스템 라이트/다크 모드 따름)</string>
+    <string name="settings_case_color">케이스 색상</string>
+    <string name="settings_accent_yellow">옐로우</string>
+    <string name="settings_accent_black">블랙</string>
+    <string name="settings_accent_white">화이트</string>
+    <string name="settings_accent_pink">핑크</string>
+    <string name="settings_accent_blue">블루</string>
+    <string name="settings_accent_dynamic">시스템</string>
     <string name="ime_status_auto_ready">준비됨 — 케이스 연결 시 자동 전환</string>
     <string name="kumi_band_all_pass">올패스</string>
     <string name="kumi_hw_vol_title">하드웨어 볼륨</string>

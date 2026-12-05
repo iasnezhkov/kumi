@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">Kopiert</string>
     <string name="settings_appearance_title">Darstellung</string>
     <string name="settings_theme_amoled">AMOLED-Schwarz-Design</string>
-    <string name="settings_theme_amoled_text">Reinschwarzer OLED-Hintergrund mit Goldakzenten (aus für System-Material-Farben)</string>
+    <string name="settings_theme_amoled_text">Reinschwarzer OLED-Hintergrund (aus für helles oder dunkles Systemdesign)</string>
+    <string name="settings_case_color">Case-Farbe</string>
+    <string name="settings_accent_yellow">Gelb</string>
+    <string name="settings_accent_black">Schwarz</string>
+    <string name="settings_accent_white">Weiß</string>
+    <string name="settings_accent_pink">Rosa</string>
+    <string name="settings_accent_blue">Blau</string>
+    <string name="settings_accent_dynamic">System</string>
     <string name="ime_status_auto_ready">Bereit — wechselt automatisch mit dem Case</string>
     <string name="kumi_band_all_pass">Allpass</string>
     <string name="kumi_hw_vol_title">Hardware-Lautstärke</string>

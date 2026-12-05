@@ -1089,7 +1089,14 @@
     <string name="ime_auto_switch_copied">Copied</string>
     <string name="settings_appearance_title">Appearance</string>
     <string name="settings_theme_amoled">AMOLED Black theme</string>
-    <string name="settings_theme_amoled_text">Pure black OLED background with warm gold accents (turn off for system Material colors)</string>
+    <string name="settings_theme_amoled_text">Pure black OLED background (turn off to follow system light or dark mode)</string>
+    <string name="settings_case_color">Case color</string>
+    <string name="settings_accent_yellow">Yellow</string>
+    <string name="settings_accent_black">Black</string>
+    <string name="settings_accent_white">White</string>
+    <string name="settings_accent_pink">Pink</string>
+    <string name="settings_accent_blue">Blue</string>
+    <string name="settings_accent_dynamic">System</string>
     <string name="ime_status_auto_ready">Ready — switches automatically with case</string>
     <string name="kumi_band_all_pass">All-pass</string>
     <string name="kumi_hw_vol_title">Hardware volume</string>

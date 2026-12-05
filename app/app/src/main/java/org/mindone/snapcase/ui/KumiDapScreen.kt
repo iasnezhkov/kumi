@@ -78,10 +78,9 @@ import org.mindone.snapcase.kumi.KumiSession
 import org.mindone.snapcase.kumi.StreamKind
 import org.mindone.snapcase.media.NowPlayingController
 import org.mindone.snapcase.media.NowPlayingMath
+import org.mindone.snapcase.ui.theme.CaseAccent
 import org.mindone.snapcase.ui.theme.SnapTheme
 
-private val WalkmanGold = Color(0xFFE3C27D)
-private val WalkmanGoldDim = Color(0xFFD8B268)
 private val WalkmanSurface = Color(0xFF07090D)
 private val WalkmanBorder = Color(0xFF181C24)
 
@@ -94,8 +93,9 @@ fun KumiDapScreen(
     onOpenEq: (Int) -> Unit,
     onLineOutToggled: (Boolean) -> Unit,
     onBack: () -> Unit,
+    caseAccent: CaseAccent = CaseAccent.YELLOW,
 ) {
-    SnapTheme(amoledWalkman = true) {
+    SnapTheme(amoledWalkman = true, caseAccent = caseAccent) {
         KumiDapContent(
             kumi = kumi,
             nowPlaying = nowPlaying,
@@ -249,6 +249,9 @@ private fun KumiDapContent(
     )
     val artBitmap = remember(media.art) { media.art?.asImageBitmap() }
     val scrollState = rememberScrollState()
+    val accent = MaterialTheme.colorScheme.primary
+    val accentDim = accent.copy(alpha = 0.88f)
+    val onAccent = MaterialTheme.colorScheme.onPrimary
 
     Column(
         modifier = Modifier
@@ -275,14 +278,14 @@ private fun KumiDapContent(
             if (isHiRes) {
                 Surface(
                     shape = RoundedCornerShape(5.dp),
-                    color = WalkmanGoldDim.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, WalkmanGoldDim.copy(alpha = 0.75f)),
+                    color = accentDim.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, accentDim.copy(alpha = 0.75f)),
                 ) {
                     Text(
                         text = "HR",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = WalkmanGold,
+                        color = accent,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
@@ -299,13 +302,13 @@ private fun KumiDapContent(
                 val jackConnected = audio.jack != Jack.Empty
                 Surface(
                     shape = CircleShape,
-                    color = if (jackConnected) WalkmanGoldDim.copy(alpha = 0.10f) else WalkmanSurface,
-                    border = BorderStroke(1.dp, if (jackConnected) WalkmanGoldDim.copy(alpha = 0.42f) else WalkmanBorder),
+                    color = if (jackConnected) accentDim.copy(alpha = 0.10f) else WalkmanSurface,
+                    border = BorderStroke(1.dp, if (jackConnected) accentDim.copy(alpha = 0.42f) else WalkmanBorder),
                 ) {
                     Text(
                         text = stringResource(jackShortName(audio.jack)),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (jackConnected) WalkmanGold else Color(0xFF8A93A3),
+                        color = if (jackConnected) accent else Color(0xFF8A93A3),
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
@@ -315,7 +318,7 @@ private fun KumiDapContent(
                 Icon(
                     painterResource(R.drawable.ic_graphic_eq),
                     contentDescription = shRta,
-                    tint = if (rtaEnabled) WalkmanGold else Color(0xFF5D6574),
+                    tint = if (rtaEnabled) accent else Color(0xFF5D6574),
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -340,7 +343,7 @@ private fun KumiDapContent(
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF1D1914), Color(0xFF0C131B)),
+                                listOf(MaterialTheme.colorScheme.primaryContainer, Color(0xFF0C131B)),
                             ),
                         )
                         .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
@@ -357,13 +360,13 @@ private fun KumiDapContent(
                         Box(
                             modifier = Modifier
                                 .size(54.dp)
-                                .border(1.5.dp, WalkmanGoldDim.copy(alpha = 0.45f), CircleShape),
+                                .border(1.5.dp, accentDim.copy(alpha = 0.45f), CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_headphones),
                                 contentDescription = null,
-                                tint = WalkmanGold.copy(alpha = 0.85f),
+                                tint = accent.copy(alpha = 0.85f),
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -406,7 +409,7 @@ private fun KumiDapContent(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            border = BorderStroke(1.dp, WalkmanGoldDim.copy(alpha = 0.42f)),
+                            border = BorderStroke(1.dp, accentDim.copy(alpha = 0.42f)),
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .clickable {
@@ -432,7 +435,7 @@ private fun KumiDapContent(
                                 text = stringResource(R.string.kumi_dap_vol_pct, media.volumePercent),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = WalkmanGold,
+                                color = accent,
                             )
                         }
                     }
@@ -470,7 +473,7 @@ private fun KumiDapContent(
                             modifier = Modifier
                                 .size(12.dp)
                                 .clip(CircleShape)
-                                .background(if (scrubEnabled) WalkmanGold else Color(0xFF474E5D)),
+                                .background(if (scrubEnabled) accent else Color(0xFF474E5D)),
                         )
                     },
                     track = { sliderState ->
@@ -489,7 +492,7 @@ private fun KumiDapContent(
                                     .fillMaxWidth(frac)
                                     .height(3.dp)
                                     .clip(CircleShape)
-                                    .background(WalkmanGold),
+                                    .background(accent),
                             )
                         }
                     },
@@ -531,8 +534,8 @@ private fun KumiDapContent(
                     modifier = Modifier.size(54.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = WalkmanGold,
-                        contentColor = Color(0xFF141005),
+                        containerColor = accent,
+                        contentColor = onAccent,
                     ),
                 ) {
                     Icon(
@@ -568,7 +571,7 @@ private fun KumiDapContent(
                     enabled = connected,
                     bg = if (activeEq != null) MaterialTheme.colorScheme.primaryContainer else WalkmanSurface,
                     fg = if (activeEq != null) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFC8D0DE),
-                    borderColor = if (activeEq != null) WalkmanGoldDim.copy(alpha = 0.50f) else WalkmanBorder,
+                    borderColor = if (activeEq != null) accentDim.copy(alpha = 0.50f) else WalkmanBorder,
                     modifier = Modifier.weight(1f),
                     onClick = {
                         if (activeEq != null) {
@@ -599,7 +602,7 @@ private fun KumiDapContent(
                     enabled = connected && dacExtras != null,
                     bg = if (gainHv) MaterialTheme.colorScheme.primaryContainer else WalkmanSurface,
                     fg = if (gainHv) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFC8D0DE),
-                    borderColor = if (gainHv) WalkmanGoldDim.copy(alpha = 0.50f) else WalkmanBorder,
+                    borderColor = if (gainHv) accentDim.copy(alpha = 0.50f) else WalkmanBorder,
                     modifier = Modifier.weight(1f),
                     onClick = cycleGain,
                 )
@@ -612,7 +615,7 @@ private fun KumiDapContent(
                     enabled = connected && dsp != null,
                     bg = if (xfeedOn) MaterialTheme.colorScheme.primaryContainer else WalkmanSurface,
                     fg = if (xfeedOn) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFC8D0DE),
-                    borderColor = if (xfeedOn) WalkmanGoldDim.copy(alpha = 0.50f) else WalkmanBorder,
+                    borderColor = if (xfeedOn) accentDim.copy(alpha = 0.50f) else WalkmanBorder,
                     modifier = Modifier.weight(1f),
                     onClick = cycleCrossfeed,
                 )
@@ -705,13 +708,15 @@ private fun DapRtaCard(liveSpectrum: StateFlow<AudioSpectrum?>) {
                     )
                 }
             }
+            val accent = MaterialTheme.colorScheme.primary
+            val accentDim = accent.copy(alpha = 0.88f)
             Canvas(Modifier.fillMaxSize().padding(top = 12.dp)) {
                 val rev = spectrumVisual.tick.longValue
                 if (rev >= 0L) {
                     drawRtaSpectrum(
                         visual = spectrumVisual,
-                        barColor = WalkmanGoldDim,
-                        capColor = WalkmanGold,
+                        barColor = accentDim,
+                        capColor = accent,
                     )
                 }
             }

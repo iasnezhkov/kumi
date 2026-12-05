@@ -274,17 +274,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) {
             if (!usbAttached || maxVol <= 0) return
             val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (!store.contains(KEY_PRE_LINE_OUT_VOL) && cur < maxVol) {
-                store.edit().putInt(KEY_PRE_LINE_OUT_VOL, cur).apply()
+            LineOutVolumePolicy.snapshotOnEnable(cur, maxVol)?.let { snap ->
+                store.edit()
+                    .putInt(KEY_PRE_LINE_OUT_VOL, snap.volume)
+                    .putInt(KEY_PRE_LINE_OUT_MAX, snap.max)
+                    .apply()
             }
             runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, AudioManager.FLAG_SHOW_UI) }
         } else {
-            if (!store.contains(KEY_PRE_LINE_OUT_VOL)) return
+            val hasSaved = store.contains(KEY_PRE_LINE_OUT_VOL)
             val saved = store.getInt(KEY_PRE_LINE_OUT_VOL, -1)
-            store.edit().remove(KEY_PRE_LINE_OUT_VOL).apply()
-            if (usbAttached && saved in 0..maxVol) {
-                runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, saved, AudioManager.FLAG_SHOW_UI) }
+            val savedMax = store.getInt(KEY_PRE_LINE_OUT_MAX, -1)
+            if (hasSaved || store.contains(KEY_PRE_LINE_OUT_MAX)) {
+                store.edit()
+                    .remove(KEY_PRE_LINE_OUT_VOL)
+                    .remove(KEY_PRE_LINE_OUT_MAX)
+                    .apply()
             }
+            if (!hasSaved || !usbAttached || maxVol <= 0) return
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val target = LineOutVolumePolicy.restoreTarget(saved, savedMax, cur, maxVol) ?: return
+            runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI) }
         }
     }
 
@@ -327,5 +337,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         private const val LINE_OUT_PREFS = "kumi_line_out_vol"
         private const val KEY_PRE_LINE_OUT_VOL = "pre_music_vol"
+        private const val KEY_PRE_LINE_OUT_MAX = "pre_music_max"
     }
 }

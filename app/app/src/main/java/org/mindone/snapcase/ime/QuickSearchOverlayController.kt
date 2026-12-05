@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.mindone.snapcase.data.SettingsRepository
+import org.mindone.snapcase.ui.theme.CaseAccent
 import org.mindone.snapcase.ui.theme.SnapTheme
 
 class QuickSearchOverlayController(
@@ -38,7 +39,14 @@ class QuickSearchOverlayController(
     private var allApps by mutableStateOf(QuickSearchBridge.cachedApps)
     private var recentPackages by mutableStateOf(QuickSearchBridge.recentPackages())
     private var selectedIndex by mutableIntStateOf(0)
+    private var amoledWalkman by mutableStateOf(QuickSearchBridge.cachedAmoledWalkman)
+    private var caseAccent by mutableStateOf(QuickSearchBridge.cachedCaseAccent)
     private val consumedUpKeys = HashSet<Int>()
+
+    fun updateTheme(amoled: Boolean, accent: CaseAccent) {
+        amoledWalkman = amoled
+        caseAccent = accent
+    }
 
     val isShowing: Boolean get() = overlayView != null
 
@@ -69,7 +77,7 @@ class QuickSearchOverlayController(
             setViewTreeSavedStateRegistryOwner(owner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                SnapTheme {
+                SnapTheme(amoledWalkman = amoledWalkman, caseAccent = caseAccent) {
                     QuickSearchCard(
                         query = queryValue,
                         allApps = allApps,

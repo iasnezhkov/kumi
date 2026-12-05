@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">Скопійовано</string>
     <string name="settings_appearance_title">Оформлення</string>
     <string name="settings_theme_amoled">Тема AMOLED Black</string>
-    <string name="settings_theme_amoled_text">Чисто чорний OLED-фон із золотими акцентами (вимк — системні кольори Material)</string>
+    <string name="settings_theme_amoled_text">Чисто чорний OLED-фон (вимк — світла або темна тема системи)</string>
+    <string name="settings_case_color">Колір кейса</string>
+    <string name="settings_accent_yellow">Жовтий</string>
+    <string name="settings_accent_black">Чорний</string>
+    <string name="settings_accent_white">Білий</string>
+    <string name="settings_accent_pink">Рожевий</string>
+    <string name="settings_accent_blue">Блакитний</string>
+    <string name="settings_accent_dynamic">Система</string>
     <string name="ime_status_auto_ready">Готово — вмикається саме при підключенні кейса</string>
     <string name="kumi_band_all_pass">Фазовий</string>
     <string name="kumi_hw_vol_title">Апаратна гучність</string>

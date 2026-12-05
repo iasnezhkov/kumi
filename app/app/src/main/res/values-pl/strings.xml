@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">Skopiowano</string>
     <string name="settings_appearance_title">Wygląd</string>
     <string name="settings_theme_amoled">Motyw AMOLED Black</string>
-    <string name="settings_theme_amoled_text">Czysto czarne tło OLED ze złotymi akcentami (wyłącz, aby użyć kolorów systemowych Material)</string>
+    <string name="settings_theme_amoled_text">Czysto czarne tło OLED (wyłącz, aby używać jasnego lub ciemnego motywu systemu)</string>
+    <string name="settings_case_color">Kolor etui</string>
+    <string name="settings_accent_yellow">Żółty</string>
+    <string name="settings_accent_black">Czarny</string>
+    <string name="settings_accent_white">Biały</string>
+    <string name="settings_accent_pink">Różowy</string>
+    <string name="settings_accent_blue">Niebieski</string>
+    <string name="settings_accent_dynamic">System</string>
     <string name="ime_status_auto_ready">Gotowe — przełącza się automatycznie z etui</string>
     <string name="kumi_band_all_pass">Wszechprzepustowy</string>
     <string name="kumi_hw_vol_title">Głośność sprzętowa</string>

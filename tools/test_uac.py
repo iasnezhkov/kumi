@@ -138,6 +138,26 @@ class UsbAudioTests(unittest.TestCase):
         self.assertEqual(self.feedback(), b'')
         self.request('device_info')
 
+    def test_usb_suspend_flushes_iso_endpoints_and_resumes_cleanly_with_ep0(self):
+        self.set(CLOCK, FREQUENCY, struct.pack('<I', 48_000))
+        self.select(1)
+        self.host.iso_out(OUT, bytes(4 * 48))
+        self.host.suspend(True)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x44)
+        self.assertFalse(self.emu.usb.endpoints[OUT].rx_csr & (musb.RX_PKTRDY | musb.RX_OVERRUN))
+        self.host.suspend(False)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x24)
+        self.assertEqual(self.get(CLOCK, FREQUENCY, 4), struct.pack('<I', 48_000))
+        nominal = struct.pack('<I', (48_000 << 16) // 8_000)
+        self.assertEqual(self.feedback(), nominal)
+        self.host.iso_out(OUT, bytes(4 * 48))
+        self.host.pump(2)
+        self.assertFalse(self.emu.usb.endpoints[OUT].rx_csr & (musb.RX_PKTRDY | musb.RX_OVERRUN))
+        self.select(0)
+        self.request('device_info')
+
 
 if __name__ == '__main__':
     unittest.main()

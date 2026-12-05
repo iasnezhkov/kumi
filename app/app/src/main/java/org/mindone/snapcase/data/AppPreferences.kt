@@ -21,6 +21,7 @@ import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.EqSetting
 import org.mindone.snapcase.remap.RemapTable
 import org.mindone.snapcase.stock.SoundStore
+import org.mindone.snapcase.ui.theme.CaseAccent
 
 class AppPreferences(private val repository: SettingsRepository, private val scope: CoroutineScope) : SoundStore {
     val rawSettings: Flow<AppSettings> = repository.settings
@@ -113,6 +114,7 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun setDapAutoOpenOnJack(value: Boolean) = edit { setDapAutoOpenOnJack(value) }
     fun setChargerResumePlayback(value: Boolean) = edit { setChargerResumePlayback(value) }
     fun setAmoledWalkmanTheme(value: Boolean) = edit { setAmoledWalkmanTheme(value) }
+    fun setCaseAccent(value: CaseAccent) = edit { setCaseAccent(value) }
     fun addBackspaceBackExcluded(packageName: String) = edit {
         val clean = packageName.trim()
         if (clean.isNotEmpty()) updateBackspaceBackExcluded { it + clean }

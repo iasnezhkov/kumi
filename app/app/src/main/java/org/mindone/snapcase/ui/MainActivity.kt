@@ -99,7 +99,10 @@ class MainActivity : ComponentActivity() {
         consumeRouteIntent(intent)
         setContent {
             val themeSettings by appViewModel.prefs.settings.collectAsStateWithLifecycle()
-            SnapTheme(amoledWalkman = themeSettings.amoledWalkmanTheme) {
+            SnapTheme(
+                amoledWalkman = themeSettings.amoledWalkmanTheme,
+                caseAccent = themeSettings.caseAccent,
+            ) {
                 SnapApp(
                     appViewModel,
                     keyBus,

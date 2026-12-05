@@ -4,6 +4,7 @@ package org.mindone.snapcase.ime
 import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
 import java.util.concurrent.ConcurrentHashMap
+import org.mindone.snapcase.ui.theme.CaseAccent
 
 data class QuickSearchPending(
     val text: String = "",
@@ -95,6 +96,12 @@ object QuickSearchBridge {
 
     @Volatile
     var cachedApps: List<LaunchableApp> = emptyList()
+
+    @Volatile
+    var cachedAmoledWalkman: Boolean = true
+
+    @Volatile
+    var cachedCaseAccent: CaseAccent = CaseAccent.YELLOW
 
     fun beginLaunch(initialChar: Char?) {
         handoff.beginLaunch(initialChar, SystemClock.uptimeMillis())

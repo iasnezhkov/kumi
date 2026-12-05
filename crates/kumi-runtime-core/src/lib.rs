@@ -42,6 +42,18 @@ pub const fn want_awake(inputs: AwakeInputs) -> bool {
     inputs.hold_awake || inputs.waking || (inputs.usb_active && (inputs.raw_access || inputs.stay_awake || recently_active))
 }
 
+pub const fn volume_retry_delay_us(attempt: u8) -> u64 {
+    if attempt <= 1 {
+        0
+    } else if attempt <= 5 {
+        25_000
+    } else if attempt <= 8 {
+        100_000
+    } else {
+        250_000
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
     since: Option<u32>,
@@ -488,7 +500,7 @@ impl<F: NorFlash + WriteGuard> Storage<F> {
 
 #[cfg(test)]
 mod awake_tests {
-    use super::{AwakeInputs, IDLE_SLEEP_MS, want_awake};
+    use super::{AwakeInputs, IDLE_SLEEP_MS, volume_retry_delay_us, want_awake};
 
     fn idle_usb_active(now_ms: u32, last_activity_ms: u32) -> AwakeInputs {
         AwakeInputs {
@@ -544,5 +556,16 @@ mod awake_tests {
             modify(&mut s);
             assert!(want_awake(s));
         }
+    }
+
+    #[test]
+    fn volume_retry_backoff_is_immediate_then_bounded() {
+        assert_eq!(volume_retry_delay_us(1), 0);
+        assert_eq!(volume_retry_delay_us(2), 25_000);
+        assert_eq!(volume_retry_delay_us(5), 25_000);
+        assert_eq!(volume_retry_delay_us(6), 100_000);
+        assert_eq!(volume_retry_delay_us(8), 100_000);
+        assert_eq!(volume_retry_delay_us(9), 250_000);
+        assert_eq!(volume_retry_delay_us(u8::MAX), 250_000);
     }
 }

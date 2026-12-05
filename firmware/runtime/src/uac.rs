@@ -39,7 +39,8 @@ const HIGH_SPEED_DATA_INTERVAL: u8 = 2;
 const PACKET_BUFFER: usize = 776;
 const MAX_PACKET_FRAMES: usize = PACKET_BUFFER / 4;
 const PACKETS_PER_POLL: usize = 4;
-const HOST_PAUSE_US: u32 = 8_000;
+const VOLUME_I2C_BUDGET_US: u32 = 4_000;
+const VOLUME_RECOVERY_I2C_BUDGET_US: u32 = 15_000;
 const PUBLISH_INTERVAL_MS: u32 = 4;
 const METER_INTERVAL_MS: u32 = 30;
 const SPECTRUM_INTERVAL_MS: u32 = 25;
@@ -478,6 +479,8 @@ impl embassy_usb::Handler for Requests<'_> {
         let mut function = self.0.uac.borrow_mut();
         if let Ok(Some(Change::Alternate(alternate))) = function.control.set_alternate(iface.0, alternate_setting) {
             function.alternate = Some(alternate);
+            drop(function);
+            self.0.touch_activity();
             for address in [OUT_ENDPOINT, FEEDBACK_ENDPOINT] {
                 self.1.set_enabled(EndpointAddress::from(address), alternate != 0);
             }
@@ -494,6 +497,8 @@ impl embassy_usb::Handler for Requests<'_> {
             Err(RequestError::Stall) => return Some(OutResponse::Rejected),
             Err(RequestError::NotAudio) => return None,
         }
+        drop(function);
+        self.0.touch_activity();
         Some(OutResponse::Accepted)
     }
 
@@ -553,9 +558,25 @@ fn resolve_output_profile(host: PcmProfile, transport: Transport, mode: Oversamp
 
 enum Phase {
     Idle,
-    Starting { profile: PcmProfile, output_profile: PcmProfile, transport: Transport },
-    Priming { profile: PcmProfile, output_profile: PcmProfile, transport: Transport },
-    Running { dma: I2sDma, profile: PcmProfile, output_profile: PcmProfile, transport: Transport, waiting: bool },
+    Starting {
+        profile: PcmProfile,
+        output_profile: PcmProfile,
+        transport: Transport,
+    },
+    Priming {
+        profile: PcmProfile,
+        output_profile: PcmProfile,
+        transport: Transport,
+    },
+    Running {
+        dma: I2sDma,
+        profile: PcmProfile,
+        output_profile: PcmProfile,
+        transport: Transport,
+        waiting: bool,
+        min_pause_us: u32,
+        max_pause_us: u32,
+    },
     Failed,
 }
 
@@ -583,9 +604,12 @@ pub struct Stream<'d> {
     frame_buf: [i32; MAX_PACKET_FRAMES * 2],
     dacs: Vec<Dac, 2>,
     volume: Option<Runner>,
+    pending_volume: Option<Volume>,
     applied_volume: Option<Volume>,
     volume_dirty: bool,
     volume_retries: u8,
+    volume_retry_after_us: u64,
+    i2c_slow_fallback: bool,
     alternate: u8,
     suspended_alternate: Option<u8>,
     ota_suspended: Option<u8>,
@@ -629,9 +653,12 @@ impl<'d> Stream<'d> {
             frame_buf: [0; MAX_PACKET_FRAMES * 2],
             dacs: Vec::new(),
             volume: None,
+            pending_volume: None,
             applied_volume: None,
             volume_dirty: false,
             volume_retries: 0,
+            volume_retry_after_us: 0,
+            i2c_slow_fallback: false,
             alternate: 0,
             suspended_alternate: None,
             ota_suspended: None,
@@ -730,6 +757,7 @@ impl<'d> Stream<'d> {
             {
                 self.volume_dirty = true;
                 self.volume_retries = 0;
+                self.volume_retry_after_us = 0;
             }
             if previous.filter != output.filter && self.active() && !dsd {
                 hardware_changed = true;
@@ -739,6 +767,7 @@ impl<'d> Stream<'d> {
             if previous.line_out != extras.line_out {
                 self.volume_dirty = true;
                 self.volume_retries = 0;
+                self.volume_retry_after_us = 0;
             }
             if self.active()
                 && !dsd
@@ -758,6 +787,7 @@ impl<'d> Stream<'d> {
         {
             self.volume_dirty = true;
             self.volume_retries = 0;
+            self.volume_retry_after_us = 0;
         }
         if let Some(prev_engine) = self.last_sound_engine
             && prev_engine.oversampling != sound_engine.oversampling
@@ -867,10 +897,11 @@ impl<'d> Stream<'d> {
         if volume {
             self.volume_dirty = true;
             self.volume_retries = 0;
+            self.volume_retry_after_us = 0;
         }
         let now_cycles = board::cycles();
         self.receive(now_cycles);
-        self.advance(shared, now_cycles);
+        self.advance(shared, board::cycles());
         self.send_feedback(shared);
         let ms = shared.milliseconds.get();
         if ms.wrapping_sub(self.publish_ms) >= PUBLISH_INTERVAL_MS || !matches!(self.phase, Phase::Running { .. }) {
@@ -902,6 +933,8 @@ impl<'d> Stream<'d> {
         let alt = self.alternate;
         if alt != 0 || self.active() {
             self.stop(shared);
+            self.out.reset();
+            self.feedback.reset();
             if alt != 0 {
                 self.suspended_alternate = Some(alt);
             }
@@ -911,9 +944,13 @@ impl<'d> Stream<'d> {
     #[unsafe(link_section = ".text.cold")]
     #[inline(never)]
     pub fn resume(&mut self, shared: &Shared) {
-        if self.alternate == 0
-            && let Some(alt) = self.suspended_alternate.take()
+        let pending_alt = shared.uac.borrow().alternate;
+        if let Some(alt) = self.suspended_alternate.take()
+            && self.alternate == 0
+            && pending_alt.is_none()
         {
+            self.out.reset();
+            self.feedback.reset();
             self.select(shared, alt);
         }
     }
@@ -1055,7 +1092,12 @@ impl<'d> Stream<'d> {
         self.pending_transport = None;
         self.failure = None;
         self.volume = None;
+        self.pending_volume = None;
         self.applied_volume = None;
+        self.volume_dirty = false;
+        self.volume_retries = 0;
+        self.volume_retry_after_us = 0;
+        self.i2c_slow_fallback = false;
         self.last_eq_key = None;
         self.last_eq_applied = None;
         self.last_base_key = None;
@@ -1256,13 +1298,17 @@ impl<'d> Stream<'d> {
         }
         let now_cycles = board::cycles();
         self.last_packet_cycles = now_cycles;
-        regs::apply_one(&mut mmio, regs::MmioOp::Write { address: I2C0_BASE, value: CONFIG_400KHZ });
         regs::apply_one(&mut mmio, pins::output(true));
+        self.pending_volume = None;
+        self.applied_volume = None;
         self.volume_dirty = true;
         self.volume_retries = 0;
+        self.volume_retry_after_us = 0;
+        self.i2c_slow_fallback = false;
+        let (min_pause_us, max_pause_us) = flow::host_pause_window_us(output_profile.hz(), self.flow.prefill());
         let elapsed = board::monotonic_us().saturating_sub(self.requested_us);
         self.started_us = Some(u32::try_from(elapsed).unwrap_or(u32::MAX));
-        self.phase = Phase::Running { dma, profile, output_profile, transport, waiting: false };
+        self.phase = Phase::Running { dma, profile, output_profile, transport, waiting: false, min_pause_us, max_pause_us };
         self.receive(now_cycles);
     }
 
@@ -1302,14 +1348,7 @@ impl<'d> Stream<'d> {
                 let (profile, output_profile, transport) = (*profile, *output_profile, *transport);
                 self.advance_starting(profile, output_profile, transport);
             }
-            Phase::Running { dma, waiting, .. } => {
-                let pause_cycles = HOST_PAUSE_US.saturating_mul(board::cpu_mhz());
-                if !*waiting && now_cycles.wrapping_sub(self.last_packet_cycles) > pause_cycles {
-                    *waiting = true;
-                    self.flow.reset(&mut RingStore);
-                    self.oversampler.reset();
-                    self.pauses = self.pauses.wrapping_add(1);
-                }
+            Phase::Running { dma, waiting, min_pause_us, max_pause_us, .. } => {
                 if !*waiting {
                     let cursor = dma.cursor(&mut Mmio);
                     audio::record_cursor(dma, cursor);
@@ -1320,6 +1359,22 @@ impl<'d> Stream<'d> {
                         self.flow.reset(&mut RingStore);
                         self.oversampler.reset();
                     }
+                }
+                if !*waiting
+                    && flow::host_pause_due(
+                        now_cycles,
+                        self.last_packet_cycles,
+                        board::cpu_mhz(),
+                        *min_pause_us,
+                        *max_pause_us,
+                        self.flow.prefill(),
+                        self.flow.queued(),
+                    )
+                {
+                    *waiting = true;
+                    self.flow.reset(&mut RingStore);
+                    self.oversampler.reset();
+                    self.pauses = self.pauses.wrapping_add(1);
                 }
                 if self.volume.is_some() || self.volume_dirty {
                     let now = board::monotonic_us();
@@ -1334,6 +1389,9 @@ impl<'d> Stream<'d> {
     #[inline(never)]
     fn step_volume(&mut self, shared: &Shared, now: u64) {
         if self.volume.is_none() && self.volume_dirty {
+            if now < self.volume_retry_after_us {
+                return;
+            }
             self.volume_dirty = false;
             let (centi_db, muted) = {
                 let function = shared.uac.borrow();
@@ -1379,28 +1437,46 @@ impl<'d> Stream<'d> {
             if self.applied_volume == Some(volume) {
                 return;
             }
-            self.applied_volume = Some(volume);
-            let program = if dsd { dac::dsd_volume_fast(volume) } else { dac::volume_fast(volume) };
+            self.pending_volume = Some(volume);
+            let verify = self.volume_retries > 0;
+            let program = match (dsd, verify) {
+                (true, true) => dac::dsd_volume(volume),
+                (true, false) => dac::dsd_volume_fast(volume),
+                (false, true) => dac::volume(volume),
+                (false, false) => dac::volume_fast(volume),
+            };
             self.volume = Some(Runner::new(dac::only(&program, &self.dacs)));
         }
         let Some(mut runner) = self.volume.take() else { return };
+        let budget = if self.applied_volume.is_none() || self.volume_retries > 0 {
+            VOLUME_RECOVERY_I2C_BUDGET_US
+        } else {
+            VOLUME_I2C_BUDGET_US
+        };
         self.receive(board::cycles());
-        let outcome = runner.poll(&mut Controller::new(Mmio, I2C0_BASE), now);
+        let outcome = runner.poll(&mut Controller::new(Mmio, I2C0_BASE).with_budget(budget), now);
         self.receive(board::cycles());
         match outcome {
             Ok(Progress::Pending { .. }) => self.volume = Some(runner),
             Ok(Progress::Done) => {
+                let was_initial = self.applied_volume.is_none();
+                self.applied_volume = self.pending_volume.take();
                 self.volume_retries = 0;
+                self.volume_retry_after_us = 0;
+                if was_initial && !self.i2c_slow_fallback {
+                    regs::apply_one(&mut Mmio, regs::MmioOp::Write { address: I2C0_BASE, value: CONFIG_400KHZ });
+                }
             }
             Err(_) => {
                 self.dac_faults = self.dac_faults.wrapping_add(1);
+                self.pending_volume = None;
                 self.applied_volume = None;
                 regs::apply(&mut Mmio, &i2c::SETUP);
-                regs::apply_one(&mut Mmio, regs::MmioOp::Write { address: I2C0_BASE, value: CONFIG_400KHZ });
-                if self.volume_retries < 3 {
-                    self.volume_retries += 1;
-                    self.volume_dirty = true;
-                }
+                self.i2c_slow_fallback = true;
+                self.volume_retries = self.volume_retries.saturating_add(1);
+                let delay_us = kumi_runtime_core::volume_retry_delay_us(self.volume_retries);
+                self.volume_retry_after_us = now.saturating_add(delay_us);
+                self.volume_dirty = true;
             }
         }
     }

@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">コピーしました</string>
     <string name="settings_appearance_title">外観</string>
     <string name="settings_theme_amoled">AMOLED ブラックテーマ</string>
-    <string name="settings_theme_amoled_text">純黒のOLED背景とゴールドのアクセント（オフでシステムのMaterialカラーを使用）</string>
+    <string name="settings_theme_amoled_text">純黒のOLED背景（オフでシステムのライト／ダーク設定に連動）</string>
+    <string name="settings_case_color">ケースカラー</string>
+    <string name="settings_accent_yellow">イエロー</string>
+    <string name="settings_accent_black">ブラック</string>
+    <string name="settings_accent_white">ホワイト</string>
+    <string name="settings_accent_pink">ピンク</string>
+    <string name="settings_accent_blue">ブルー</string>
+    <string name="settings_accent_dynamic">システム</string>
     <string name="ime_status_auto_ready">準備完了 — ケース装着時に自動切替</string>
     <string name="kumi_band_all_pass">オールパス</string>
     <string name="kumi_hw_vol_title">ハードウェア音量</string>

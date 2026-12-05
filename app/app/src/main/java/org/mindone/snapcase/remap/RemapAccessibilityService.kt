@@ -144,6 +144,9 @@ class RemapAccessibilityService : AccessibilityService() {
                 mediaDoubleTap = it.mediaDoubleTap
                 backspaceExcluded = it.backspaceBackExcluded
                 QuickSearchBridge.seedRecent(it.quickSearchRecent)
+                QuickSearchBridge.cachedAmoledWalkman = it.amoledWalkmanTheme
+                QuickSearchBridge.cachedCaseAccent = it.caseAccent
+                overlayController?.updateTheme(it.amoledWalkmanTheme, it.caseAccent)
             }
         }
     }

@@ -47,6 +47,7 @@ import org.mindone.snapcase.ime.ui.SnapStripRoot
 import org.mindone.snapcase.kumi.KumiLiveSnapshot
 import org.mindone.snapcase.kumi.SnapLiveMirror
 import org.mindone.snapcase.system.DeviceState
+import org.mindone.snapcase.ui.theme.CaseAccent
 import org.mindone.snapcase.ui.theme.SnapTheme
 
 class SnapStripImeService : InputMethodService() {
@@ -63,6 +64,7 @@ class SnapStripImeService : InputMethodService() {
     private val uiState = MutableStateFlow(ImeUiState())
     private val showQuickExtras = MutableStateFlow(true)
     private val amoledWalkman = MutableStateFlow(true)
+    private val caseAccent = MutableStateFlow(CaseAccent.YELLOW)
     @Volatile private var stripEnabled = true
     @Volatile private var alwaysShowStrip = true
     @Volatile private var showOnTypingOnly = true
@@ -300,7 +302,8 @@ class SnapStripImeService : InputMethodService() {
                 val state by uiState.collectAsState()
                 val extras by showQuickExtras.collectAsState()
                 val walkman by amoledWalkman.collectAsState()
-                SnapTheme(amoledWalkman = walkman) {
+                val accent by caseAccent.collectAsState()
+                SnapTheme(amoledWalkman = walkman, caseAccent = accent) {
                     SnapStripRoot(
                         state = state,
                         emojiCatalog = emojiCatalog,
@@ -830,6 +833,7 @@ class SnapStripImeService : InputMethodService() {
         hapticDurationMs = s.imeHapticDurationMs
         showQuickExtras.value = s.imeShowQuickExtras
         amoledWalkman.value = s.amoledWalkmanTheme
+        caseAccent.value = s.caseAccent
         styleImeWindow()
         val enabledLangs = s.imeEnabledLangs.map(StripLang::fromCode).distinct().ifEmpty { listOf(StripLang.EN, StripLang.RU) }
         serviceScope.launch(Dispatchers.IO) {

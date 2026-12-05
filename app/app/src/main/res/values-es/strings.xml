@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">Copiado</string>
     <string name="settings_appearance_title">Apariencia</string>
     <string name="settings_theme_amoled">Tema AMOLED negro</string>
-    <string name="settings_theme_amoled_text">Fondo OLED negro puro con acentos dorados (desactivar para colores Material del sistema)</string>
+    <string name="settings_theme_amoled_text">Fondo OLED negro puro (desactivar para seguir el modo claro u oscuro del sistema)</string>
+    <string name="settings_case_color">Color de funda</string>
+    <string name="settings_accent_yellow">Amarillo</string>
+    <string name="settings_accent_black">Negro</string>
+    <string name="settings_accent_white">Blanco</string>
+    <string name="settings_accent_pink">Rosa</string>
+    <string name="settings_accent_blue">Azul</string>
+    <string name="settings_accent_dynamic">Sistema</string>
     <string name="ime_status_auto_ready">Listo — cambia automáticamente con la funda</string>
     <string name="kumi_band_all_pass">Paso todo</string>
     <string name="kumi_hw_vol_title">Volumen de hardware</string>

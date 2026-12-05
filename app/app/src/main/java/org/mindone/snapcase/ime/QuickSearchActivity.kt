@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.mindone.snapcase.R
 import org.mindone.snapcase.data.SettingsRepository
+import org.mindone.snapcase.ui.theme.CaseAccent
 import org.mindone.snapcase.ui.theme.SnapTheme
 
 class QuickSearchActivity : ComponentActivity() {
@@ -94,6 +95,8 @@ class QuickSearchActivity : ComponentActivity() {
     private var recentPackages by mutableStateOf(QuickSearchBridge.recentPackages())
     private var selectedIndex by mutableIntStateOf(0)
     private var pendingAutoLaunch by mutableStateOf(false)
+    private var amoledWalkman by mutableStateOf(QuickSearchBridge.cachedAmoledWalkman)
+    private var caseAccent by mutableStateOf(QuickSearchBridge.cachedCaseAccent)
     private val consumedUpKeys = HashSet<Int>()
 
     private fun currentMatches(): List<LaunchableApp> =
@@ -106,12 +109,20 @@ class QuickSearchActivity : ComponentActivity() {
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         applyPendingOrIntent(intent, replace = true)
         lifecycleScope.launch(Dispatchers.IO) {
-            val saved = runCatching { SettingsRepository.from(applicationContext).settings.first().quickSearchRecent }.getOrDefault(emptyList())
-            QuickSearchBridge.seedRecent(saved)
-            withContext(Dispatchers.Main) { recentPackages = QuickSearchBridge.recentPackages() }
+            val saved = runCatching { SettingsRepository.from(applicationContext).settings.first() }.getOrNull()
+            if (saved != null) {
+                QuickSearchBridge.seedRecent(saved.quickSearchRecent)
+                QuickSearchBridge.cachedAmoledWalkman = saved.amoledWalkmanTheme
+                QuickSearchBridge.cachedCaseAccent = saved.caseAccent
+                withContext(Dispatchers.Main) {
+                    recentPackages = QuickSearchBridge.recentPackages()
+                    amoledWalkman = saved.amoledWalkmanTheme
+                    caseAccent = saved.caseAccent
+                }
+            }
         }
         setContent {
-            SnapTheme {
+            SnapTheme(amoledWalkman = amoledWalkman, caseAccent = caseAccent) {
                 QuickSearchCard(
                     query = queryValue,
                     allApps = allApps,

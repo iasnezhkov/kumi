@@ -1073,7 +1073,14 @@
     <string name="ime_auto_switch_copied">已複製</string>
     <string name="settings_appearance_title">外觀</string>
     <string name="settings_theme_amoled">AMOLED 純黑主題</string>
-    <string name="settings_theme_amoled_text">純黑 OLED 背景與暖金點綴（關閉則使用系統 Material 配色）</string>
+    <string name="settings_theme_amoled_text">純黑 OLED 背景（關閉則跟隨系統淺色或深色模式）</string>
+    <string name="settings_case_color">鍵盤殼配色</string>
+    <string name="settings_accent_yellow">檸檬黃</string>
+    <string name="settings_accent_black">碳黑</string>
+    <string name="settings_accent_white">珍珠白</string>
+    <string name="settings_accent_pink">星雲粉</string>
+    <string name="settings_accent_blue">雲朵藍</string>
+    <string name="settings_accent_dynamic">跟隨系統</string>
     <string name="ime_status_auto_ready">已就緒 — 連接保護殼時自動切換</string>
     <string name="kumi_band_all_pass">全通相位</string>
     <string name="kumi_hw_vol_title">硬體音量</string>

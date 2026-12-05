@@ -652,6 +652,48 @@ pub fn measured_feedback(frames: u64, intervals: u32) -> Option<u32> {
     u32::try_from((frames << 16) / u64::from(intervals)).ok()
 }
 
+pub const fn host_pause_window_us(output_rate_hz: u32, prefill_frames: usize) -> (u32, u32) {
+    if output_rate_hz == 0 {
+        return (8_000, 8_000);
+    }
+    let prefill_us = ((prefill_frames as u64) * 1_000_000 / output_rate_hz as u64) as u32;
+    let half = prefill_us / 2;
+    let min_us = if half > 1_500 { half } else { 1_500 };
+    let fallback = prefill_us.saturating_add(4_000);
+    let max_us = if fallback > 8_000 { fallback } else { 8_000 };
+    (min_us, max_us)
+}
+
+#[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
+pub const fn host_pause_due(
+    now_cycles: u32,
+    last_packet_cycles: u32,
+    cpu_mhz: u32,
+    min_pause_us: u32,
+    max_pause_us: u32,
+    prefill_frames: usize,
+    queued_frames: usize,
+) -> bool {
+    let elapsed = now_cycles.wrapping_sub(last_packet_cycles);
+    if elapsed >= 0x8000_0000 || cpu_mhz == 0 {
+        return false;
+    }
+    let low_water = prefill_frames / 8;
+    let low_water = if low_water < 32 {
+        32
+    } else if low_water > 256 {
+        256
+    } else {
+        low_water
+    };
+    let max_cycles = max_pause_us.saturating_mul(cpu_mhz);
+    if elapsed > max_cycles {
+        return true;
+    }
+    let min_cycles = min_pause_us.saturating_mul(cpu_mhz);
+    elapsed > min_cycles && queued_frames <= low_water
+}
+
 #[cfg_attr(target_arch = "riscv32", unsafe(link_section = ".text.hot"))]
 pub const fn encode_feedback(value_q16: u32, speed: UsbSpeed) -> ([u8; 4], usize) {
     match speed {
@@ -954,5 +996,24 @@ mod tests {
         assert_eq!(flow.push_dop_packet(s.as_mut_slice(), SampleFormat::S32, &valid, &mut marker), Ok(2));
         assert_eq!((s[2][0] as u32) >> 24, u32::from(DOP_MARKER_A));
         assert_eq!((s[3][0] as u32) >> 24, u32::from(DOP_MARKER_B));
+    }
+
+    #[test]
+    fn host_pause_window_scales_with_rate_and_absorbs_unlock_jitter() {
+        let (min_48, max_48) = host_pause_window_us(48_000, 1_024);
+        assert_eq!((min_48, max_48), (10_666, 25_333));
+        let (min_44, max_44) = host_pause_window_us(44_100, 1_024);
+        assert_eq!((min_44, max_44), (11_609, 27_219));
+        let (min_384, max_384) = host_pause_window_us(384_000, 1_024);
+        assert_eq!((min_384, max_384), (1_500, 8_000));
+        assert!(!host_pause_due(1_000, 50_000, 90, min_48, max_48, 1_024, 0));
+        let jitter_15ms = 15_000 * 90;
+        assert!(!host_pause_due(jitter_15ms, 0, 90, min_48, max_48, 1_024, 304));
+        assert!(host_pause_due(jitter_15ms, 0, 90, min_48, max_48, 1_024, 128));
+        assert!(!host_pause_due(5_000 * 90, 0, 90, min_48, max_48, 1_024, 64));
+        assert!(host_pause_due(26_000 * 90, 0, 90, min_48, max_48, 1_024, 900));
+        let start = u32::MAX - 500_000;
+        let wrapped = start.wrapping_add(19_000 * 90);
+        assert!(host_pause_due(wrapped, start, 90, min_48, max_48, 1_024, 100));
     }
 }

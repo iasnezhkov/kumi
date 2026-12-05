@@ -25,6 +25,7 @@ import org.mindone.snapcase.kumi.StoredBackup
 import org.mindone.snapcase.protocol.BiquadDesigner
 import org.mindone.snapcase.protocol.EqSetting
 import org.mindone.snapcase.remap.RemapTable
+import org.mindone.snapcase.ui.theme.CaseAccent
 
 val Context.snapDataStore: DataStore<Preferences> by preferencesDataStore(name = "snapcase")
 
@@ -80,11 +81,15 @@ data class AppSettings(
     val dapAutoOpenOnJack: Boolean = false,
     val chargerResumePlayback: Boolean = false,
     val amoledWalkmanTheme: Boolean = true,
+    val caseAccent: CaseAccent = CaseAccent.YELLOW,
 )
 
 class SettingsRepository(private val store: DataStore<Preferences>) {
 
     val settings: Flow<AppSettings> = store.data.map { prefs ->
+        val amoled = prefs[AMOLED_WALKMAN_THEME] ?: true
+        val accent = CaseAccent.fromStorage(prefs[CASE_ACCENT])
+            ?: if (amoled) CaseAccent.YELLOW else CaseAccent.DYNAMIC
         AppSettings(
             experimentalWrites = prefs[EXPERIMENTAL_WRITES] ?: false,
             demoMode = prefs[DEMO_MODE] ?: false,
@@ -140,7 +145,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             dapRtaEnabled = prefs[DAP_RTA_ENABLED] ?: true,
             dapAutoOpenOnJack = prefs[DAP_AUTO_OPEN_ON_JACK] ?: false,
             chargerResumePlayback = prefs[CHARGER_RESUME_PLAYBACK] ?: false,
-            amoledWalkmanTheme = prefs[AMOLED_WALKMAN_THEME] ?: true,
+            amoledWalkmanTheme = amoled,
+            caseAccent = accent,
         )
     }
 
@@ -279,7 +285,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setDapRtaEnabled(value: Boolean) = store.edit { it[DAP_RTA_ENABLED] = value }
     suspend fun setDapAutoOpenOnJack(value: Boolean) = store.edit { it[DAP_AUTO_OPEN_ON_JACK] = value }
     suspend fun setChargerResumePlayback(value: Boolean) = store.edit { it[CHARGER_RESUME_PLAYBACK] = value }
-    suspend fun setAmoledWalkmanTheme(value: Boolean) = store.edit { it[AMOLED_WALKMAN_THEME] = value }
+    suspend fun setAmoledWalkmanTheme(value: Boolean) = store.edit { prefs ->
+        if (prefs[CASE_ACCENT] == null) {
+            val currentAmoled = prefs[AMOLED_WALKMAN_THEME] ?: true
+            prefs[CASE_ACCENT] = (if (currentAmoled) CaseAccent.YELLOW else CaseAccent.DYNAMIC).storageKey
+        }
+        prefs[AMOLED_WALKMAN_THEME] = value
+    }
+    suspend fun setCaseAccent(value: CaseAccent) = store.edit { it[CASE_ACCENT] = value.storageKey }
     suspend fun updateBackspaceBackExcluded(transform: (Set<String>) -> Set<String>) = store.edit { prefs ->
         val next = transform(parsePackageSet(prefs[BACKSPACE_BACK_EXCLUDED]))
         prefs[BACKSPACE_BACK_EXCLUDED] = next.sorted().joinToString(",")
@@ -366,6 +379,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val DAP_AUTO_OPEN_ON_JACK = booleanPreferencesKey("dap_auto_open_on_jack")
         private val CHARGER_RESUME_PLAYBACK = booleanPreferencesKey("charger_resume_playback")
         private val AMOLED_WALKMAN_THEME = booleanPreferencesKey("amoled_walkman_theme")
+        private val CASE_ACCENT = stringPreferencesKey("case_accent")
 
         private fun parseLangList(raw: String?): List<String> {
             if (raw.isNullOrBlank()) return listOf("en", "ru")

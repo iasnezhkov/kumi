@@ -14,6 +14,7 @@ const USB_PHY_CTRL0: usize = 0x2000_6000;
 const USB_PHY_RESET_CLEAR: u32 = 1 << 7;
 const POWER: usize = BASE + 0x01;
 const POWER_ENSUSPEND: u8 = 0x01;
+const POWER_SUSPENDM: u8 = 0x02;
 const POWER_RESUME: u8 = 0x04;
 const POWER_HSMODE: u8 = 0x10;
 const POWER_HSENAB: u8 = 0x20;
@@ -25,8 +26,8 @@ const INTRRX: usize = BASE + 0x04;
 const INTRTXE: usize = BASE + 0x06;
 const INTRRXE: usize = BASE + 0x08;
 const INTRUSBE: usize = BASE + 0x0b;
-const WAKE_INTRTXE: u16 = 0x0007;
-const WAKE_INTRRXE: u16 = 0x0008;
+const WAKE_INTRTXE: u16 = 0x0017;
+const WAKE_INTRRXE: u16 = 0x0088;
 const WAKE_INTRUSBE: u8 = 0x07;
 static mut EP0_WAIT_STATUS: bool = false;
 const INDEX: usize = BASE + 0x0e;
@@ -170,6 +171,7 @@ fn fifo_size_code(class: u16) -> u8 {
 
 pub struct State {
     high_speed: Cell<bool>,
+    synthetic_resume: Cell<bool>,
     enabled: Cell<u16>,
     iso: Cell<u16>,
     epoch: Cell<u32>,
@@ -181,12 +183,21 @@ impl State {
     pub const fn new() -> Self {
         Self {
             high_speed: Cell::new(false),
+            synthetic_resume: Cell::new(false),
             enabled: Cell::new(0),
             iso: Cell::new(0),
             epoch: Cell::new(0),
             control_epoch: Cell::new(0),
             endpoint_epoch: [const { Cell::new(0) }; 16],
         }
+    }
+
+    pub fn request_synthetic_resume(&self) {
+        self.synthetic_resume.set(true);
+    }
+
+    fn take_synthetic_resume(&self) -> bool {
+        self.synthetic_resume.replace(false)
     }
 
     pub fn high_speed(&self) -> bool {
@@ -327,6 +338,7 @@ pub struct Bus<'d> {
 
 impl Bus<'_> {
     fn reset(&mut self) {
+        self.state.synthetic_resume.set(false);
         self.state.enabled.set(0);
         self.state.epoch.set(self.state.epoch.get().wrapping_add(1));
         self.state.control_epoch.set(self.state.control_epoch.get().wrapping_add(1));
@@ -381,10 +393,17 @@ impl BusTrait for Bus<'_> {
                 self.reset();
                 write8(POWER, read8(POWER) | POWER_ENSUSPEND);
                 Poll::Ready(Event::Reset)
+            } else if flags & 3 == 3 {
+                self.state.synthetic_resume.set(false);
+                if read8(POWER) & POWER_SUSPENDM != 0 { Poll::Ready(Event::Suspend) } else { Poll::Ready(Event::Resume) }
             } else if flags & 2 != 0 {
+                self.state.synthetic_resume.set(false);
                 Poll::Ready(Event::Resume)
             } else if flags & 1 != 0 {
+                self.state.synthetic_resume.set(false);
                 Poll::Ready(Event::Suspend)
+            } else if self.state.take_synthetic_resume() {
+                Poll::Ready(Event::Resume)
             } else {
                 Poll::Pending
             }
@@ -414,8 +433,8 @@ impl BusTrait for Bus<'_> {
 }
 
 #[unsafe(link_section = ".text.hot")]
-pub fn prepare_idle_wake() -> bool {
-    if unsafe { read_volatile(&raw const EP0_WAIT_STATUS) } {
+pub fn prepare_idle_wake(state: &State) -> bool {
+    if unsafe { read_volatile(&raw const EP0_WAIT_STATUS) } || state.synthetic_resume.get() {
         return true;
     }
     write16(INTRTXE, WAKE_INTRTXE);
@@ -431,7 +450,14 @@ pub fn prepare_idle_wake() -> bool {
         return true;
     }
     select(3);
-    read16(RXCSR) & PACKET_READY != 0
+    if read16(RXCSR) & PACKET_READY != 0 {
+        return true;
+    }
+    if state.enabled.get() & (1 << 7) != 0 {
+        select(7);
+        return read16(RXCSR) & (PACKET_READY | OVERRUN) != 0;
+    }
+    false
 }
 
 #[unsafe(link_section = ".text.cold")]
@@ -451,6 +477,10 @@ pub struct Endpoint<'d> {
 }
 
 impl Endpoint<'_> {
+    pub fn reset(&mut self) {
+        self.state.cancel_endpoint(self.info.addr);
+    }
+
     fn enabled(&self) -> bool {
         self.state.enabled.get() & (1 << slot(self.info.addr)) != 0
     }

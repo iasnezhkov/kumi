@@ -188,6 +188,7 @@ fn poll_uart_rx(
     engine: &mut Engine,
     keymap: &Keymap,
     shared: &app::Shared,
+    state: &usb::State,
     tx: &mut Deque<u8, 256>,
     now_us: u64,
     mono_ms: u32,
@@ -223,6 +224,7 @@ fn poll_uart_rx(
                             board::set_wake_timer_ms(board::WAKE_TIMER_MS);
                             board::keep_awake();
                             usb::trigger_remote_wakeup();
+                            state.request_synthetic_resume();
                             shared.suspended.set(false);
                         }
                     };
@@ -541,7 +543,9 @@ where
             boot_grace = false;
             if was_suspended && shared.suspended.get() {
                 shared.suspended.set(false);
+                state.request_synthetic_resume();
                 remote_wakeup_sent = false;
+                loop_busy = true;
             }
         }
         let mask = kumi_chip::regs::USB_FRAME_MASK as u16;
@@ -628,6 +632,7 @@ where
                 &mut engine,
                 &keymap,
                 shared,
+                state,
                 &mut tx,
                 now_us,
                 mono_ms,
@@ -639,7 +644,47 @@ where
             loop_busy = true;
         }
         shared.tick_mirror();
-        if !shared.suspended.get() && mono_ms.wrapping_sub(jack_tick) >= 10 {
+        let suspended = shared.suspended.get();
+        if !suspended && now_us >= wakeup_grace_until_us {
+            remote_wakeup_sent = false;
+        }
+        if !was_suspended
+            && suspended
+            && let Some(audio) = audio.as_mut()
+        {
+            audio.suspend(shared);
+        }
+        if suspended
+            && !suspend_power_applied
+            && !shared.audio.borrow().busy()
+            && !audio.as_ref().is_some_and(uac::Stream::active)
+        {
+            regs::apply(&mut board::Mmio, &pins::POWER_OFF);
+            board::set_cpu_profile(CpuProfile::Suspend30);
+            board::set_wake_timer_ms(board::SUSPEND_WAKE_TIMER_MS);
+            jack.suspend(&mut board::Mmio);
+            suspend_power_applied = true;
+        }
+        if was_suspended && !suspended {
+            if suspend_power_applied {
+                if !shared.audio.borrow().busy() && !audio.as_ref().is_some_and(uac::Stream::active) {
+                    board::set_cpu_profile(CpuProfile::Idle90);
+                }
+                board::set_wake_timer_ms(board::WAKE_TIMER_MS);
+                jack.resume(&mut board::Mmio);
+                jack_tick = mono_ms;
+                suspend_power_applied = false;
+            }
+            if let Some(audio) = audio.as_mut() {
+                audio.resume(shared);
+            }
+            last_sof_us = now_us;
+        }
+        if was_suspended != suspended {
+            loop_busy = true;
+        }
+        was_suspended = suspended;
+        if !suspended && mono_ms.wrapping_sub(jack_tick) >= 10 {
             jack_tick = mono_ms;
             if let Some(state) = jack.poll(&mut board::Mmio) {
                 let prev_jack = shared.uac.borrow().jack();
@@ -676,45 +721,9 @@ where
             }
         }
         shared.audio.borrow_mut().poll(shared.developer().is_ok(), mono_ms);
-        if let Some(audio) = audio.as_mut() {
+        if !suspended && let Some(audio) = audio.as_mut() {
             audio.poll(shared);
         }
-        let suspended = shared.suspended.get();
-        if !suspended && now_us >= wakeup_grace_until_us {
-            remote_wakeup_sent = false;
-        }
-        if !was_suspended
-            && suspended
-            && let Some(audio) = audio.as_mut()
-        {
-            audio.suspend(shared);
-        }
-        if suspended && !suspend_power_applied && !shared.audio.borrow().busy() {
-            regs::apply(&mut board::Mmio, &pins::POWER_OFF);
-            board::set_cpu_profile(CpuProfile::Suspend30);
-            board::set_wake_timer_ms(board::SUSPEND_WAKE_TIMER_MS);
-            jack.suspend(&mut board::Mmio);
-            suspend_power_applied = true;
-        }
-        if was_suspended && !suspended {
-            if suspend_power_applied {
-                if !shared.audio.borrow().busy() {
-                    board::set_cpu_profile(CpuProfile::Idle90);
-                }
-                board::set_wake_timer_ms(board::WAKE_TIMER_MS);
-                jack.resume(&mut board::Mmio);
-                jack_tick = mono_ms;
-                suspend_power_applied = false;
-            }
-            if let Some(audio) = audio.as_mut() {
-                audio.resume(shared);
-            }
-            last_sof_us = now_us;
-        }
-        if was_suspended != suspended {
-            loop_busy = true;
-        }
-        was_suspended = suspended;
         let audio_active = audio.as_ref().is_some_and(uac::Stream::streaming) || shared.audio.borrow().busy();
         if audio_active {
             shared.touch_activity();
@@ -855,7 +864,7 @@ where
         #[cfg(feature = "lab")]
         lab::tick(shared.milliseconds.get());
         kumi_poll();
-        if idle_streak >= 4 && !usb::prepare_idle_wake() {
+        if idle_streak >= 4 && !usb::prepare_idle_wake(state) {
             let (timer_fired, wfi_cycles) = board::enter_idle_wfi();
             if timer_fired {
                 let measured_us = u64::from(wfi_cycles / board::cpu_mhz().max(1));

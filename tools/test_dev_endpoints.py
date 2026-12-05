@@ -702,6 +702,40 @@ class FixtureSlotDeveloperTests(SlotGates, unittest.TestCase):
         self.host.uart(keys(4))
         self.assertEqual(self.emu.system.peek(0x20002010), 0x24)
         self.assertEqual(self.emu.usb.remote_wakeups, 1)
+        self.assertEqual(self.host.control(bytes.fromhex('8000000000000200')), b'\x02\x00')
+        self.host.control(struct.pack('<BBHHH', 0x01, 11, 1, 3, 0))
+        self.host.pump(2)
+        self.host.control(struct.pack('<BBHHH', 0x01, 11, 0, 3, 0))
+        self.host.pump(2)
+        self.assertFalse(self.emu.guest_traps)
+
+    def test_sof_only_resume_and_combined_intrusb_flags_keep_ep0_and_clock_consistent(self):
+        import musb
+        self.boot(self.lab)
+        self.host.suspend(True)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x44)
+        self.emu.usb.suspended = False
+        self.emu.usb.power &= ~musb.POWER_SUSPENDM
+        self.emu.usb.update_sof()
+        self.emu.advance_ms(5)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x24)
+        self.assertEqual(self.emu.system.peek(0x21010040), 1)
+        self.assertEqual(self.host.control(bytes.fromhex('8008000000000100')), b'\x01')
+
+        self.emu.usb.suspended = True
+        self.emu.usb.power |= musb.POWER_SUSPENDM
+        self.emu.usb.raise_usb(musb.USB_SUSPEND | musb.USB_RESUME)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x44)
+
+        self.emu.usb.suspended = False
+        self.emu.usb.power &= ~musb.POWER_SUSPENDM
+        self.emu.usb.raise_usb(musb.USB_SUSPEND | musb.USB_RESUME)
+        self.host.pump(4)
+        self.assertEqual(self.emu.system.peek(0x20002010), 0x24)
+        self.assertEqual(self.host.control(bytes.fromhex('8008000000000100')), b'\x01')
         self.assertFalse(self.emu.guest_traps)
 
     def test_release_slot_auto_enables_uac2_only_when_headphones_are_plugged(self):

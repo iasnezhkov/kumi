@@ -2,6 +2,14 @@
 
 ## 1.3.2
 
+### Audio Resume Reliability & Jitter Resilience
+- **Fix silent playback after 1–5 minute pause / USB suspend:** exits `embassy-usb`'s suspend wait cleanly on peripheral-driven remote wakeup and SOF-only resume so EP0 control transfers (`SET_INTERFACE`, UAC2 volume/rate) never deadlock, runs suspend/resume transitions ahead of audio polling so streams never start at 30 MHz or lose their CPU clock profile, fixes the startup cycle-counter underflow on `launch()`, runs initial CS43198 unmute at 100 kHz with a 15 ms I2C budget plus verified readback retries (falling back to 100 kHz instead of permanently giving up muted), flushes ISO endpoints across suspend/resume, and disambiguates combined `INTRUSB` suspend/resume flags via `POWER_SUSPENDM`.
+- **Smooth out brief audio stutters on screen unlock and UI bursts:** replaces the fixed 8 ms host-pause cutoff with a rate-aware window tied to the ring buffer fill level, letting the 21–23 ms PCM buffer at 44.1/48 kHz absorb short USB scheduling stalls without wiping queued frames or inserting silence.
+- **Prevent upward volume jump when turning Line-Out off:** stores the active `STREAM_MUSIC` step maximum alongside the saved pre-Line-Out volume, scales proportionally across ROM step-count changes (`15` / `25` / `60` steps), refreshes stale snapshots, and clamps restored volume downward (`min(saved, current)`) so disabling Line-Out can never raise playback volume above the current level.
+
+### Companion App Case-Color Themes
+- **Match accent colors to Snap-In Case finishes:** adds a 2x3 accent swatch picker in Appearance Settings covering all five Snap-In Case colors (`Yellow` keeping the existing warm gold AMOLED default byte-for-byte, plus `Black`, `White`, `Pink`, `Blue`) and `Dynamic` (Material You), with tuned dark OLED and light M3 palettes wired across the app, Kumi Strip IME, Instant Search, and DAP views in all 13 locales.
+
 ### 36-Key Keyboard Layout & HOLD Defaults
 - **Real 36-key default HOLD chord (`Shift + Enter`):** changes the default hardware HOLD / Pocket Lock chord from the non-existent `LAlt + Enter` to `Shift + Enter` (1 s hold, wire-compatible with v9 `HoldChord`), hides unpressable `Alt+↵`/`Alt+⌫` options in the companion app Hold Lock card, and documents the exact 36-key physical layout in `docs/HARDWARE.md`.
 - **Fix Android OS & One-Hand hardware keymap presets:** removes non-existent `0xE2` (`Left Alt`) triggers from `clicks_android_os` (now hold `.` Period for Layer 3) and `one_hand_sticky` (sticky `Shift` + hold `Space`), updates all 13 app locales, and pins a unit-test allowlist of physical 36-key HID sources in `KumiKeymapPresetsTest`.
