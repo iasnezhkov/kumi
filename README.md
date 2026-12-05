@@ -60,7 +60,7 @@ archives, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github
 - **Keyboard, HOLD &amp; HID:** Standard USB HID keyboard and consumer control (plus optional HID mouse
   keys via CLI/protocol), working without any companion app on Android, macOS, Windows, Linux, and
   iOS. Includes 4-layer QMK keymaps with tap-hold, one-shot modifiers, Caps Word, 8 combos, 8 macros,
-  hardware HOLD / Pocket Lock (`LAlt + Enter`, `TransportOnly` or `FullLock` without waking the
+  hardware HOLD / Pocket Lock (`Shift + Enter`, `TransportOnly` or `FullLock` without waking the
   screen), instant hardware jack-unplug auto-pause (24 ms HID Pause), stay-awake toggle, and
   in-firmware double-tap media gestures (`2x Shift` / `2x Backspace` / `2x Space` with configurable
   `180 / 240 / 320 ms` tap window).

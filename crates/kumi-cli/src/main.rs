@@ -1162,7 +1162,7 @@ fn parse_hold_mode(value: &str) -> Result<HoldMode, Failure> {
 }
 
 fn keys_hold(client: &mut Connection, args: &[String]) -> Result<Value, Failure> {
-    let shape = "keys hold [set [--mode off|transport|full] [--chord alt-enter|alt-backspace|shift-enter|off] [--hold-ms MS] | mode off|transport|full]";
+    let shape = "keys hold [set [--mode off|transport|full] [--chord shift-enter|off|alt-enter|alt-backspace] [--hold-ms MS] | mode off|transport|full]";
     match args.first().map(String::as_str) {
         None => {
             let settings = client.hold_settings().map_err(|e| case_failure("keys/hold/get", e))?;

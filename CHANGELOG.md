@@ -2,6 +2,10 @@
 
 ## 1.3.2
 
+### 36-Key Keyboard Layout & HOLD Defaults
+- **Real 36-key default HOLD chord (`Shift + Enter`):** changes the default hardware HOLD / Pocket Lock chord from the non-existent `LAlt + Enter` to `Shift + Enter` (1 s hold, wire-compatible with v9 `HoldChord`), hides unpressable `Alt+↵`/`Alt+⌫` options in the companion app Hold Lock card, and documents the exact 36-key physical layout in `docs/HARDWARE.md`.
+- **Fix Android OS & One-Hand hardware keymap presets:** removes non-existent `0xE2` (`Left Alt`) triggers from `clicks_android_os` (now hold `.` Period for Layer 3) and `one_hand_sticky` (sticky `Shift` + hold `Space`), updates all 13 app locales, and pins a unit-test allowlist of physical 36-key HID sources in `KumiKeymapPresetsTest`.
+
 ### Firmware USB Deep Suspend (Phase 1)
 - **Lower SPV5048 power draw during USB Suspend:** enables `MUSB_POWER_ENSUSPEND` and clears `USB_PHY_CTRL0` bit 7 after Bus Reset (preserving `ENSUSPEND` across remote wakeup and clearing it on `start`/`disable`), prioritizes `INTRUSB` Resume before Suspend so combined flags never trap the controller in suspend, and restores active state immediately on self-driven Mentor MUSB remote wakeup even without a host Resume IRQ.
 - **Slower wake timer & paused LRADC0 in suspend:** stops Timer3 cleanly before reloading `LOAD`, slows periodic WFI ticks from 20 ms to 250 ms during suspend (keeping a 33x margin below the 8.30 s watchdog), defers suspend power-down cleanly until any active audio finishes, and pauses LRADC0 ch0 conversions during suspend (preserving `AON_PMU_LRADC_BIAS` / AVCC and discarding the first post-resume sample).

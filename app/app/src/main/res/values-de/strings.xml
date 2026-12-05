@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + Scrollen</string>
     <string name="kumi_preset_clicks_wasd_desc">Leertaste halten für WASD-Pfeile, Q/E Bild auf/ab, R/F Scrollen und D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Android-Systemkürzel</string>
-    <string name="kumi_preset_android_os_desc">Linkes Alt halten für Ebene 3: H Home, B Zurück, N Benachrichtigungen, S Screenshot, G Suche, V Sprache, P Wiedergabe/Pause, U/D Lautstärke, T App-Wechsler, C/X/Z Kopieren/Ausschneiden/Rückgängig.</string>
+    <string name="kumi_preset_android_os_desc">Punkt (.) halten für Ebene 3: H Home, B Zurück, N Benachrichtigungen, S Screenshot, G Suche, V Sprache, P Wiedergabe/Pause, U/D Lautstärke, T App-Wechsler, C/X/Z Kopieren/Ausschneiden/Rückgängig.</string>
     <string name="kumi_preset_one_hand_name">Einhand einrastend</string>
-    <string name="kumi_preset_one_hand_desc">Einrastendes Shift und Alt, Leertaste halten für Ebene 2, F+J für Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Einrastendes Shift, Leertaste halten für Ebene 2, F+J für Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">Russische Zusatzbuchstaben (36 Tasten)</string>
     <string name="kumi_preset_ru_36key_desc">Leertaste halten für Ebene 2 mit Hardware-Tasten für ё, х, ъ, ж, э, б, ю sowie Zwei-Tasten-Kombos (E+T → ё, O+P → х, K+L → ж, N+M → ъ).</string>
     <string name="kumi_keys_shortcuts_title">Tastenkürzel</string>

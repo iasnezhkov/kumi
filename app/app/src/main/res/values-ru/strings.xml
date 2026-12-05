@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + Прокрутка</string>
     <string name="kumi_preset_clicks_wasd_desc">Удержание пробела: стрелки WASD, Q/E — PgUp/PgDn, R/F — прокрутка и D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Системные шорткаты Android</string>
-    <string name="kumi_preset_android_os_desc">Удержание левого Alt (слой 3): H Домой, B Назад, N Шторка, S Скриншот, G Поиск, V Голос, P Пауза, U/D Громкость, T Недавние, C/X/Z Копировать/Вырезать/Отмена.</string>
+    <string name="kumi_preset_android_os_desc">Удержание . (точки) для слоя 3: H Домой, B Назад, N Шторка, S Скриншот, G Поиск, V Голос, P Пауза, U/D Громкость, T Недавние, C/X/Z Копировать/Вырезать/Отмена.</string>
     <string name="kumi_preset_one_hand_name">Одной рукой (Sticky)</string>
-    <string name="kumi_preset_one_hand_desc">Залипающие Shift и Alt, удержание пробела — слой 2, комбо F+J для Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Залипающий Shift, удержание пробела — слой 2, комбо F+J для Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">Русские доп. буквы (36 кл.)</string>
     <string name="kumi_preset_ru_36key_desc">Удержание пробела (слой 2): аппаратные клавиши для ё, х, ъ, ж, э, б, ю плюс комбо (E+T → ё, O+P → х, K+L → ж, N+M → ъ).</string>
     <string name="kumi_keys_shortcuts_title">Клавиши управления</string>

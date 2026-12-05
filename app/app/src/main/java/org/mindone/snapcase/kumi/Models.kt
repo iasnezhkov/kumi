@@ -689,7 +689,7 @@ enum class HoldChord { AltEnter, AltBackspace, ShiftEnter, Disabled }
 
 data class HoldSettings(
     val defaultMode: HoldMode = HoldMode.TransportOnly,
-    val chord: HoldChord = HoldChord.AltEnter,
+    val chord: HoldChord = HoldChord.ShiftEnter,
     val chordHoldMs: Int = 1_000,
 ) {
     val valid: Boolean get() = chordHoldMs in KumiLimits.HOLD_MIN_MS..KumiLimits.HOLD_MAX_MS
@@ -702,7 +702,7 @@ data class HoldSettings(
     companion object {
         fun from(j: JSONObject) = HoldSettings(
             enumOr(j.optString("default_mode"), HoldMode.TransportOnly),
-            enumOr(j.optString("chord"), HoldChord.AltEnter),
+            enumOr(j.optString("chord"), HoldChord.ShiftEnter),
             j.optInt("chord_hold_ms", 1_000),
         )
     }

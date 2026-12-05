@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + Desplazamiento</string>
     <string name="kumi_preset_clicks_wasd_desc">Mantén Espacio para flechas WASD, Q/E RePág/AvPág, R/F desplazamiento y D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Atajos de Android</string>
-    <string name="kumi_preset_android_os_desc">Mantenga Alt izquierda para la capa 3: H Inicio, B Atrás, N Notificaciones, S Captura, G Buscar, V Voz, P Reproducir/Pausa, U/D Volumen, T Cambiar de app, C/X/Z Copiar/Cortar/Deshacer.</string>
+    <string name="kumi_preset_android_os_desc">Mantenga . (punto) para la capa 3: H Inicio, B Atrás, N Notificaciones, S Captura, G Buscar, V Voz, P Reproducir/Pausa, U/D Volumen, T Cambiar de app, C/X/Z Copiar/Cortar/Deshacer.</string>
     <string name="kumi_preset_one_hand_name">Una mano (teclas fijas)</string>
-    <string name="kumi_preset_one_hand_desc">Shift y Alt fijos de un solo uso, Espacio mantenido para la capa 2 y F+J para Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Shift fijo de un solo uso, Espacio mantenido para la capa 2 y F+J para Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">Extras rusos de 36 teclas</string>
     <string name="kumi_preset_ru_36key_desc">Mantenga Espacio para las teclas de hardware de la capa 2 con ё, х, ъ, ж, э, б, ю y combinaciones de dos teclas (E+T → ё, O+P → х, K+L → ж, N+M → ъ).</string>
     <string name="kumi_keys_shortcuts_title">Atajos de teclado</string>

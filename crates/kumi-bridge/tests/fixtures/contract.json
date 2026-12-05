@@ -1092,7 +1092,7 @@
     "FullLock"
   ],
   "hold_settings": {
-    "chord": "AltEnter",
+    "chord": "ShiftEnter",
     "chord_hold_ms": 1000,
     "default_mode": "TransportOnly"
   },

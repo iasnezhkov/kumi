@@ -41,7 +41,7 @@ A/B updates, and bit-for-bit return to stock through the immutable boot ROM (`06
   L/R/Phase test tones. Audio controls stay editable even when the 3.5 mm jack is unplugged.
 - **Hardware keys, HOLD &amp; layers:** 4 in-case key layers, tap-hold, one-shot modifiers, Caps Word,
   8 combos, 8 macros, 5 built-in 36-key presets (Clicks / BlackBerry / one-hand / Russian hardware
-  layout), hardware HOLD / Pocket Lock (`LAlt + Enter`, `TransportOnly` or `FullLock`), instant
+  layout), hardware HOLD / Pocket Lock (`Shift + Enter`, `TransportOnly` or `FullLock`), instant
   jack-unplug auto-pause, Stay-awake toggle, and configurable firmware Hardware Media Gestures
   (`180 / 240 / 320 ms` tap window).
 - **Kumi Strip IME &amp; auto-switch:** Compact 46 dp bottom autocomplete bar for physical keyboard

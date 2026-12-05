@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + Прокручування</string>
     <string name="kumi_preset_clicks_wasd_desc">Утримання пробілу: стрілки WASD, Q/E — PgUp/PgDn, R/F — прокручування та D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Системні скорочення Android</string>
-    <string name="kumi_preset_android_os_desc">Утримання лівого Alt (шар 3): H Додому, B Назад, N Шторка, S Знімок екрана, G Пошук, V Голос, P Пауза, U/D Гучність, T Нещодавні, C/X/Z Копіювати/Вирізати/Скасувати.</string>
+    <string name="kumi_preset_android_os_desc">Утримання . (крапки) для шару 3: H Додому, B Назад, N Шторка, S Знімок екрана, G Пошук, V Голос, P Пауза, U/D Гучність, T Нещодавні, C/X/Z Копіювати/Вирізати/Скасувати.</string>
     <string name="kumi_preset_one_hand_name">Однією рукою (Sticky)</string>
-    <string name="kumi_preset_one_hand_desc">Залипні Shift і Alt, утримання пробілу — шар 2, комбо F+J для Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Залипний Shift, утримання пробілу — шар 2, комбо F+J для Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">Російські дод. літери (36 кл.)</string>
     <string name="kumi_preset_ru_36key_desc">Утримання пробілу (шар 2): апаратні клавіші для ё, х, ъ, ж, э, б, ю плюс комбо (E+T → ё, O+P → х, K+L → ж, N+M → ъ).</string>
     <string name="kumi_keys_shortcuts_title">Клавіші керування</string>

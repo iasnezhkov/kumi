@@ -76,7 +76,7 @@ object KumiKeymapPresets {
             nameRes = R.string.kumi_preset_android_os_name,
             descRes = R.string.kumi_preset_android_os_desc,
             entries = listOf(
-                KeymapEntry(0, 0xE2, KeyAction.TapHoldLayer(0x29, 2)),
+                KeymapEntry(0, 0x37, KeyAction.TapHoldLayer(0x37, 2)),
                 KeymapEntry(2, 0x0B, KeyAction.KeyWithModifiers(0x0B, MOD_META)),
                 KeymapEntry(2, 0x05, KeyAction.Consumer(0x224)),
                 KeymapEntry(2, 0x11, KeyAction.KeyWithModifiers(0x11, MOD_META)),
@@ -99,7 +99,6 @@ object KumiKeymapPresets {
             descRes = R.string.kumi_preset_one_hand_desc,
             entries = listOf(
                 KeymapEntry(0, 0xE1, KeyAction.OneShotMod(MOD_SHIFT)),
-                KeymapEntry(0, 0xE2, KeyAction.OneShotMod(MOD_ALT)),
                 KeymapEntry(0, 0x2C, KeyAction.TapHoldLayer(0x2C, 1)),
             ),
             combos = listOf(

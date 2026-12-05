@@ -77,7 +77,7 @@ Android. CDC-ACM remains an optional console in developer mode.
 | `keys/map/get`, `keys/map/set`, `keys/map/clear` (+ `keys/map/v2/*`) | page / entry / — | layer, source usage, action (`v1` paths keep frozen `1.2.0` keys; `v2` adds `HwVolumeUp`/`HwVolumeDown`/`CycleHold`) |
 | `keys/macro/get`, `keys/macro/set`, `keys/combo/get`, `keys/combo/set` (+ `keys/combo/v2/*`) | slot / update | 8 hardware macros (up to 16 steps each) and 8 two-key combos (`v2` adds `1.3.0` case hotkeys) |
 | `keys/config/get`, `keys/config/set`, `keys/media/get`, `keys/media/set` | timing / gestures | Tap-Hold, One-Shot and Combo timing; hardware double-tap media gestures (`2x Shift`/`Backspace`/`Space`) |
-| `keys/hold/get`, `keys/hold/set`, `keys/hold/status`, `keys/hold/mode` | HOLD settings / mode | hardware HOLD / Pocket Lock (`Off` / `TransportOnly` / `FullLock`), chord (`LAlt + Enter` etc.), hold time (`600..3000 ms`), blocked counter |
+| `keys/hold/get`, `keys/hold/set`, `keys/hold/status`, `keys/hold/mode` | HOLD settings / mode | hardware HOLD / Pocket Lock (`Off` / `TransportOnly` / `FullLock`), chord (`Shift + Enter` default / `Disabled`), hold time (`600..3000 ms`), blocked counter |
 | `keys/status` | — | link state, frame counters, active layer, Caps Word, host LEDs |
 | `settings/save`, `settings/reset` | — / scope | |
 | `system/slots` | — | the A/B table |

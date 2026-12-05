@@ -42,6 +42,23 @@ trailer, then transmits length + 4 bytes. The only frame captured from the MCU (
 report) carries the same sum big-endian, and the stock receiver never checks it. Kumi therefore
 accepts either byte order, counts mismatches, and replies exactly like the stock firmware.
 
+### Physical 36-key keyboard layout
+
+The Snap-In Case carries 36 physical keys arranged in four rows:
+
+| Row | Count | Printed keycaps (left to right) |
+|---|---|---|
+| Row 1 | 10 | `Q¹` `W²` `E³` `R⁴` `T⁵` `Y⁶` `U⁷` `I⁸` `O⁹` `P⁰` |
+| Row 2 | 10 | `A@` `S#` `D$` `F-` `G&` `H_` `J+` `K(` `L)` `[/]` |
+| Row 3 | 9 | `⇧` (Left Shift) `Z*` `X"` `C'` `V:` `B;` `N!` `M?` `⌫` (Backspace) |
+| Row 4 | 7 | `⏻/?123` · `☺/,` · `🌐` (Globe) · `Space` · `Fn` · `.` · `↵` (Enter) |
+
+Key constraints for firmware chords and presets:
+- **Only one standalone HID modifier key exists physically:** `⇧` (Left Shift, USB HID usage `0xE1`).
+- There are **no** physical `LAlt` (`0xE2`), `RAlt` (`0xE6`), `RShift` (`0xE5`), `Ctrl` (`0xE0`/`0xE4`), `Meta` (`0xE3`/`0xE7`), `Caps Lock` (`0x39`), `Esc`, or `Tab` keys on the board.
+- `Fn` is handled locally inside the separate keyboard MCU and emits no standalone USB HID report on press/release (measured with `getevent` on hardware).
+- Built-in hardware chords therefore use physical keys present on the board: `Shift + Enter` (HOLD pocket lock, 1 s default), `Shift + Backspace` (BootROM physical presence, 2 s), and `Shift + Backspace + Space` (emergency passthrough, 3 s).
+
 ## Open questions
 
 | Question | What is known | How it gets settled |

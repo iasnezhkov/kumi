@@ -417,7 +417,7 @@ fn main() {
     add::<GetSoundEngine>(&mut vectors, "sound_engine_after", (), engine);
     add::<GetHoldSettings>(&mut vectors, "hold_default", (), defaults.hold_settings);
     add::<GetHoldStatus>(&mut vectors, "hold_status_default", (), HoldStatus { mode: HoldMode::Off, blocked_events: 0 });
-    let hold_cfg = HoldSettings { default_mode: HoldMode::FullLock, chord: HoldChord::AltEnter, chord_hold_ms: 1_200 };
+    let hold_cfg = HoldSettings { default_mode: HoldMode::FullLock, chord: HoldChord::ShiftEnter, chord_hold_ms: 1_200 };
     if slot_locked {
         add::<SetHoldSettings>(&mut vectors, "hold_settings_locked", hold_cfg, Err(CaseError::PresenceRequired));
         add::<SetHoldMode>(&mut vectors, "hold_mode_locked", HoldMode::TransportOnly, Err(CaseError::PresenceRequired));

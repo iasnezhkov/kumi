@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + 스크롤</string>
     <string name="kumi_preset_clicks_wasd_desc">Space 길게 누르기: WASD 방향키, Q/E 페이지 이동, R/F 스크롤, D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Android OS 단축키</string>
-    <string name="kumi_preset_android_os_desc">왼쪽 Alt를 누르고 있으면 레이어 3: H 홈, B 뒤로, N 알림, S 스크린샷, G 검색, V 음성, P 재생/일시정지, U/D 볼륨, T 앱 전환, C/X/Z 복사/잘라내기/실행 취소.</string>
+    <string name="kumi_preset_android_os_desc">.(마침표)를 누르고 있으면 레이어 3: H 홈, B 뒤로, N 알림, S 스크린샷, G 검색, V 음성, P 재생/일시정지, U/D 볼륨, T 앱 전환, C/X/Z 복사/잘라내기/실행 취소.</string>
     <string name="kumi_preset_one_hand_name">한 손 고정 키</string>
-    <string name="kumi_preset_one_hand_desc">Shift와 Alt는 고정 원샷, Space를 누르고 있으면 레이어 2, F+J는 Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Shift는 고정 원샷, Space를 누르고 있으면 레이어 2, F+J는 Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">러시아어 36키 추가 문자</string>
     <string name="kumi_preset_ru_36key_desc">Space를 누르고 있는 레이어 2에서 ё, х, ъ, ж, э, б, ю 하드웨어 키와 2키 콤보(E+T → ё, O+P → х, K+L → ж, N+M → ъ)를 쓸 수 있어요.</string>
     <string name="kumi_keys_shortcuts_title">키보드 단축키</string>

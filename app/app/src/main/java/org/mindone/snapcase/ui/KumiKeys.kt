@@ -730,8 +730,9 @@ private fun HoldLockCard(
             }
         }
         Text(stringResource(R.string.kumi_hold_chord_label), style = MaterialTheme.typography.labelLarge)
+        val chords = listOf(HoldChord.ShiftEnter, HoldChord.Disabled)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            HoldChord.entries.forEach { chord ->
+            chords.forEach { chord ->
                 val selected = settings.chord == chord
                 Surface(
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,

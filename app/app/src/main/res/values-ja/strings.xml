@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + スクロール</string>
     <string name="kumi_preset_clicks_wasd_desc">Space長押しでWASD矢印、Q/Eでページ上下、R/Fでスクロール、D+FでCaps Word。</string>
     <string name="kumi_preset_android_os_name">Android OS ショートカット</string>
-    <string name="kumi_preset_android_os_desc">左 Alt 長押しでレイヤー 3：H ホーム、B 戻る、N 通知、S スクリーンショット、G 検索、V 音声、P 再生/一時停止、U/D 音量、T アプリ切替、C/X/Z コピー/切り取り/元に戻す。</string>
+    <string name="kumi_preset_android_os_desc">「.」（ピリオド）長押しでレイヤー 3：H ホーム、B 戻る、N 通知、S スクリーンショット、G 検索、V 音声、P 再生/一時停止、U/D 音量、T アプリ切替、C/X/Z コピー/切り取り/元に戻す。</string>
     <string name="kumi_preset_one_hand_name">片手スティッキー</string>
-    <string name="kumi_preset_one_hand_desc">Shift と Alt はスティッキーのワンショット、Space 長押しでレイヤー 2、F+J で Caps Word。</string>
+    <string name="kumi_preset_one_hand_desc">Shift はスティッキーのワンショット、Space 長押しでレイヤー 2、F+J で Caps Word。</string>
     <string name="kumi_preset_ru_36key_name">ロシア語 36 キー追加文字</string>
     <string name="kumi_preset_ru_36key_desc">Space 長押しのレイヤー 2 で、ё、х、ъ、ж、э、б、ю のハードウェアキーと、2 キーのコンボ (E+T → ё、O+P → х、K+L → ж、N+M → ъ) を使えます。</string>
     <string name="kumi_keys_shortcuts_title">キーボードショートカット</string>

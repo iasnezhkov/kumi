@@ -41,9 +41,9 @@ pub enum HoldMode {
 
 #[derive(Serialize, Deserialize, Schema, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HoldChord {
-    #[default]
     AltEnter,
     AltBackspace,
+    #[default]
     ShiftEnter,
     Disabled,
 }
@@ -57,7 +57,7 @@ pub struct HoldSettings {
 
 impl Default for HoldSettings {
     fn default() -> Self {
-        Self { default_mode: HoldMode::TransportOnly, chord: HoldChord::AltEnter, chord_hold_ms: 1_000 }
+        Self { default_mode: HoldMode::TransportOnly, chord: HoldChord::ShiftEnter, chord_hold_ms: 1_000 }
     }
 }
 

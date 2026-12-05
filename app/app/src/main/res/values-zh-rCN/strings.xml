@@ -931,9 +931,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + 滚动</string>
     <string name="kumi_preset_clicks_wasd_desc">长按空格键启用 WASD 方向键、Q/E 翻页、R/F 滚动，D+F → Caps Word。</string>
     <string name="kumi_preset_android_os_name">Android 系统快捷键</string>
-    <string name="kumi_preset_android_os_desc">按住左 Alt 进入第 3 层：H 主屏幕、B 返回、N 通知、S 截屏、G 搜索、V 语音、P 播放/暂停、U/D 音量、T 应用切换、C/X/Z 复制/剪切/撤销。</string>
+    <string name="kumi_preset_android_os_desc">按住 .（句点）进入第 3 层：H 主屏幕、B 返回、N 通知、S 截屏、G 搜索、V 语音、P 播放/暂停、U/D 音量、T 应用切换、C/X/Z 复制/剪切/撤销。</string>
     <string name="kumi_preset_one_hand_name">单手粘滞</string>
-    <string name="kumi_preset_one_hand_desc">Shift 与 Alt 为粘滞单次键，按住 Space 进入第 2 层，F+J 触发 Caps Word。</string>
+    <string name="kumi_preset_one_hand_desc">Shift 为粘滞单次键，按住 Space 进入第 2 层，F+J 触发 Caps Word。</string>
     <string name="kumi_preset_ru_36key_name">俄语 36 键附加字母</string>
     <string name="kumi_preset_ru_36key_desc">按住 Space 进入第 2 层，提供 ё、х、ъ、ж、э、б、ю 的硬件按键，以及双键组合 (E+T → ё、O+P → х、K+L → ж、N+M → ъ)。</string>
     <string name="kumi_keys_shortcuts_title">键盘快捷键</string>

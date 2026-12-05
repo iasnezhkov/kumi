@@ -944,9 +944,9 @@
     <string name="kumi_preset_clicks_wasd_name">WASD + Scroll</string>
     <string name="kumi_preset_clicks_wasd_desc">Hold Space for WASD arrows, Q/E page up/down, R/F scroll, and D+F → Caps Word.</string>
     <string name="kumi_preset_android_os_name">Android OS Shortcuts</string>
-    <string name="kumi_preset_android_os_desc">Hold Left Alt for Layer 3: H Home, B Back, N Notifications, S Screenshot, G Search, V Voice, P Play/Pause, U/D Volume, T App Switcher, C/X/Z Copy/Cut/Undo.</string>
+    <string name="kumi_preset_android_os_desc">Hold . (Period) for Layer 3: H Home, B Back, N Notifications, S Screenshot, G Search, V Voice, P Play/Pause, U/D Volume, T App Switcher, C/X/Z Copy/Cut/Undo.</string>
     <string name="kumi_preset_one_hand_name">One-Hand Sticky</string>
-    <string name="kumi_preset_one_hand_desc">Sticky one-shot Shift and Alt, Hold Space for Layer 2, and F+J for Caps Word.</string>
+    <string name="kumi_preset_one_hand_desc">Sticky one-shot Shift, Hold Space for Layer 2, and F+J for Caps Word.</string>
     <string name="kumi_preset_ru_36key_name">Russian 36-Key Extras</string>
     <string name="kumi_preset_ru_36key_desc">Hold Space for Layer 2 hardware keys for ё, х, ъ, ж, э, б, ю plus two-key combos (E+T → ё, O+P → х, K+L → ж, N+M → ъ).</string>
     <string name="kumi_keys_shortcuts_title">Keyboard shortcuts</string>
