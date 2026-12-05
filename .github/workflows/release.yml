@@ -44,6 +44,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
+      should_release: ${{ steps.exists.outputs.should_release }}
       tag: ${{ steps.meta.outputs.tag }}
       bundle_version: ${{ steps.meta.outputs.bundle_version }}
       fw_version: ${{ steps.meta.outputs.fw_version }}
@@ -143,9 +144,24 @@ jobs:
               fh.write(f"draft={'true' if draft else 'false'}\n")
           print(f"Planned release tag={tag} bundle={bundle_ver} fw={fw_ver} gen={fw_gen} app={app_ver} code={app_ver_code} build={build_name} pre={prerelease} draft={draft}")
           PY
+      - name: Check existing release
+        id: exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] && gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Published release ${TAG} already exists; skipping duplicate tag-push build."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
 
   firmware:
     needs: plan
+    if: needs.plan.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     environment: release
     outputs:
@@ -360,6 +376,7 @@ jobs:
 
   cli:
     needs: plan
+    if: needs.plan.outputs.should_release == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -416,6 +433,7 @@ jobs:
 
   publish:
     needs: [plan, verify, cli]
+    if: needs.plan.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
