@@ -502,4 +502,106 @@ class ImeEngineTest {
             ),
         )
     }
+
+    @Test
+    fun userDismissDetectionIgnoresSelfHideAppSwitchAndLockTransitions() {
+        assertTrue(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 5500L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = false,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = true,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 4500L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = true,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 4800L,
+            ),
+        )
+        assertFalse(
+            SnapStripImeService.shouldMarkUserDismissed(
+                editableInput = true,
+                wasWindowVisible = false,
+                typingActive = true,
+                showOnTypingOnly = true,
+                screenInteractive = true,
+                keyguardLocked = false,
+                nowMs = 5000L,
+                selfHideUntilMs = 0L,
+                lastInputStartedAtMs = 1000L,
+                windowShownAtMs = 2000L,
+            ),
+        )
+    }
 }

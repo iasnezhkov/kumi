@@ -262,8 +262,32 @@ class RemapAccessibilityService : AccessibilityService() {
                     if (bounds.height() >= minImeStripPx && bounds.width() > 0) return true
                 }
             }
+            for (win in appWindows) {
+                val root = runCatching { win.root }.getOrNull() ?: continue
+                if (hasFocusedEditableNode(root)) return true
+            }
+        } else {
+            val root = runCatching { rootInActiveWindow }.getOrNull()
+            if (root != null && hasFocusedEditableNode(root)) return true
         }
         return !sawFocusNode && lastFocusedViewEditable && fgPkg != null && fgPkg == lastFocusedViewPackage
+    }
+
+    private fun hasFocusedEditableNode(root: AccessibilityNodeInfo, maxNodes: Int = 96): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < maxNodes) {
+            val node = queue.removeFirst()
+            visited += 1
+            if (node.isFocused && isNodeEditable(node)) return true
+            val count = node.childCount
+            for (i in 0 until count) {
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                queue.addLast(child)
+            }
+        }
+        return false
     }
 
     private fun isOnHomeLauncher(fgPkg: String?): Boolean {
@@ -559,6 +583,15 @@ class RemapAccessibilityService : AccessibilityService() {
                     lastFocusedViewEditable = isNodeEditable(src)
                 }
             }
+        } else if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
+            val src = runCatching { event.source }.getOrNull()
+            if (src != null && isNodeEditable(src)) {
+                val srcPkg = src.packageName?.toString() ?: pkg
+                if (!srcPkg.isNullOrBlank() && srcPkg != "com.android.systemui") {
+                    lastFocusedViewPackage = srcPkg
+                    lastFocusedViewEditable = true
+                }
+            }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (!pkg.isNullOrBlank() && pkg != "com.android.systemui" && pkg != lastFocusedViewPackage) {
                 lastFocusedViewEditable = false
@@ -669,7 +702,10 @@ class RemapAccessibilityService : AccessibilityService() {
 
         fun computeServiceEventTypes(enableInteractiveWindows: Boolean): Int =
             if (enableInteractiveWindows) {
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_FOCUSED or
+                    AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
             } else {
                 0
             }

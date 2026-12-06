@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package org.mindone.snapcase.ime
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -74,7 +82,13 @@ class SnapStripImeService : InputMethodService() {
     private var editableInput = false
     private var typingActive = false
     private var userDismissed = false
-    private var hidingSelf = false
+    private var windowVisible = false
+    private var wantStripVisible = false
+    private var selfHideUntilMs = 0L
+    private var lastInputStartedAtMs = 0L
+    private var windowShownAtMs = 0L
+    private var lastShowRequestAtMs = 0L
+    private var reshowAttempts = 0
     private var physicalShiftHeld = false
     private var physicalCapsLock = false
     private var actualPasswordField = false
@@ -95,6 +109,18 @@ class SnapStripImeService : InputMethodService() {
     private var manualSwitchJob: Job? = null
     private var vibrator: Vibrator? = null
     private var powerManager: PowerManager? = null
+    private var keyguardManager: KeyguardManager? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) {
+                userDismissed = false
+                wantStripVisible = false
+                reshowAttempts = 0
+            }
+        }
+    }
 
     private val inputTarget = object : InputTarget {
         override fun setComposing(text: String) {
@@ -123,7 +149,16 @@ class SnapStripImeService : InputMethodService() {
         ImeAutoSwitchMonitor.attachImeService(this)
         lifecycleOwner.onCreate()
         powerManager = getSystemService(PowerManager::class.java)
+        keyguardManager = getSystemService(KeyguardManager::class.java)
         vibrator = getSystemService(VibratorManager::class.java)?.defaultVibrator
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
         dictManager = DictionaryPackManager.shared(applicationContext)
         personalDict = PersonalDictionary(File(applicationContext.filesDir, "ime"))
         emojiCatalog = EmojiCatalog(applicationContext)
@@ -190,6 +225,7 @@ class SnapStripImeService : InputMethodService() {
         if (explicit && (!hw || (stripEnabled && !actualPasswordField && (!showOnTypingOnly || userDismissed)))) {
             userDismissed = false
             typingActive = true
+            wantStripVisible = true
             return true
         }
         return shouldShowOnRequest(
@@ -235,16 +271,37 @@ class SnapStripImeService : InputMethodService() {
         vib.vibrate(effect, attrs)
     }
 
+    private fun hasVisibleImeWindow(): Boolean =
+        windowVisible || isInputViewShown || window?.window?.decorView?.visibility == View.VISIBLE
+
+    private fun isImeWindowVisible(): Boolean {
+        val decorVisible = window?.window?.decorView?.visibility == View.VISIBLE
+        val rootVisible = inputRoot?.let { it.isShown && it.visibility == View.VISIBLE } ?: true
+        return (windowVisible || isInputViewShown) && decorVisible && rootVisible
+    }
+
+    private fun requestSelfHide() {
+        wantStripVisible = false
+        selfHideUntilMs = SystemClock.uptimeMillis() + SELF_HIDE_GRACE_MS
+        requestHideSelf(0)
+    }
+
     private fun revealStripForTyping(force: Boolean = false) {
         if (!stripEnabled || !editableInput || (!force && actualPasswordField)) return
         if (force) userDismissed = false
         if (userDismissed) return
-        hidingSelf = false
-        val needsShow = !typingActive || !isInputViewShown || window?.isShowing != true
+        wantStripVisible = true
+        reshowAttempts = 0
+        val visible = isImeWindowVisible()
+        val needsShow = !typingActive || !visible
         typingActive = true
         if (needsShow) {
+            val now = SystemClock.uptimeMillis()
             updateInputViewShown()
-            requestShowSelf(0)
+            if (force || !visible || now - lastShowRequestAtMs >= SHOW_REQUEST_DEDUP_MS) {
+                lastShowRequestAtMs = now
+                requestShowSelf(0)
+            }
         }
     }
 
@@ -387,21 +444,54 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        windowVisible = true
+        windowShownAtMs = SystemClock.uptimeMillis()
+        selfHideUntilMs = 0L
+        reshowAttempts = 0
         styleImeWindow()
         lifecycleOwner.onStart()
+        inputRoot?.requestLayout()
+        window?.window?.decorView?.requestLayout()
     }
 
     override fun onWindowHidden() {
+        val wasWindowVisible = windowVisible
+        val shouldReshow = wantStripVisible && editableInput && stripEnabled && !actualPasswordField && !userDismissed
+        val now = SystemClock.uptimeMillis()
+        windowVisible = false
         lifecycleOwner.onStop()
-        if (!hidingSelf && editableInput && (typingActive || !showOnTypingOnly)) {
+        val keyguardLocked = keyguardManager?.let { it.isKeyguardLocked || it.isDeviceLocked } == true
+        val screenInteractive = powerManager?.isInteractive != false
+        if (shouldMarkUserDismissed(
+                editableInput = editableInput,
+                wasWindowVisible = wasWindowVisible,
+                typingActive = typingActive,
+                showOnTypingOnly = showOnTypingOnly,
+                screenInteractive = screenInteractive,
+                keyguardLocked = keyguardLocked,
+                nowMs = now,
+                selfHideUntilMs = selfHideUntilMs,
+                lastInputStartedAtMs = lastInputStartedAtMs,
+                windowShownAtMs = windowShownAtMs,
+            )
+        ) {
             userDismissed = true
+            wantStripVisible = false
         }
-        hidingSelf = false
+        selfHideUntilMs = 0L
         typingActive = false
         physicalShiftHeld = false
         processor.closeDrawer()
         publishState()
         super.onWindowHidden()
+        if (!userDismissed && shouldReshow && reshowAttempts < 1) {
+            reshowAttempts += 1
+            mainHandler.post {
+                if (wantStripVisible && editableInput && !userDismissed && !isImeWindowVisible()) {
+                    revealStripForTyping()
+                }
+            }
+        }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -421,28 +511,29 @@ class SnapStripImeService : InputMethodService() {
         longPressConsumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
         consumedDownKeys.clear()
         if (!editableInput) {
+            wantStripVisible = false
             userDismissed = false
             typingActive = false
+            reshowAttempts = 0
             processor.finishInput()
             updateInputViewShown()
-            if (isInputViewShown || window?.isShowing == true) {
-                hidingSelf = true
-                requestHideSelf(0)
+            if (hasVisibleImeWindow()) {
+                requestSelfHide()
             }
             publishState()
             return
         }
+        lastInputStartedAtMs = SystemClock.uptimeMillis()
+        userDismissed = false
         processor.startInput(isPassword, if (actualPasswordField) "" else inputTarget.textBeforeCursor(32))
         if (!restarting) {
-            userDismissed = false
+            wantStripVisible = false
             typingActive = false
+            reshowAttempts = 0
             updateInputViewShown()
-            if (showOnTypingOnly && hasHardwareKeyboard() && (isInputViewShown || window?.isShowing == true)) {
-                hidingSelf = true
-                requestHideSelf(0)
+            if (showOnTypingOnly && hasHardwareKeyboard() && hasVisibleImeWindow()) {
+                requestSelfHide()
             }
-        } else if (!isInputViewShown) {
-            userDismissed = false
         }
         publishState()
     }
@@ -450,10 +541,13 @@ class SnapStripImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         inputTokenReady = true
+        if (info != null && !editableInput && isEditableInput(info)) {
+            editableInput = true
+            editableInputActive = true
+        }
         ImeAutoSwitchMonitor.onImeStartInput(this, editableInput)
         if (ImeAutoSwitchMonitor.shouldSuppressInputView(applicationContext)) {
-            hidingSelf = true
-            requestHideSelf(0)
+            requestSelfHide()
             return
         }
         styleImeWindow()
@@ -464,9 +558,10 @@ class SnapStripImeService : InputMethodService() {
     override fun onFinishInput() {
         editableInput = false
         editableInputActive = false
-        hidingSelf = false
+        wantStripVisible = false
         userDismissed = false
         typingActive = false
+        reshowAttempts = 0
         physicalShiftHeld = false
         shiftUsedInChord = false
         shiftPressedWithAlt = false
@@ -514,6 +609,10 @@ class SnapStripImeService : InputMethodService() {
         val info = currentInputEditorInfo
         if (!stripEnabled || currentInputConnection == null || !isEditableInput(info) || isQuickSearchField(info)) {
             return super.onKeyDown(keyCode, event)
+        }
+        if (!editableInput) {
+            editableInput = true
+            editableInputActive = true
         }
         if (handleKeyDown(keyCode, event)) {
             consumedDownKeys.add(keyCode)
@@ -565,7 +664,7 @@ class SnapStripImeService : InputMethodService() {
 
         if (keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed && !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed) {
             if (event.repeatCount == 0) {
-                if (!isInputViewShown || window?.isShowing != true) {
+                if (!isImeWindowVisible()) {
                     revealStripForTyping(force = true)
                 } else if (processor.acceptSuggestionAt(0, inputTarget)) {
                     publishState()
@@ -829,6 +928,11 @@ class SnapStripImeService : InputMethodService() {
 
     override fun onDestroy() {
         inputTokenReady = false
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
+        mainHandler.removeCallbacksAndMessages(null)
         ImeAutoSwitchMonitor.detachImeService(this)
         editableInputActive = false
         detachClipboard?.invoke()
@@ -1026,6 +1130,31 @@ class SnapStripImeService : InputMethodService() {
             return if (decorHeight > 0) (decorHeight - barHeight).coerceAtLeast(0) else 0
         }
 
+        internal fun shouldMarkUserDismissed(
+            editableInput: Boolean,
+            wasWindowVisible: Boolean,
+            typingActive: Boolean,
+            showOnTypingOnly: Boolean,
+            screenInteractive: Boolean,
+            keyguardLocked: Boolean,
+            nowMs: Long,
+            selfHideUntilMs: Long,
+            lastInputStartedAtMs: Long,
+            windowShownAtMs: Long,
+        ): Boolean {
+            if (!editableInput || !wasWindowVisible) return false
+            if (!typingActive && showOnTypingOnly) return false
+            if (!screenInteractive || keyguardLocked) return false
+            if (selfHideUntilMs > 0L && nowMs <= selfHideUntilMs) return false
+            if (lastInputStartedAtMs > 0L && nowMs - lastInputStartedAtMs in 0..INPUT_START_HIDE_GRACE_MS) return false
+            if (windowShownAtMs > 0L && nowMs - windowShownAtMs in 0..WINDOW_SHOWN_DISMISS_GRACE_MS) return false
+            return true
+        }
+
         private const val LONG_PRESS_MIN_HOLD_MS = 350L
+        private const val SELF_HIDE_GRACE_MS = 1000L
+        private const val INPUT_START_HIDE_GRACE_MS = 750L
+        private const val WINDOW_SHOWN_DISMISS_GRACE_MS = 400L
+        private const val SHOW_REQUEST_DEDUP_MS = 50L
     }
 }

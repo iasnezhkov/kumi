@@ -138,7 +138,10 @@ class BackspacePolicyTest {
 
         assertEquals(0, RemapAccessibilityService.computeServiceEventTypes(enableInteractiveWindows = false))
         assertEquals(
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_FOCUSED or
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
             RemapAccessibilityService.computeServiceEventTypes(enableInteractiveWindows = true),
         )
     }
