@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">Confirmer sur le clavier de l’étui</string>
     <string name="kumi_presence_tier1_body">Maintenez Shift + Retour arrière sur le clavier de l’étui pendant 2 secondes pour autoriser cette action.</string>
     <string name="kumi_presence_tier2_body">Maintenez Maj + Retour arrière sur le clavier de la coque pendant 2 secondes pour confirmer cette action de sécurité.</string>
+    <string name="kumi_presence_waiting">En attente de confirmation… %1$d s</string>
     <string name="kumi_security_title">Appairage d\'hôte et sécurité</string>
     <string name="kumi_security_paired">Appairé</string>
     <string name="kumi_security_unpaired">Non appairé</string>

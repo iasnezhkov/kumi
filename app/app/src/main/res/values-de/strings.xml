@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">Auf Case-Tastatur bestätigen</string>
     <string name="kumi_presence_tier1_body">Halte Shift + Backspace auf der Case-Tastatur 2 Sekunden gedrückt, um diese Aktion zu erlauben.</string>
     <string name="kumi_presence_tier2_body">Halten Sie Shift + Backspace auf der Case-Tastatur 2 Sekunden lang gedrückt, um diese Sicherheitsaktion zu bestätigen.</string>
+    <string name="kumi_presence_waiting">Warte auf Bestätigung… %1$d s</string>
     <string name="kumi_security_title">Host-Kopplung &amp; Sicherheit</string>
     <string name="kumi_security_paired">Gekoppelt</string>
     <string name="kumi_security_unpaired">Nicht gekoppelt</string>

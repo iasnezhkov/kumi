@@ -575,4 +575,109 @@ class InstallFlowTest {
         assertEquals(listOf("rebootFromService"), rig.bridge.calls)
         assertFalse(rig.service.held)
     }
+
+    @Test
+    fun anUpdateWaitsForPresenceBeforeWritingAndAutoContinues() = runTest {
+        val rig = Rig(this, CaseKind.KUMI, simulated = true)
+        var restarted = false
+        var confirmed = false
+        val target = FirmwarePackage(FirmwareSource.RELEASE, "kumi-0.2.0.kumi", PackageInfo(KumiVersion(0, 2, 0), 2, "t", 1, 1, "00"), rig.pkg.file)
+        val bridge = object : CaseBridge(rig.port) {
+            override fun update(link: KumiLink, pkg: ByteArray, key: String, progress: KumiProgress?): String =
+                if (confirmed) """{"ok":{"slot":"B","state":"Trial","version":{"major":0,"minor":2,"patch":0},"size":1}}"""
+                else """{"err":{"kind":"Case","detail":"PresenceRequired"}}"""
+        }
+        bridge.handlers["system/presence"] = { """{"ok":{"tier":0,"remaining_ms":0,"passthrough":false}}""" }
+        bridge.handlers["system/reboot"] = { restarted = true; """{"ok":{"Ok":null}}""" }
+        bridge.handlers["system/slots"] = {
+            if (restarted) """{"ok":{"booted":"B","slots":[{"slot":"A","state":"Confirmed","version":null,"size":1},{"slot":"B","state":"Confirmed","version":null,"size":1}]}}"""
+            else """{"ok":${CaseBridge.SLOTS}}"""
+        }
+        bridge.handlers["device/info"] = { """{"ok":${CaseBridge.DEVICE.replace("\"minor\":1", if (restarted) "\"minor\":2" else "\"minor\":1")}}""" }
+        val waited = mutableListOf<Pair<Int, Long>>()
+        val access = object : KumiAccess {
+            var c: KumiClient? = null
+            override suspend fun client(): KumiClient? = c ?: KumiClient(bridge, rig.port.openKumi()).also { c = it }
+            override fun disconnect() { c = null }
+            override suspend fun reload() {}
+            override suspend fun awaitFlowPresence(
+                tier: Int,
+                minRemainingMs: Long,
+                isCancelled: () -> Boolean,
+                onTick: (Int, Int) -> Unit,
+            ): PresenceOutcome {
+                waited += tier to minRemainingMs
+                onTick(45, 60)
+                confirmed = true
+                return PresenceOutcome.CONFIRMED
+            }
+        }
+        val flow = InstallFlow(this, StandardTestDispatcher(testScheduler), bridge, rig.port, rig.service, access, rig.store, rig.backups, { "" })
+        flow.update(target)
+        advanceUntilIdle()
+        assertEquals(FlowStep.DONE, flow.state.value?.step)
+        assertEquals(listOf(1 to InstallFlow.MIN_UPDATE_PRESENCE_MS), waited)
+        assertNull(flow.state.value?.presenceWait)
+    }
+
+    @Test
+    fun cancellingPresencePromptClosesUpdateCleanlyWithoutError() = runTest {
+        val rig = Rig(this, CaseKind.KUMI, simulated = true)
+        val target = FirmwarePackage(FirmwareSource.RELEASE, "kumi-0.2.0.kumi", PackageInfo(KumiVersion(0, 2, 0), 2, "t", 1, 1, "00"), rig.pkg.file)
+        val bridge = CaseBridge(rig.port)
+        bridge.handlers["system/presence"] = { """{"ok":{"tier":0,"remaining_ms":0,"passthrough":false}}""" }
+        val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val resume = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val access = object : KumiAccess {
+            var c: KumiClient? = null
+            override suspend fun client(): KumiClient? = c ?: KumiClient(bridge, rig.port.openKumi()).also { c = it }
+            override fun disconnect() { c = null }
+            override suspend fun reload() {}
+            override suspend fun awaitFlowPresence(
+                tier: Int,
+                minRemainingMs: Long,
+                isCancelled: () -> Boolean,
+                onTick: (Int, Int) -> Unit,
+            ): PresenceOutcome {
+                onTick(59, 60)
+                waiting.complete(Unit)
+                resume.await()
+                return if (isCancelled()) PresenceOutcome.CANCELLED else PresenceOutcome.TIMED_OUT
+            }
+        }
+        val flow = InstallFlow(this, StandardTestDispatcher(testScheduler), bridge, rig.port, rig.service, access, rig.store, rig.backups, { "" })
+        flow.update(target)
+        advanceUntilIdle()
+        assertTrue(waiting.isCompleted)
+        assertEquals(FlowPresenceWait(1, 59, 60), flow.state.value?.presenceWait)
+        flow.cancelPresence()
+        resume.complete(Unit)
+        advanceUntilIdle()
+        assertNull(flow.state.value)
+    }
+
+    @Test
+    fun presenceTimeoutSetsPresenceRequiredNotice() = runTest {
+        val rig = Rig(this, CaseKind.KUMI, simulated = true)
+        val target = FirmwarePackage(FirmwareSource.RELEASE, "kumi-0.2.0.kumi", PackageInfo(KumiVersion(0, 2, 0), 2, "t", 1, 1, "00"), rig.pkg.file)
+        val bridge = CaseBridge(rig.port)
+        bridge.handlers["system/presence"] = { """{"ok":{"tier":0,"remaining_ms":0,"passthrough":false}}""" }
+        val access = object : KumiAccess {
+            var c: KumiClient? = null
+            override suspend fun client(): KumiClient? = c ?: KumiClient(bridge, rig.port.openKumi()).also { c = it }
+            override fun disconnect() { c = null }
+            override suspend fun reload() {}
+            override suspend fun awaitFlowPresence(
+                tier: Int,
+                minRemainingMs: Long,
+                isCancelled: () -> Boolean,
+                onTick: (Int, Int) -> Unit,
+            ): PresenceOutcome = PresenceOutcome.TIMED_OUT
+        }
+        val flow = InstallFlow(this, StandardTestDispatcher(testScheduler), bridge, rig.port, rig.service, access, rig.store, rig.backups, { "" })
+        flow.update(target)
+        advanceUntilIdle()
+        assertEquals(FlowStep.FAILED, flow.state.value?.step)
+        assertEquals(FlowNotice.PRESENCE_REQUIRED, flow.state.value?.notice)
+    }
 }

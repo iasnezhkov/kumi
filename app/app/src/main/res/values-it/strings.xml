@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">Conferma sulla tastiera della cover</string>
     <string name="kumi_presence_tier1_body">Tieni premuto Shift + Backspace sulla tastiera della cover per 2 secondi per consentire questa azione.</string>
     <string name="kumi_presence_tier2_body">Tieni premuto Shift + Backspace sulla tastiera della cover per 2 secondi per confermare questa azione di sicurezza.</string>
+    <string name="kumi_presence_waiting">In attesa di conferma… %1$d s</string>
     <string name="kumi_security_title">Abbinamento host e sicurezza</string>
     <string name="kumi_security_paired">Abbinato</string>
     <string name="kumi_security_unpaired">Non abbinato</string>

@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">Підтвердьте на клавіатурі чохла</string>
     <string name="kumi_presence_tier1_body">Утримуйте Shift + Backspace на клавіатурі чохла 2 секунди, щоб підтвердити дію.</string>
     <string name="kumi_presence_tier2_body">Утримуйте Shift + Backspace на клавіатурі кейса 2 секунди, щоб підтвердити цю дію безпеки.</string>
+    <string name="kumi_presence_waiting">Очікування підтвердження… %1$d с</string>
     <string name="kumi_security_title">Прив\'язка хоста та безпека</string>
     <string name="kumi_security_paired">Прив\'язано</string>
     <string name="kumi_security_unpaired">Не прив\'язано</string>

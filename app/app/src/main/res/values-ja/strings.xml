@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">ケースのキーボードで確認</string>
     <string name="kumi_presence_tier1_body">この操作を許可するには、ケースのキーボードで Shift + Backspace を2秒間押し続けてください。</string>
     <string name="kumi_presence_tier2_body">このセキュリティ操作を確認するため、ケースのキーボードで Shift + Backspace を 2 秒間長押ししてください。</string>
+    <string name="kumi_presence_waiting">確認を待っています… %1$d 秒</string>
     <string name="kumi_security_title">ホストペアリングとセキュリティ</string>
     <string name="kumi_security_paired">ペアリング済み</string>
     <string name="kumi_security_unpaired">未ペアリング</string>

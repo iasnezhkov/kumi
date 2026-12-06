@@ -35,8 +35,18 @@ enum class FlowNotice {
             failure.kind == "Case" && failure.detail == "PresenceRequired" -> PRESENCE_REQUIRED
             else -> null
         }
+
+        fun of(error: Throwable): FlowNotice? = when {
+            error is CaseErrorException && error.error == CaseError.PresenceRequired -> PRESENCE_REQUIRED
+            error is BridgeException -> of(error.failure)
+            else -> null
+        }
     }
 }
+
+data class FlowPresenceWait(val tier: Int, val remainingSec: Int, val totalSec: Int)
+
+enum class PresenceOutcome { CONFIRMED, CANCELLED, TIMED_OUT }
 
 data class FlowState(
     val kind: FlowKind,
@@ -50,6 +60,7 @@ data class FlowState(
     val replug: Boolean = false,
     val notice: FlowNotice? = null,
     val failedAt: FlowStep? = null,
+    val presenceWait: FlowPresenceWait? = null,
 ) {
     val busy: Boolean get() = step != FlowStep.DONE && step != FlowStep.FAILED
 }
@@ -68,6 +79,16 @@ interface KumiAccess {
     suspend fun reload()
     suspend fun ensureAuthenticated() {}
     suspend fun awaitPresence(tier: Int): Boolean = false
+    suspend fun awaitFlowPresence(
+        tier: Int,
+        minRemainingMs: Long = 0L,
+        isCancelled: () -> Boolean = { false },
+        onTick: (Int, Int) -> Unit = { _, _ -> },
+    ): PresenceOutcome = when {
+        awaitPresence(tier) -> PresenceOutcome.CONFIRMED
+        isCancelled() -> PresenceOutcome.CANCELLED
+        else -> PresenceOutcome.TIMED_OUT
+    }
 }
 
 class BackupStore(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
@@ -198,7 +219,16 @@ class InstallFlow(
         if (p != null) scope.launch(dispatcher) { p.lease.close() }
     }
 
+    private class FlowCancelledException : Exception()
+
+    @Volatile private var presenceCancelled = false
+
+    fun cancelPresence() {
+        presenceCancelled = true
+    }
+
     fun closeNow() {
+        presenceCancelled = true
         val p = pending
         pending = null
         _state.value = null
@@ -209,15 +239,52 @@ class InstallFlow(
         if (busy) return
         val stale = pending
         pending = null
+        presenceCancelled = false
         _state.value = FlowState(kind, FlowStep.PREPARING, target = target)
         scope.launch(dispatcher) {
             if (!port.simulated) onFlashAudioFocus(true)
             try {
                 stale?.lease?.close()
-                runCatching { block() }.onFailure { failed(kind, it) }
+                runCatching { block() }.onFailure { err ->
+                    if (err is FlowCancelledException) {
+                        val p = pending
+                        pending = null
+                        p?.let { runCatching { it.lease.close() } }
+                        _state.value = null
+                        if (kind == FlowKind.UPDATE) {
+                            runCatching { kumi.reload() }
+                        }
+                    } else {
+                        failed(kind, err)
+                    }
+                }
             } finally {
                 if (!port.simulated) onFlashAudioFocus(false)
             }
+        }
+    }
+
+    private suspend fun waitForPresence(kind: FlowKind, step: FlowStep, tier: Int, minRemainingMs: Long = 0L): Boolean {
+        presenceCancelled = false
+        val totalSec = FLOW_PRESENCE_TOTAL_SEC
+        _state.update { FlowState(kind, step, progress = null, target = it?.target, presenceWait = FlowPresenceWait(tier, totalSec, totalSec)) }
+        return try {
+            val outcome = kumi.awaitFlowPresence(
+                tier = tier,
+                minRemainingMs = minRemainingMs,
+                isCancelled = { presenceCancelled },
+            ) { rem, total ->
+                _state.update { s ->
+                    s?.takeIf { it.busy }?.copy(presenceWait = FlowPresenceWait(tier, rem, total))
+                }
+            }
+            when (outcome) {
+                PresenceOutcome.CONFIRMED -> true
+                PresenceOutcome.CANCELLED -> throw FlowCancelledException()
+                PresenceOutcome.TIMED_OUT -> false
+            }
+        } finally {
+            _state.update { s -> s?.copy(presenceWait = null) }
         }
     }
 
@@ -248,7 +315,7 @@ class InstallFlow(
         _state.update {
             FlowState(
                 kind, FlowStep.FAILED, target = it?.target, failure = failure, error = error.message ?: error.toString(),
-                resumable = resumable, replug = error is ReplugException, notice = FlowNotice.of(failure),
+                resumable = resumable, replug = error is ReplugException, notice = FlowNotice.of(error),
                 failedAt = it?.step?.takeIf { s -> s != FlowStep.FAILED && s != FlowStep.DONE },
             )
         }
@@ -291,11 +358,12 @@ class InstallFlow(
         backups.prune(keepPaths, demo = port.simulated)
     }
 
-    private suspend fun rebootToBootRom(client: KumiClient) {
+    private suspend fun rebootToBootRom(kind: FlowKind, client: KumiClient) {
         try {
             client.reboot(RebootTarget.BootRom)
         } catch (err: CaseErrorException) {
-            if (err.error != CaseError.PresenceRequired || !kumi.awaitPresence(2)) throw err
+            if (err.error != CaseError.PresenceRequired || !waitForPresence(kind, FlowStep.ENTERING_SERVICE, tier = 2)) throw err
+            step(kind, FlowStep.ENTERING_SERVICE)
             client.reboot(RebootTarget.BootRom)
         }
     }
@@ -303,7 +371,7 @@ class InstallFlow(
     private suspend fun leaveRamKumi() {
         val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
         if (client.slots().booted != null) throw IllegalStateException("Kumi is already installed on this case; update it instead")
-        rebootToBootRom(client)
+        rebootToBootRom(FlowKind.INSTALL, client)
         kumi.disconnect()
     }
 
@@ -354,7 +422,7 @@ class InstallFlow(
         if (port.kind() == CaseKind.KUMI) {
             val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
             activeSerial = runCatching { client.deviceInfo().serialText }.getOrNull()
-            rebootToBootRom(client)
+            rebootToBootRom(FlowKind.RESTORE, client)
             kumi.disconnect()
         }
         val lease = service.enter(SERVICE_WAIT_MS, sendEntry = false)
@@ -427,16 +495,24 @@ class InstallFlow(
             (this is BridgeException && failure.kind == "Case" && failure.detail == "PresenceRequired")
 
     private suspend fun doUpdate(pkg: FirmwarePackage) {
-        step(FlowKind.UPDATE, FlowStep.WRITING, 0f)
         kumi.ensureAuthenticated()
         val client = kumi.client() ?: throw IllegalStateException("The case is not connected")
         if (client.slots().running?.state != SlotState.Confirmed) {
             throw IllegalStateException("The running firmware is not confirmed yet; confirm or restart it before updating")
         }
+        val currentPresence = runCatching { client.presence() }.getOrNull()
+        val readyForWrite = currentPresence == null ||
+            currentPresence.tier == 1 ||
+            (currentPresence.tier >= 2 && currentPresence.remainingMs >= MIN_UPDATE_PRESENCE_MS)
+        if (!readyForWrite && !waitForPresence(FlowKind.UPDATE, FlowStep.WRITING, tier = 1, minRemainingMs = MIN_UPDATE_PRESENCE_MS)) {
+            throw CaseErrorException(CaseError.PresenceRequired)
+        }
+        step(FlowKind.UPDATE, FlowStep.WRITING, 0f)
         val written = try {
             client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
         } catch (err: Exception) {
-            if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
+            if (err.isPresenceRequired() && waitForPresence(FlowKind.UPDATE, FlowStep.WRITING, tier = 1, minRemainingMs = MIN_UPDATE_PRESENCE_MS)) {
+                step(FlowKind.UPDATE, FlowStep.WRITING, 0f)
                 client.update(pkg.bytes(), publicKey(), progress(FlowKind.UPDATE, FlowStep.WRITING))
             } else {
                 throw err
@@ -446,7 +522,8 @@ class InstallFlow(
         try {
             client.reboot(RebootTarget.Normal)
         } catch (err: Exception) {
-            if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
+            if (err.isPresenceRequired() && waitForPresence(FlowKind.UPDATE, FlowStep.RESTARTING, tier = 1)) {
+                step(FlowKind.UPDATE, FlowStep.RESTARTING)
                 client.reboot(RebootTarget.Normal)
             } else {
                 throw err
@@ -468,7 +545,8 @@ class InstallFlow(
             try {
                 fresh.confirmBoot()
             } catch (err: Exception) {
-                if (err.isPresenceRequired() && kumi.awaitPresence(1)) {
+                if (err.isPresenceRequired() && waitForPresence(FlowKind.UPDATE, FlowStep.CONFIRMING, tier = 1)) {
+                    step(FlowKind.UPDATE, FlowStep.CONFIRMING)
                     val refreshed = fresh.slots().running
                     if (refreshed?.slot == written.slot && refreshed.state == SlotState.Trial) {
                         fresh.confirmBoot()
@@ -506,6 +584,8 @@ class InstallFlow(
         const val REENUMERATE_MS = 5_000L
         const val REBOOT_GRACE_MS = 8_000L
         const val FLASH_BYTES = 4L * 1024 * 1024
+        const val MIN_UPDATE_PRESENCE_MS = 25_000L
+        const val FLOW_PRESENCE_TOTAL_SEC = 60
 
         const val UNKNOWN_GATE = "Unknown"
 

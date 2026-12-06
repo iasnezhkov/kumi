@@ -1032,6 +1032,7 @@
     <string name="kumi_presence_title">Confirm on case keyboard</string>
     <string name="kumi_presence_tier1_body">Hold Shift + Backspace on the case keyboard for 2 seconds to allow this action.</string>
     <string name="kumi_presence_tier2_body">Hold Shift + Backspace on the case keyboard for 2 seconds to confirm this security action.</string>
+    <string name="kumi_presence_waiting">Waiting for confirmation… %1$d s</string>
     <string name="kumi_security_title">Host pairing &amp; security</string>
     <string name="kumi_security_paired">Paired</string>
     <string name="kumi_security_unpaired">Unpaired</string>

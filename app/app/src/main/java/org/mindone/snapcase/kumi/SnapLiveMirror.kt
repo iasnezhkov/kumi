@@ -51,6 +51,7 @@ object SnapLiveMirror {
     private const val KEY_UPDATE = "update_available"
     private const val KEY_UPDATED_AT = "updated_at_ms"
     private const val KEY_CONTROLS_ALLOWED = "controls_allowed"
+    private const val KEY_HW_MEDIA_GESTURES = "hardware_media_gestures_active"
 
     private val _snapshot = MutableStateFlow(KumiLiveSnapshot())
     val snapshot: StateFlow<KumiLiveSnapshot> = _snapshot.asStateFlow()
@@ -68,7 +69,20 @@ object SnapLiveMirror {
     private val persistScheduled = AtomicBoolean(false)
 
     fun bindContext(context: Context) {
-        appContext = context.applicationContext
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (!_snapshot.value.connected) {
+            hardwareMediaGesturesActive = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HW_MEDIA_GESTURES, hardwareMediaGesturesActive)
+        }
+    }
+
+    fun isHardwareMediaGesturesActive(context: Context): Boolean {
+        if (_snapshot.value.connected) return hardwareMediaGesturesActive
+        val cached = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HW_MEDIA_GESTURES, false)
+        return hardwareMediaGesturesActive || cached
     }
 
     fun bindSession(session: KumiSession?) {
@@ -99,7 +113,18 @@ object SnapLiveMirror {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_CONTROLS_ALLOWED, false)
 
     fun update(state: KumiState, kind: CaseKind = if (state.connected) CaseKind.KUMI else CaseKind.NONE) {
-        hardwareMediaGesturesActive = state.connected && state.mediaGestures?.enabled == true
+        val hwMedia = state.connected && state.mediaGestures?.enabled == true
+        hardwareMediaGesturesActive = hwMedia
+        if (state.connected && state.mediaGestures != null) {
+            appContext?.let { ctx ->
+                persistExecutor.execute {
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_HW_MEDIA_GESTURES, hwMedia)
+                        .apply()
+                }
+            }
+        }
         val kb = state.keyboard
         val audio = state.audio
         val stream = audio?.stream

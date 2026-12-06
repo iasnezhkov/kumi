@@ -350,6 +350,7 @@ pub struct Engine {
     one_shot_until_ms: u32,
     one_shot_armed: bool,
     one_shot_used_mods: u8,
+    one_shot_applied: Option<(u8, Action)>,
     macro_steps: Deque<(u8, u8), MACRO_QUEUE_CAPACITY>,
     macro_active: Option<(u8, u8)>,
     macro_ready_at: Option<u32>,
@@ -385,6 +386,7 @@ impl Engine {
             one_shot_until_ms: 0,
             one_shot_armed: false,
             one_shot_used_mods: 0,
+            one_shot_applied: None,
             macro_steps: Deque::new(),
             macro_active: None,
             macro_ready_at: None,
@@ -613,14 +615,25 @@ impl Engine {
             }
             Action::Key(usage) => {
                 self.mark_one_shot_used();
-                let extra = self.consume_one_shot() | self.apply_caps_word(usage);
+                let os = self.consume_one_shot();
+                let cw = self.apply_caps_word(usage);
+                let extra = os | cw;
+                if os != 0 {
+                    let base = if cw != 0 { Action::KeyWithModifiers { usage, modifiers: cw } } else { Action::Key(usage) };
+                    self.one_shot_applied = Some((source, base));
+                }
                 if extra != 0 {
                     self.held[usize::from(source)] = Action::KeyWithModifiers { usage, modifiers: extra };
                 }
             }
             Action::KeyWithModifiers { usage, modifiers } => {
                 self.mark_one_shot_used();
-                let extra = self.consume_one_shot() | self.apply_caps_word(usage);
+                let os = self.consume_one_shot();
+                let cw = self.apply_caps_word(usage);
+                let extra = os | cw;
+                if os != 0 {
+                    self.one_shot_applied = Some((source, Action::KeyWithModifiers { usage, modifiers: modifiers | cw }));
+                }
                 if extra != 0 {
                     self.held[usize::from(source)] = Action::KeyWithModifiers { usage, modifiers: modifiers | extra };
                 }
@@ -743,6 +756,7 @@ impl Engine {
         if transport_only {
             return false;
         }
+        self.last_typing_ms = Some(now_ms);
         let _ = self.macro_steps.push_back((source, 0));
         let _ = self.step_macro(now_ms);
         true
@@ -793,6 +807,7 @@ impl Engine {
             self.media_tap_candidate = None;
             if !transport_only && self.is_pressed(source) {
                 self.held[usize::from(source)] = Action::Key(source);
+                self.last_typing_ms = Some(now_ms);
                 changed = true;
             }
         }
@@ -990,6 +1005,9 @@ impl Engine {
                 self.one_shot_used_mods &= !mods;
             }
             self.set_pressed(source, false);
+            if self.one_shot_applied.is_some_and(|(s, _)| s == source) {
+                self.one_shot_applied = None;
+            }
             self.consumer_order.retain(|s| *s != source);
             if self.volume_repeat.is_some_and(|(s, _, _)| s == source) {
                 self.volume_repeat = None;
@@ -1027,6 +1045,11 @@ impl Engine {
             }
         }
         if !newly_pressed.is_empty() {
+            if let Some((prev_src, prev_base)) = self.one_shot_applied.take()
+                && self.is_pressed(prev_src)
+            {
+                self.held[usize::from(prev_src)] = prev_base;
+            }
             self.promote_all_pending();
             if self.media_tap_candidate.is_some() {
                 if let Some((cand, _)) = self.media_tap_candidate.take()
@@ -1034,6 +1057,9 @@ impl Engine {
                     && self.is_pressed(cand)
                 {
                     self.held[usize::from(cand)] = Action::Key(cand);
+                    if !transport_only {
+                        self.last_typing_ms = Some(now_ms);
+                    }
                 }
                 self.media_last_shift_tap_ms = None;
             }
@@ -1115,7 +1141,11 @@ impl Engine {
                         let other_held = self.pressed.iter().any(|&word| word != 0);
                         if !other_held {
                             if source == KEY_LSHIFT && action == Action::Modifiers(LSHIFT_BIT) {
-                                self.media_tap_candidate = Some((KEY_LSHIFT, now_ms));
+                                if self.is_media_idle(keymap, now_ms) {
+                                    self.media_tap_candidate = Some((KEY_LSHIFT, now_ms));
+                                } else {
+                                    self.media_last_shift_tap_ms = None;
+                                }
                             } else if (source == KEY_BACKSPACE || source == KEY_SPACE) && action == Action::Key(source) {
                                 if let Some((def_src, released_at)) = self.media_deferred
                                     && def_src == source
@@ -1139,6 +1169,9 @@ impl Engine {
                                     self.media_tap_candidate = Some((source, now_ms));
                                     let _ = output.events.push(Event { source, pressed: true, layer, action });
                                     continue;
+                                }
+                                if !transport_only {
+                                    self.last_typing_ms = Some(now_ms);
                                 }
                             }
                         }
@@ -1600,11 +1633,40 @@ mod tests {
         assert_eq!(bs2.consumer, 0);
 
         let _ = engine.process_at(&map, &keys(&[], 0), 6_230);
-        let single_sp = engine.process_at(&map, &keys(&[SPACE], 0), 9_000);
+        let shift1 = engine.process_at(&map, &keys(&[], LSHIFT_BIT), 6_300);
+        assert_eq!(shift1.consumer, 0);
+        let _ = engine.process_at(&map, &keys(&[], 0), 6_330);
+        let _ = engine.process_at(&map, &keys(&[], LSHIFT_BIT), 6_400);
+        let shift2 = engine.process_at(&map, &keys(&[], 0), 6_430);
+        assert_eq!(shift2.consumer, 0);
+
+        for i in 0..5u32 {
+            let t = 6_600 + i * 350;
+            let bs = engine.process_at(&map, &keys(&[KEY_BACKSPACE], 0), t);
+            assert_eq!(bs.keyboard.keys[0], KEY_BACKSPACE);
+            assert_eq!(bs.consumer, 0);
+            let _ = engine.process_at(&map, &keys(&[], 0), t + 30);
+        }
+
+        let single_sp = engine.process_at(&map, &keys(&[SPACE], 0), 10_000);
         assert_eq!(single_sp.keyboard, KeyboardReport::default());
-        let _ = engine.process_at(&map, &keys(&[], 0), 9_030);
-        let flushed = engine.tick(&map, 9_030 + 320).unwrap();
+        let _ = engine.process_at(&map, &keys(&[], 0), 10_030);
+        let flushed = engine.tick(&map, 10_030 + 320).unwrap();
         assert_eq!(flushed.keyboard.keys[0], SPACE);
+    }
+
+    #[test]
+    fn one_shot_modifier_does_not_leak_onto_overlapping_rollover_key() {
+        let mut map = keymap();
+        map.set(0, LSHIFT, Action::OneShotMod(LSHIFT_BIT)).unwrap();
+        let mut engine = Engine::new();
+        let _ = engine.process_at(&map, &keys(&[], LSHIFT_BIT), 0);
+        let _ = engine.process_at(&map, &keys(&[], 0), 40);
+        let first = engine.process_at(&map, &keys(&[A], 0), 100);
+        assert_eq!(first.keyboard, KeyboardReport { modifiers: LSHIFT_BIT, keys: [A, 0, 0, 0, 0, 0] });
+        let rollover = engine.process_at(&map, &keys(&[A, B], 0), 115);
+        assert_eq!(rollover.keyboard, KeyboardReport { modifiers: 0, keys: [A, B, 0, 0, 0, 0] });
+        let _ = engine.process_at(&map, &keys(&[], 0), 140);
     }
 
     #[test]

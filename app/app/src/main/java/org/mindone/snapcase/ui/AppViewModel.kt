@@ -192,7 +192,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .drop(1)
                 .filter { it.first }
-                .collect { catalog.checkReleases() }
+                .collect { catalog.checkReleases(force = false) }
+        }
+        viewModelScope.launch {
+            kumi.confirmedLineOut.collect { confirmed ->
+                if (confirmed != null && LineOutVolumePolicy.shouldClearSavedSnapshot(confirmed.simulated, confirmed.lineOut)) {
+                    clearLineOutVolumeSnapshot()
+                }
+            }
         }
         viewModelScope.launch {
             kumi.state
@@ -261,6 +268,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reloadCatalog() {
         catalog.reload(prefs.settings.value.demoMode, kumi.kind.value == CaseKind.KUMI)
+    }
+
+    private fun clearLineOutVolumeSnapshot() {
+        val store = getApplication<Application>().getSharedPreferences(LINE_OUT_PREFS, Context.MODE_PRIVATE)
+        if (store.contains(KEY_PRE_LINE_OUT_VOL) || store.contains(KEY_PRE_LINE_OUT_MAX)) {
+            store.edit()
+                .remove(KEY_PRE_LINE_OUT_VOL)
+                .remove(KEY_PRE_LINE_OUT_MAX)
+                .apply()
+        }
     }
 
     fun applyLineOutVolume(enabled: Boolean) {

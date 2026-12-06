@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -555,6 +556,7 @@ fun SnapApp(
                 kumiState.presencePrompt?.let { prompt ->
                     AlertDialog(
                         onDismissRequest = { viewModel.kumi.dismissPresencePrompt() },
+                        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
                         title = { Text(stringResource(R.string.kumi_presence_title)) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

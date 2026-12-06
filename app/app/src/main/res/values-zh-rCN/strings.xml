@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">请在保护壳键盘上确认</string>
     <string name="kumi_presence_tier1_body">请在保护壳键盘上按住 Shift + Backspace 2 秒以允许此操作。</string>
     <string name="kumi_presence_tier2_body">请在保护壳键盘上按住 Shift + Backspace 2 秒以确认此安全操作。</string>
+    <string name="kumi_presence_waiting">正在等待确认… %1$d 秒</string>
     <string name="kumi_security_title">主机配对与安全</string>
     <string name="kumi_security_paired">已配对</string>
     <string name="kumi_security_unpaired">未配对</string>

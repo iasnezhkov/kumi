@@ -8,11 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -291,6 +294,7 @@ fun KumiFirmwareScreen(
                     flows.close()
                     onOpenHome()
                 },
+                onCancelPresence = flows::cancelPresence,
             )
         }
         return
@@ -334,6 +338,7 @@ fun KumiFirmwareScreen(
                             canPair = Routing.canOfferPairing(state),
                             paired = state.connected && state.authStatus?.sessionPaired == true,
                             onPair = { kumi.pairThisPhone() },
+                            onCancelPresence = flows::cancelPresence,
                         )
                     }
                 }
@@ -500,7 +505,7 @@ fun KumiFirmwareScreen(
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 state = listState,
-                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.error != null) {
@@ -519,6 +524,7 @@ fun KumiFirmwareScreen(
                             canPair = Routing.canOfferPairing(state),
                             paired = state.connected && state.authStatus?.sessionPaired == true,
                             onPair = { kumi.pairThisPhone() },
+                            onCancelPresence = flows::cancelPresence,
                         )
                     }
                 }
@@ -927,14 +933,14 @@ private fun UpdatesCenterCard(
         }
         if (firmware.noReleases) Note(stringResource(R.string.kumi_releases_none))
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!demo) {
                 UpdateSummaryTile(
                     label = stringResource(R.string.kumi_updates_app_section),
                     version = "v${BuildConfig.VERSION_NAME}",
                     status = appUpdate?.let { "→ ${it.displayVersion}" } ?: stringResource(R.string.kumi_updates_up_to_date_short),
                     highlighted = appUpdate != null,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
             UpdateSummaryTile(
@@ -946,7 +952,7 @@ private fun UpdatesCenterCard(
                     else -> stringResource(R.string.kumi_case_absent)
                 },
                 highlighted = pendingFwVersion != null,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
 
@@ -1196,9 +1202,26 @@ private fun UpdateSummaryTile(
         modifier = modifier,
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(version, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fg.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    version,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             Text(
                 status,
@@ -1467,6 +1490,7 @@ private fun FlowCard(
     canPair: Boolean = false,
     paired: Boolean = false,
     onPair: () -> Unit = {},
+    onCancelPresence: () -> Unit = {},
 ) {
     val failed = flow.step == FlowStep.FAILED
     val done = flow.step == FlowStep.DONE
@@ -1529,12 +1553,59 @@ private fun FlowCard(
                 }
             }
             if (!failed && !done) {
-                val progress = flow.progress
-                if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
-                flow.label?.let { Note(it, cardContent.copy(alpha = 0.80f)) }
+                val presence = flow.presenceWait
+                if (presence != null) {
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.38f)),
+                    ) {
+                        Row(
+                            Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_keyboard),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(top = 2.dp).size(20.dp),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    stringResource(R.string.kumi_presence_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                Text(
+                                    stringResource(
+                                        if (presence.tier >= 2) R.string.kumi_presence_tier2_body else R.string.kumi_presence_tier1_body,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { (presence.remainingSec.toFloat() / presence.totalSec.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    stringResource(R.string.kumi_presence_waiting, presence.remainingSec),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val progress = flow.progress
+                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    flow.label?.let { Note(it, cardContent.copy(alpha = 0.80f)) }
+                }
                 val serviceModeBusy = (flow.kind == FlowKind.INSTALL || flow.kind == FlowKind.RESTORE) &&
-                    flow.step in setOf(FlowStep.ENTERING_SERVICE, FlowStep.BACKING_UP, FlowStep.WRITING)
+                    flow.step in setOf(FlowStep.ENTERING_SERVICE, FlowStep.BACKING_UP, FlowStep.WRITING) &&
+                    presence == null
                 if (serviceModeBusy) {
                     Surface(
                         Modifier.fillMaxWidth(),
@@ -1623,7 +1694,9 @@ private fun FlowCard(
                 }
             }
             if (failed) {
-                Text(flow.error ?: "", style = MaterialTheme.typography.bodyMedium)
+                if (flow.notice == null) {
+                    Text(flow.error ?: "", style = MaterialTheme.typography.bodyMedium)
+                }
                 flow.failure?.let { failure ->
                     failure.label?.let { Note(stringResource(R.string.kumi_flow_failed_at, it)) }
                     val boots = listOfNotNull(failure.bootsBefore, failure.bootsAfter).distinct()
@@ -1637,7 +1710,9 @@ private fun FlowCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (pairingEligible && canPair) {
+                if (flow.presenceWait != null && !failed && !done) {
+                    OutlinedButton(onClick = onCancelPresence) { Text(stringResource(R.string.action_cancel)) }
+                } else if (pairingEligible && canPair) {
                     Button(onClick = onPair) { Text(stringResource(R.string.kumi_security_pair_action)) }
                     if (flow.kind == FlowKind.INSTALL) {
                         OutlinedButton(onClick = onOpenHome) { Text(stringResource(R.string.kumi_flow_open_kumi)) }

@@ -2,11 +2,14 @@
 package org.mindone.snapcase.remap
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.input.InputManager
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
@@ -99,6 +102,8 @@ class RemapAccessibilityService : AccessibilityService() {
     @Volatile
     private var mediaDoubleTap = true
     @Volatile
+    private var interactiveWindowTracking = false
+    @Volatile
     private var backspaceExcluded: Set<String> = SettingsRepository.DEFAULT_BACKSPACE_EXCLUDED
 
     private var cachedDefaultHome: String? = null
@@ -106,6 +111,9 @@ class RemapAccessibilityService : AccessibilityService() {
     private var cachedNativeKeyHomes: Set<String> = emptySet()
     private var homeCacheUpdatedAt = 0L
     private var lastAppWindowPackage: String? = null
+    private var lastFocusedViewEditable: Boolean = false
+    private var lastFocusedViewPackage: String? = null
+    private var lastTypingKeyMs: Long = 0L
     private var lastMediaTapKey: Int = KeyEvent.KEYCODE_UNKNOWN
     private var lastMediaTapMs: Long = 0L
     private var shiftUsedWithOtherKey: Boolean = false
@@ -117,6 +125,13 @@ class RemapAccessibilityService : AccessibilityService() {
     private val backConsumedKeys = HashSet<Int>()
     private val mediaConsumedKeys = HashSet<Int>()
     private var injectionFailed = false
+    private var inputListenerRegistered = false
+
+    private val inputDeviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = syncWindowTracking()
+        override fun onInputDeviceRemoved(deviceId: Int) = syncWindowTracking()
+        override fun onInputDeviceChanged(deviceId: Int) = syncWindowTracking()
+    }
 
     override fun onServiceConnected() {
         ImeAutoSwitchMonitor.start(applicationContext)
@@ -127,6 +142,9 @@ class RemapAccessibilityService : AccessibilityService() {
         overlayController = QuickSearchOverlayController(this, scope)
         injectionFailed = false
         setServiceActive(true)
+        inputManager.registerInputDeviceListener(inputDeviceListener, Handler(Looper.getMainLooper()))
+        inputListenerRegistered = true
+        syncWindowTracking()
         refreshHomeLauncherCache(force = true)
         scope.launch(Dispatchers.IO) {
             if (QuickSearchBridge.cachedApps.isEmpty()) {
@@ -147,7 +165,33 @@ class RemapAccessibilityService : AccessibilityService() {
                 QuickSearchBridge.cachedAmoledWalkman = it.amoledWalkmanTheme
                 QuickSearchBridge.cachedCaseAccent = it.caseAccent
                 overlayController?.updateTheme(it.amoledWalkmanTheme, it.caseAccent)
+                syncWindowTracking()
             }
+        }
+    }
+
+    private fun needsWindowShortcuts(): Boolean =
+        mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
+
+    private fun syncWindowTracking() {
+        val active = shouldEnableInteractiveWindowTracking(
+            hardwareKeyboardAttached = DeviceState.hasHardwareKeyboard(this),
+            needsWindowShortcuts = needsWindowShortcuts(),
+        )
+        interactiveWindowTracking = active
+        if (!active) {
+            lastAppWindowPackage = null
+            lastFocusedViewEditable = false
+            lastFocusedViewPackage = null
+            overlayController?.dismiss()
+        }
+        val info = serviceInfo ?: return
+        val nextFlags = computeServiceFlags(info.flags, active)
+        val nextEventTypes = computeServiceEventTypes(active)
+        if (info.flags != nextFlags || info.eventTypes != nextEventTypes) {
+            info.flags = nextFlags
+            info.eventTypes = nextEventTypes
+            runCatching { setServiceInfo(info) }
         }
     }
 
@@ -191,21 +235,35 @@ class RemapAccessibilityService : AccessibilityService() {
 
     private fun isKeyguardLocked(): Boolean = keyguardManager?.let { it.isKeyguardLocked || it.isDeviceLocked } == true
 
-    private fun isEditableInputFocused(interactiveWindows: List<AccessibilityWindowInfo>?): Boolean {
+    private fun isEditableInputFocused(
+        interactiveWindows: List<AccessibilityWindowInfo>?,
+        fgPkg: String?,
+    ): Boolean {
         if (SnapStripImeService.editableInputActive) return true
         val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focused != null && isNodeEditable(focused)) return true
+        var sawFocusNode = focused != null
         if (interactiveWindows != null) {
+            val appWindows = interactiveWindows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { (if (it.isFocused) 4 else 0) + (if (it.isActive) 2 else 0) }
+            for (win in appWindows) {
+                val winFocused = runCatching { win.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+                if (winFocused != null) {
+                    if (isNodeEditable(winFocused)) return true
+                    sawFocusNode = true
+                }
+            }
+            val minImeStripPx = (28f * resources.displayMetrics.density).toInt()
             for (win in interactiveWindows) {
                 if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                     val bounds = android.graphics.Rect()
                     win.getBoundsInScreen(bounds)
-                    val minSoftKeyboardPx = (90f * resources.displayMetrics.density).toInt()
-                    if (bounds.height() > minSoftKeyboardPx) return true
+                    if (bounds.height() >= minImeStripPx && bounds.width() > 0) return true
                 }
             }
         }
-        return false
+        return !sawFocusNode && lastFocusedViewEditable && fgPkg != null && fgPkg == lastFocusedViewPackage
     }
 
     private fun isOnHomeLauncher(fgPkg: String?): Boolean {
@@ -296,7 +354,13 @@ class RemapAccessibilityService : AccessibilityService() {
         locked: Boolean,
     ): Boolean {
         if (!mediaDoubleTap) return false
-        if (org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive) return false
+        val device = if (::inputManager.isInitialized) inputManager.getInputDevice(event.deviceId) else null
+        val hwMediaActive = if (DeviceState.isCaseKeyboard(device)) {
+            org.mindone.snapcase.kumi.SnapLiveMirror.isHardwareMediaGesturesActive(this)
+        } else {
+            org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive
+        }
+        if (hwMediaActive) return false
         val code = event.keyCode
         if (event.action == KeyEvent.ACTION_UP) {
             if (code == KeyEvent.KEYCODE_SHIFT_LEFT && shiftUsedWithOtherKey) {
@@ -310,7 +374,15 @@ class RemapAccessibilityService : AccessibilityService() {
         if (code != KeyEvent.KEYCODE_SHIFT_LEFT && event.isShiftPressed) {
             shiftUsedWithOtherKey = true
         }
-        if (editable) {
+        val now = SystemClock.uptimeMillis()
+        val hasMod = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
+        if (!locked && isTypingActivityKey(code, hasMod)) {
+            lastTypingKeyMs = now
+        }
+        if (editable || (!locked && shouldSuppressMediaForRecentTyping(now, lastTypingKeyMs))) {
+            if (!locked && (code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_SPACE)) {
+                lastTypingKeyMs = now
+            }
             lastMediaTapKey = KeyEvent.KEYCODE_UNKNOWN
             lastMediaTapMs = 0L
             return false
@@ -332,9 +404,7 @@ class RemapAccessibilityService : AccessibilityService() {
             lastMediaTapMs = 0L
             return false
         }
-        val device = if (::inputManager.isInitialized) inputManager.getInputDevice(event.deviceId) else null
         if (device != null && device.isVirtual) return false
-        val now = SystemClock.uptimeMillis()
         if (code == KeyEvent.KEYCODE_SHIFT_LEFT) shiftUsedWithOtherKey = false
         if (lastMediaTapKey == code && now - lastMediaTapMs in 0..MEDIA_DOUBLE_TAP_MS) {
             pendingBackJob?.cancel()
@@ -376,7 +446,12 @@ class RemapAccessibilityService : AccessibilityService() {
         if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return false
         val device = if (::inputManager.isInitialized) inputManager.getInputDevice(event.deviceId) else null
         if (device != null && device.isVirtual) return false
-        if (shouldDelayBackspaceForMedia(mediaDoubleTap, org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive)) {
+        val hwMediaActive = if (DeviceState.isCaseKeyboard(device)) {
+            org.mindone.snapcase.kumi.SnapLiveMirror.isHardwareMediaGesturesActive(this)
+        } else {
+            org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive
+        }
+        if (shouldDelayBackspaceForMedia(mediaDoubleTap, hwMediaActive)) {
             pendingBackJob?.cancel()
             backConsumedKeys.add(event.keyCode)
             pendingBackJob = scope.launch {
@@ -414,14 +489,14 @@ class RemapAccessibilityService : AccessibilityService() {
                 val handledQuick = quickSearchConsumedKeys.remove(event.keyCode)
                 if (handledMedia || handledBack || handledSpeed || handledQuick) return true
             } else if (!locked) {
-                val needWindowCheck = mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
-                val interactiveWindows = if (needWindowCheck || !SnapStripImeService.editableInputActive) {
+                val needWindowCheck = needsWindowShortcuts()
+                val interactiveWindows = if (interactiveWindowTracking && (needWindowCheck || !SnapStripImeService.editableInputActive)) {
                     runCatching { windows }.getOrNull()
                 } else {
                     null
                 }
-                val editable = isEditableInputFocused(interactiveWindows)
                 val fgPkg = if (needWindowCheck) resolveForegroundAppPackage(interactiveWindows) else null
+                val editable = isEditableInputFocused(interactiveWindows, fgPkg)
                 if (tryMediaDoubleTap(event, editable, fgPkg, locked = false)) return true
                 val needHomeOrBack = homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
                 if (needHomeOrBack) {
@@ -473,7 +548,23 @@ class RemapAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()
+        if (event == null) return
+        val pkg = event.packageName?.toString()
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            val src = runCatching { event.source }.getOrNull()
+            if (src != null) {
+                val srcPkg = src.packageName?.toString() ?: pkg
+                if (!srcPkg.isNullOrBlank() && srcPkg != "com.android.systemui") {
+                    lastFocusedViewPackage = srcPkg
+                    lastFocusedViewEditable = isNodeEditable(src)
+                }
+            }
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (!pkg.isNullOrBlank() && pkg != "com.android.systemui" && pkg != lastFocusedViewPackage) {
+                lastFocusedViewEditable = false
+                lastFocusedViewPackage = pkg
+            }
+        }
         if (!pkg.isNullOrBlank() && pkg != "com.android.systemui") {
             if (pkg != packageName) {
                 lastAppWindowPackage = pkg
@@ -502,6 +593,10 @@ class RemapAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (inputListenerRegistered && ::inputManager.isInitialized) {
+            runCatching { inputManager.unregisterInputDeviceListener(inputDeviceListener) }
+            inputListenerRegistered = false
+        }
         pendingBackJob?.cancel()
         pendingBackJob = null
         overlayController?.dismiss()
@@ -518,6 +613,7 @@ class RemapAccessibilityService : AccessibilityService() {
         private const val HOME_CACHE_TTL_MS = 30_000L
         private const val MEDIA_DOUBLE_TAP_MS = 350L
         private const val MEDIA_BACK_DELAY_MS = 260L
+        private const val MEDIA_TYPING_GUARD_MS = 1800L
 
         private val _activeFlow = MutableStateFlow(false)
         val activeFlow: StateFlow<Boolean> = _activeFlow.asStateFlow()
@@ -556,6 +652,60 @@ class RemapAccessibilityService : AccessibilityService() {
 
         fun shouldDelayBackspaceForMedia(mediaDoubleTap: Boolean, hardwareMediaGesturesActive: Boolean): Boolean =
             mediaDoubleTap && !hardwareMediaGesturesActive
+
+        fun shouldEnableInteractiveWindowTracking(
+            hardwareKeyboardAttached: Boolean,
+            needsWindowShortcuts: Boolean,
+        ): Boolean = hardwareKeyboardAttached && needsWindowShortcuts
+
+        fun computeServiceFlags(currentFlags: Int, enableInteractiveWindows: Boolean): Int {
+            val base = currentFlags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            return if (enableInteractiveWindows) {
+                base or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            } else {
+                base and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS.inv()
+            }
+        }
+
+        fun computeServiceEventTypes(enableInteractiveWindows: Boolean): Int =
+            if (enableInteractiveWindows) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
+            } else {
+                0
+            }
+
+        fun shouldSuppressMediaForRecentTyping(
+            nowMs: Long,
+            lastTypingMs: Long,
+            guardMs: Long = MEDIA_TYPING_GUARD_MS,
+        ): Boolean = lastTypingMs > 0L && nowMs - lastTypingMs in 0..guardMs
+
+        fun isTypingActivityKey(keyCode: Int, hasCtrlOrAltOrMeta: Boolean): Boolean {
+            if (hasCtrlOrAltOrMeta) return false
+            if (KeyEvent.isModifierKey(keyCode)) return false
+            return when (keyCode) {
+                in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z,
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9,
+                KeyEvent.KEYCODE_COMMA,
+                KeyEvent.KEYCODE_PERIOD,
+                KeyEvent.KEYCODE_MINUS,
+                KeyEvent.KEYCODE_EQUALS,
+                KeyEvent.KEYCODE_LEFT_BRACKET,
+                KeyEvent.KEYCODE_RIGHT_BRACKET,
+                KeyEvent.KEYCODE_BACKSLASH,
+                KeyEvent.KEYCODE_SEMICOLON,
+                KeyEvent.KEYCODE_APOSTROPHE,
+                KeyEvent.KEYCODE_SLASH,
+                KeyEvent.KEYCODE_GRAVE,
+                KeyEvent.KEYCODE_AT,
+                KeyEvent.KEYCODE_POUND,
+                KeyEvent.KEYCODE_STAR,
+                KeyEvent.KEYCODE_PLUS,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> true
+                else -> false
+            }
+        }
 
         fun isNodeEditable(node: AccessibilityNodeInfo): Boolean {
             if (node.isPassword) return true

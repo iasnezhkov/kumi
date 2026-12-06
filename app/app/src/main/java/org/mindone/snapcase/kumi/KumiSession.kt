@@ -84,6 +84,8 @@ sealed interface DeveloperResult {
     data class Refused(val action: String, val error: CaseError, val raw: String) : DeveloperResult
 }
 
+data class ConfirmedLineOut(val simulated: Boolean, val lineOut: Boolean)
+
 class KumiSession(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
@@ -108,6 +110,9 @@ class KumiSession(
 
     private val _liveSpectrum = MutableStateFlow<AudioSpectrum?>(null)
     val liveSpectrum: StateFlow<AudioSpectrum?> = _liveSpectrum.asStateFlow()
+
+    private val _confirmedLineOut = MutableStateFlow<ConfirmedLineOut?>(null)
+    val confirmedLineOut: StateFlow<ConfirmedLineOut?> = _confirmedLineOut.asStateFlow()
 
     @Volatile private var spectrumSupported: Boolean = false
 
@@ -278,6 +283,35 @@ class KumiSession(
         }
     }
 
+    override suspend fun awaitFlowPresence(
+        tier: Int,
+        minRemainingMs: Long,
+        isCancelled: () -> Boolean,
+        onTick: (Int, Int) -> Unit,
+    ): PresenceOutcome {
+        presenceJob?.cancel()
+        presenceJob = null
+        _state.update { it.copy(loading = false, error = null, errorKind = null, errorBridgeKind = null, presencePrompt = null) }
+        val totalSec = ((FLOW_PRESENCE_ATTEMPTS * PRESENCE_POLL_MS) / 1000L).toInt().coerceAtLeast(1)
+        var lastSec = -1
+        for (attempt in 0 until FLOW_PRESENCE_ATTEMPTS) {
+            if (isCancelled()) return PresenceOutcome.CANCELLED
+            val remainingMs = (FLOW_PRESENCE_ATTEMPTS - attempt) * PRESENCE_POLL_MS
+            val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, totalSec)
+            if (remainingSec != lastSec) {
+                lastSec = remainingSec
+                onTick(remainingSec, totalSec)
+            }
+            val c = client ?: return PresenceOutcome.TIMED_OUT
+            val status = runCatching { c.presence() }.getOrNull()
+            val satisfied = status != null && status.tier >= tier &&
+                (minRemainingMs <= 0L || status.tier != 2 || status.remainingMs >= minRemainingMs)
+            if (satisfied) return PresenceOutcome.CONFIRMED
+            delay(PRESENCE_POLL_MS)
+        }
+        return if (isCancelled()) PresenceOutcome.CANCELLED else PresenceOutcome.TIMED_OUT
+    }
+
     private fun authenticateSession(c: KumiClient): AuthStatus? {
         val initial = runCatching { c.authStatus() }.getOrNull() ?: return null
         if (initial.sessionPaired || initial.hosts.isEmpty() || hostKey == null) return initial
@@ -399,6 +433,7 @@ class KumiSession(
                 spectrumSupported = false
                 _liveMeters.value = null
                 _liveSpectrum.value = null
+                _confirmedLineOut.value = null
                 backgroundPaused = true
                 _state.update {
                     it.copy(
@@ -432,6 +467,7 @@ class KumiSession(
                 spectrumSupported = false
                 _liveMeters.value = null
                 _liveSpectrum.value = null
+                _confirmedLineOut.value = null
                 _state.update {
                     KumiState(
                         log = it.log,
@@ -558,6 +594,7 @@ class KumiSession(
                 )
             }
             SnapLiveMirror.update(_state.value)
+            dacExtras?.let { _confirmedLineOut.value = ConfirmedLineOut(port.simulated, it.lineOut) }
             onConnected()
         }.onFailure(::fail)
     }
@@ -578,27 +615,35 @@ class KumiSession(
             val prev = _state.value
             val jackAutoStatus = if (prev.jackAutoStatus != null) runCatching { c.jackAutoStatus() }.getOrNull() else null
             val holdStatus = if (prev.holdStatus != null) runCatching { c.holdStatus() }.getOrNull() else null
+            val dacExtras = if (prev.dacExtras != null && pendingMutations.get() == 0) runCatching { c.dacExtras() }.getOrNull() else null
             val preserveEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
             val mergedAudio = if (preserveEq && prev.audio != null) audio.copy(eqActive = prev.audio.eqActive) else audio
             val clearTransient = prev.error != null && prev.errorKind == null
+            val applyDacExtras = dacExtras != null && pendingMutations.get() == 0
             if (prev.audio != mergedAudio || prev.keyboard != keyboard ||
                 (jackAutoStatus != null && prev.jackAutoStatus != jackAutoStatus) ||
                 (holdStatus != null && prev.holdStatus != holdStatus) ||
+                (applyDacExtras && prev.dacExtras != dacExtras) ||
                 clearTransient
             ) {
                 _state.update {
                     val keepEq = audioMutationGen.get() != audioGenBefore || pendingMutations.get() > 0
                     val nextAudio = if (keepEq && it.audio != null) audio.copy(eqActive = it.audio.eqActive) else audio
+                    val nextDacExtras = if (dacExtras != null && pendingMutations.get() == 0) dacExtras else it.dacExtras
                     it.copy(
                         audio = nextAudio,
                         keyboard = keyboard,
                         jackAutoStatus = jackAutoStatus ?: it.jackAutoStatus,
                         holdStatus = holdStatus ?: it.holdStatus,
+                        dacExtras = nextDacExtras,
                         error = if (clearTransient) null else it.error,
                         errorBridgeKind = if (clearTransient) null else it.errorBridgeKind,
                     )
                 }
                 SnapLiveMirror.update(_state.value)
+            }
+            if (dacExtras != null && pendingMutations.get() == 0) {
+                _confirmedLineOut.value = ConfirmedLineOut(port.simulated, dacExtras.lineOut)
             }
         }.onFailure(::fail)
     }
@@ -941,7 +986,10 @@ class KumiSession(
                 runCatching { c.jackAutoStatus() }.getOrNull()?.let { st -> _state.update { it.copy(jackAutoStatus = st) } }
             },
             retry = { setDacExtras(value, onSuccess) },
-            onSuccess = onSuccess,
+            onSuccess = {
+                onSuccess()
+                _confirmedLineOut.value = ConfirmedLineOut(port.simulated, value.lineOut)
+            },
         ) { c ->
             val extras = reread(c, KumiClient::dacExtras, before)
             return@change { s -> s.copy(dacExtras = extras) }
@@ -1264,6 +1312,7 @@ class KumiSession(
         const val EQ_SETTLE_MS = 250L
         const val PRESENCE_POLL_MS = 350L
         private const val PRESENCE_POLL_ATTEMPTS = 180
+        private const val FLOW_PRESENCE_ATTEMPTS = 172
         private const val KEY_EVENTS = 32
         private const val LOG_LINES = 200
         private const val DEFAULT_HOST_LABEL = "MindOne"

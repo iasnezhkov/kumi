@@ -18,4 +18,7 @@ internal object LineOutVolumePolicy {
         val kept = if (saved > 0) scaled.coerceAtLeast(1) else scaled
         return minOf(kept, cur).takeIf { it < cur }
     }
+
+    fun shouldClearSavedSnapshot(simulated: Boolean, confirmedLineOut: Boolean?): Boolean =
+        !simulated && confirmedLineOut == false
 }

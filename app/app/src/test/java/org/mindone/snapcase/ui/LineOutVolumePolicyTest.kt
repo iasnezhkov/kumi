@@ -2,7 +2,9 @@
 package org.mindone.snapcase.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LineOutVolumePolicyTest {
@@ -48,5 +50,13 @@ class LineOutVolumePolicyTest {
         assertNull(LineOutVolumePolicy.restoreTarget(saved = 20, savedMax = -1, cur = 15, maxVol = 15))
         assertNull(LineOutVolumePolicy.restoreTarget(saved = Int.MAX_VALUE, savedMax = 15, cur = 25, maxVol = 25))
         assertEquals(15, LineOutVolumePolicy.restoreTarget(saved = Int.MAX_VALUE, savedMax = 15, cur = 25, maxVol = 15))
+    }
+
+    @Test
+    fun shouldClearSavedSnapshotOnlyWhenRealCaseConfirmsLineOutOff() {
+        assertTrue(LineOutVolumePolicy.shouldClearSavedSnapshot(simulated = false, confirmedLineOut = false))
+        assertFalse(LineOutVolumePolicy.shouldClearSavedSnapshot(simulated = true, confirmedLineOut = false))
+        assertFalse(LineOutVolumePolicy.shouldClearSavedSnapshot(simulated = false, confirmedLineOut = true))
+        assertFalse(LineOutVolumePolicy.shouldClearSavedSnapshot(simulated = false, confirmedLineOut = null))
     }
 }

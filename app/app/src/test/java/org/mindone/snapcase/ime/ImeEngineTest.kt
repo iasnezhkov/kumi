@@ -180,6 +180,10 @@ class ImeEngineTest {
         target.commit("y")
         assertTrue(processor.onLongPressRepeat('y', target, keyCode = android.view.KeyEvent.KEYCODE_Y, compactCaseKeyboard = true))
         assertEquals("6", target.committed.toString())
+        assertEquals("-", LocaleVariations.mindOneKeycapSymbol(android.view.KeyEvent.KEYCODE_F))
+        assertEquals("_", LocaleVariations.mindOneKeycapSymbol(android.view.KeyEvent.KEYCODE_H))
+        assertEquals("*", LocaleVariations.mindOneKeycapSymbol(android.view.KeyEvent.KEYCODE_Z))
+        assertEquals("!", LocaleVariations.mindOneKeycapSymbol(android.view.KeyEvent.KEYCODE_N))
     }
 
     @Test

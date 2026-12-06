@@ -82,17 +82,21 @@ class ReleaseCatalog(
                 else -> installed()
             }
             val cachedApks = if (demo) emptyMap() else cachedApks()
+            val config = settings()
+            val repository = config.repository.ifBlank { defaultRepository }
+            val canonicalRepo = repository.equals(defaultRepository, ignoreCase = true)
+            val cachedFeed = if (demo) null else catalog().cachedReleaseFeed(repository, config.includePrereleases)
             _state.update {
                 CatalogState(
                     packages = packages,
-                    releases = if (demo) emptyList() else it.releases,
-                    appReleases = if (demo) emptyList() else it.appReleases,
+                    releases = if (demo) emptyList() else cachedFeed?.firmware ?: it.releases,
+                    appReleases = if (demo) emptyList() else if (cachedFeed != null) (if (canonicalRepo) cachedFeed.app else emptyList()) else it.appReleases,
                     downloadedApks = cachedApks,
                     keyMissing = !demo && releaseKey.isBlank(),
                     demo = demo,
                 )
             }
-            if (!demo && settings().check) fetchReleases()
+            if (!demo && config.check) fetchReleases(force = false)
         }
     }
 
@@ -127,20 +131,20 @@ class ReleaseCatalog(
         return if (caseHasKumi) all else all.take(1)
     }
 
-    fun checkReleases(): Job = scope.launch(io) {
-        if (!demo) fetchReleases()
+    fun checkReleases(force: Boolean = true): Job = scope.launch(io) {
+        if (!demo) fetchReleases(force)
     }
 
     fun clearReleaseError() {
         _state.update { it.copy(releaseError = null) }
     }
 
-    private suspend fun fetchReleases() = fetchMutex.withLock {
+    private suspend fun fetchReleases(force: Boolean = false) = fetchMutex.withLock {
         val config = settings()
         val repository = config.repository.ifBlank { defaultRepository }
         val canonicalRepo = repository.equals(defaultRepository, ignoreCase = true)
         _state.update { it.copy(checking = true, releaseError = null, noReleases = false) }
-        val result = runCatching { catalog().releaseFeed(repository, config.includePrereleases) }
+        val result = runCatching { catalog().releaseFeed(repository, config.includePrereleases, force) }
         _state.update { state ->
             result.fold(
                 onSuccess = { feed ->

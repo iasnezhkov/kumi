@@ -189,15 +189,25 @@ object DeviceState {
 
     fun isCaseKeyboard(device: InputDevice?): Boolean = device != null && CaseUsb.isKeyboard(device.vendorId, device.productId)
 
+    fun isHardwareKeyboard(device: InputDevice?): Boolean =
+        device != null && (
+            isCaseKeyboard(device) || (
+                !device.isVirtual &&
+                    device.isExternal &&
+                    device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+                )
+            )
+
+    fun hasHardwareKeyboard(context: Context): Boolean {
+        val manager = context.getSystemService(InputManager::class.java) ?: return false
+        return manager.inputDeviceIds.any { id -> isHardwareKeyboard(manager.getInputDevice(id)) }
+    }
+
     fun hasOtherHardwareKeyboard(context: Context): Boolean {
         val manager = context.getSystemService(InputManager::class.java) ?: return false
         return manager.inputDeviceIds.any { id ->
             val device = manager.getInputDevice(id)
-            device != null &&
-                !device.isVirtual &&
-                device.isExternal &&
-                device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
-                !isCaseKeyboard(device)
+            isHardwareKeyboard(device) && !isCaseKeyboard(device)
         }
     }
 

@@ -647,4 +647,49 @@ class KumiSessionTest {
         assertNull(rig.state.error)
         assertEquals(2, rig.bridge.calls.count { it == "system/reboot" })
     }
+
+    @Test
+    fun awaitFlowPresencePollsWithoutModalPromptAndEnforcesMinRemaining() = runTest {
+        val rig = connected()
+        var poll = 0
+        rig.bridge.handlers["system/presence"] = {
+            poll++
+            when {
+                poll == 1 -> """{"ok":{"tier":0,"remaining_ms":0,"passthrough":false}}"""
+                poll == 2 -> """{"ok":{"tier":2,"remaining_ms":5000,"passthrough":false}}"""
+                else -> """{"ok":{"tier":2,"remaining_ms":60000,"passthrough":false}}"""
+            }
+        }
+        val ticks = mutableListOf<Pair<Int, Int>>()
+        val outcome = rig.session.awaitFlowPresence(
+            tier = 1,
+            minRemainingMs = 25_000L,
+            isCancelled = { false },
+        ) { rem, total -> ticks += rem to total }
+        assertEquals(PresenceOutcome.CONFIRMED, outcome)
+        assertEquals(3, poll)
+        assertNull(rig.state.presencePrompt)
+        assertTrue(ticks.isNotEmpty())
+    }
+
+    @Test
+    fun pollUpdatesConfirmedLineOutOnHardwareToggleAndRejectedSetDoesNotFlipIt() = runTest {
+        val rig = connected()
+        var hwLineOut = true
+        rig.bridge.handlers["audio/dac-extras/get"] = {
+            """{"ok":{"high_pass_filter":true,"de_emphasis":false,"line_out":$hwLineOut,"class_h":"AdaptiveHv","auto_uac_on_jack":true,"stay_awake_while_active":false}}"""
+        }
+        rig.session.refreshNow()
+        assertEquals(ConfirmedLineOut(simulated = false, lineOut = true), rig.session.confirmedLineOut.value)
+
+        rig.bridge.handlers["audio/dac-extras/set"] = { """{"ok":{"Err":"Busy"}}""" }
+        rig.session.setDacExtras(rig.state.dacExtras!!.copy(lineOut = false))
+        advanceUntilIdle()
+        assertEquals(ConfirmedLineOut(simulated = false, lineOut = true), rig.session.confirmedLineOut.value)
+
+        hwLineOut = false
+        rig.session.refreshNow()
+        assertEquals(false, rig.state.dacExtras?.lineOut)
+        assertEquals(ConfirmedLineOut(simulated = false, lineOut = false), rig.session.confirmedLineOut.value)
+    }
 }

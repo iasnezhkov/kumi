@@ -6,6 +6,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONArray
+import org.json.JSONObject
 
 enum class FirmwareSource { BUNDLED, RELEASE, DEMO }
 
@@ -206,11 +207,31 @@ data class ReleaseFeed(
     val app: List<AppReleaseAsset>,
 )
 
-class FirmwareCatalog(
+class RateLimitException(val retryAfterEpochMs: Long, message: String) : IllegalStateException(message)
+
+internal data class JsonHttpResponse(
+    val code: Int,
+    val body: String? = null,
+    val etag: String? = null,
+    val retryAfterHeader: String? = null,
+    val rateLimitRemaining: String? = null,
+    val rateLimitReset: String? = null,
+)
+
+class FirmwareCatalog internal constructor(
     private val bridge: KumiBridge,
     private val publicKey: String,
     private val cacheDir: File,
+    private val now: () -> Long,
+    private val jsonFetcher: ((URL, String?) -> JsonHttpResponse)?,
 ) {
+    constructor(bridge: KumiBridge, publicKey: String, cacheDir: File) : this(
+        bridge = bridge,
+        publicKey = publicKey,
+        cacheDir = cacheDir,
+        now = System::currentTimeMillis,
+        jsonFetcher = null,
+    )
     fun verify(source: FirmwareSource, name: String, file: File, notes: String? = null): FirmwarePackage {
         val info = PackageInfo.from(Replies.parse(bridge.openPackage(file.readBytes(), publicKey)).value as org.json.JSONObject)
         return FirmwarePackage(source, name, info, file, notes)
@@ -227,21 +248,210 @@ class FirmwareCatalog(
         }
     }
 
+    private data class FeedCacheMeta(
+        val repo: String,
+        val etag: String?,
+        val fetchedAtMs: Long,
+        val rateLimitUntilMs: Long,
+    )
+
+    private fun readMeta(metaFile: File): FeedCacheMeta? {
+        if (!metaFile.isFile) return null
+        return runCatching {
+            val obj = JSONObject(metaFile.readText(Charsets.UTF_8))
+            val repo = obj.optString("repo").takeIf { it.isNotBlank() } ?: return null
+            FeedCacheMeta(
+                repo = repo,
+                etag = obj.optString("etag").takeIf { it.isNotBlank() },
+                fetchedAtMs = obj.optLong("fetchedAtMs", 0L),
+                rateLimitUntilMs = obj.optLong("rateLimitUntilMs", 0L),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeAtomically(file: File, text: String) {
+        cacheDir.mkdirs()
+        val tmp = File(cacheDir, "${file.name}.tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
+    private fun writeMeta(metaFile: File, meta: FeedCacheMeta) {
+        runCatching {
+            val obj = JSONObject()
+                .put("repo", meta.repo)
+                .put("etag", meta.etag ?: JSONObject.NULL)
+                .put("fetchedAtMs", meta.fetchedAtMs)
+                .put("rateLimitUntilMs", meta.rateLimitUntilMs)
+            writeAtomically(metaFile, obj.toString())
+        }
+    }
+
+    private fun parseFeed(text: String, includePrereleases: Boolean): ReleaseFeed = ReleaseFeed(
+        firmware = ReleaseAsset.parseReleases(text, includePrereleases),
+        app = AppReleaseAsset.parseReleases(text, includePrereleases),
+    )
+
+    fun cachedReleaseFeed(repository: String, includePrereleases: Boolean): ReleaseFeed? {
+        if (!isValidRepository(repository)) return null
+        val repoKey = repository.lowercase()
+        val cacheFile = File(cacheDir, CACHE_FILE)
+        val meta = readMeta(File(cacheDir, META_FILE)) ?: return null
+        if (!meta.repo.equals(repoKey, ignoreCase = true) || !cacheFile.isFile) return null
+        return runCatching { parseFeed(cacheFile.readText(Charsets.UTF_8), includePrereleases) }.getOrNull()
+    }
+
     fun releases(repository: String, includePrereleases: Boolean): List<ReleaseAsset> =
         releaseFeed(repository, includePrereleases).firmware
 
-    fun releaseFeed(repository: String, includePrereleases: Boolean): ReleaseFeed {
+    fun releaseFeed(repository: String, includePrereleases: Boolean, force: Boolean = false): ReleaseFeed {
         require(isValidRepository(repository)) { "Repository must look like owner/name" }
-        val etagFile = File(cacheDir, "releases-etag.txt")
-        val cacheFile = File(cacheDir, "releases-cache.json")
-        val key = "$repository|$includePrereleases"
-        val saved = etagFile.takeIf { it.isFile }?.readText()?.lines()
-        val cachedEtag = if (saved != null && saved.size >= 2 && saved[0] == key && cacheFile.isFile) saved[1] else null
-        val text = fetchJson(URL("https://${ReleaseHosts.API}/repos/$repository/releases?per_page=20"), cachedEtag, etagFile, cacheFile, key)
-        return ReleaseFeed(
-            firmware = ReleaseAsset.parseReleases(text, includePrereleases),
-            app = AppReleaseAsset.parseReleases(text, includePrereleases),
-        )
+        val repoKey = repository.lowercase()
+        val metaFile = File(cacheDir, META_FILE)
+        val cacheFile = File(cacheDir, CACHE_FILE)
+        val meta = readMeta(metaFile)
+        val sameRepo = meta != null && meta.repo.equals(repoKey, ignoreCase = true)
+        val cachedFeed = if (sameRepo && cacheFile.isFile) {
+            runCatching { parseFeed(cacheFile.readText(Charsets.UTF_8), includePrereleases) }.getOrNull().also { parsed ->
+                if (parsed == null) runCatching { cacheFile.delete() }
+            }
+        } else {
+            null
+        }
+        val hasCache = cachedFeed != null
+        val nowMs = now()
+        val ttlMs = if (force) MANUAL_COOLDOWN_MS else AUTO_CHECK_TTL_MS
+        if (hasCache && meta!!.fetchedAtMs > 0L && nowMs - meta.fetchedAtMs in 0L until ttlMs) {
+            return cachedFeed!!
+        }
+        if (!force && sameRepo && nowMs < meta!!.rateLimitUntilMs) {
+            if (hasCache) return cachedFeed!!
+            throw RateLimitException(meta.rateLimitUntilMs, "HTTP 403 from ${ReleaseHosts.API}")
+        }
+        val url = URL("https://${ReleaseHosts.API}/repos/$repository/releases?per_page=20")
+        val cachedEtag = if (hasCache) meta?.etag else null
+        var response = fetchJsonResponse(url, cachedEtag)
+        if (response.code == 304 && !hasCache) {
+            response = fetchJsonResponse(url, null)
+        }
+        return when (response.code) {
+            304 -> {
+                val updated = FeedCacheMeta(
+                    repo = repoKey,
+                    etag = response.etag?.takeIf { it.isNotBlank() } ?: cachedEtag,
+                    fetchedAtMs = nowMs,
+                    rateLimitUntilMs = 0L,
+                )
+                writeMeta(metaFile, updated)
+                cachedFeed ?: throw IllegalStateException("Unexpected HTTP 304 without cached feed")
+            }
+            200 -> {
+                val text = response.body ?: ""
+                val parsed = parseFeed(text, includePrereleases)
+                runCatching { writeAtomically(cacheFile, text) }
+                writeMeta(
+                    metaFile,
+                    FeedCacheMeta(
+                        repo = repoKey,
+                        etag = response.etag?.takeIf { it.isNotBlank() },
+                        fetchedAtMs = nowMs,
+                        rateLimitUntilMs = 0L,
+                    ),
+                )
+                parsed
+            }
+            404 -> throw NoReleasesException()
+            403, 429 -> {
+                val retryUntil = parseRateLimitUntil(nowMs, response)
+                if (!sameRepo) {
+                    runCatching { cacheFile.delete() }
+                }
+                writeMeta(
+                    metaFile,
+                    FeedCacheMeta(
+                        repo = repoKey,
+                        etag = if (sameRepo && hasCache) meta?.etag else null,
+                        fetchedAtMs = if (sameRepo && hasCache) meta?.fetchedAtMs ?: 0L else 0L,
+                        rateLimitUntilMs = retryUntil,
+                    ),
+                )
+                if (!force && hasCache) {
+                    return cachedFeed!!
+                }
+                throw RateLimitException(retryUntil, "HTTP ${response.code} from ${url.host}")
+            }
+            else -> throw IllegalStateException("HTTP ${response.code} from ${url.host}")
+        }
+    }
+
+    private fun parseRateLimitUntil(nowMs: Long, response: JsonHttpResponse): Long {
+        val retryAfterSec = response.retryAfterHeader?.trim()?.toLongOrNull()
+        val resetEpochSec = if (response.code == 429 || response.rateLimitRemaining?.trim() == "0") {
+            response.rateLimitReset?.trim()?.toLongOrNull()
+        } else {
+            null
+        }
+        val targetMs = when {
+            retryAfterSec != null && retryAfterSec > 0L -> nowMs + retryAfterSec * 1000L
+            resetEpochSec != null && resetEpochSec > 0L -> resetEpochSec * 1000L
+            else -> nowMs + RATE_LIMIT_FALLBACK_MS
+        }
+        return targetMs.coerceIn(nowMs + RATE_LIMIT_MIN_MS, nowMs + RATE_LIMIT_MAX_MS)
+    }
+
+    private fun fetchJsonResponse(url: URL, etag: String?): JsonHttpResponse {
+        jsonFetcher?.let { return it(url, etag) }
+        var current = url
+        repeat(MAX_REDIRECTS) {
+            if (!ReleaseHosts.allowed(current, json = true)) {
+                throw IllegalStateException("Refusing to contact ${current.protocol}://${current.host}")
+            }
+            val connection = current.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.setRequestProperty("User-Agent", "kumi-app")
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            if (!etag.isNullOrBlank()) connection.setRequestProperty("If-None-Match", etag)
+            try {
+                return when (val code = connection.responseCode) {
+                    304 -> JsonHttpResponse(code = 304, etag = connection.getHeaderField("ETag"))
+                    in 300..399 -> {
+                        current = URL(current, connection.getHeaderField("Location") ?: throw IllegalStateException("Redirect without location"))
+                        null
+                    }
+                    200 -> {
+                        val out = java.io.ByteArrayOutputStream()
+                        connection.inputStream.use { input ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                out.write(buffer, 0, n)
+                                if (out.size() > JSON_LIMIT) throw IllegalStateException("Response larger than $JSON_LIMIT bytes")
+                            }
+                        }
+                        JsonHttpResponse(
+                            code = 200,
+                            body = out.toString(Charsets.UTF_8),
+                            etag = connection.getHeaderField("ETag"),
+                        )
+                    }
+                    else -> JsonHttpResponse(
+                        code = code,
+                        retryAfterHeader = connection.getHeaderField("Retry-After"),
+                        rateLimitRemaining = connection.getHeaderField("X-RateLimit-Remaining"),
+                        rateLimitReset = connection.getHeaderField("X-RateLimit-Reset"),
+                    )
+                } ?: return@repeat
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects")
     }
 
     fun download(asset: ReleaseAsset): FirmwarePackage {
@@ -304,33 +514,6 @@ class FirmwareCatalog(
             partial.delete()
             throw error
         }
-    }
-
-    private fun fetchJson(url: URL, etag: String?, etagFile: File, cacheFile: File, key: String): String {
-        val out = java.io.ByteArrayOutputStream()
-        var responseEtag: String? = null
-        var notModified = false
-        openStream(url, json = true, ifNoneMatch = etag, onEtag = { responseEtag = it }, onNotModified = { notModified = true }) { input, _ ->
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                out.write(buffer, 0, n)
-                if (out.size() > JSON_LIMIT) throw IllegalStateException("Response larger than $JSON_LIMIT bytes")
-            }
-        }
-        if (notModified && cacheFile.isFile) {
-            return cacheFile.readText(Charsets.UTF_8)
-        }
-        val text = out.toString(Charsets.UTF_8)
-        if (!responseEtag.isNullOrBlank()) {
-            runCatching {
-                cacheDir.mkdirs()
-                cacheFile.writeText(text, Charsets.UTF_8)
-                etagFile.writeText("$key\n$responseEtag")
-            }
-        }
-        return text
     }
 
     private fun fetch(url: URL, limit: Int, json: Boolean): ByteArray {
@@ -412,6 +595,13 @@ class FirmwareCatalog(
     companion object {
         const val ASSET_DIR = "kumi"
         const val APP_UPDATES_DIR = "app-updates"
+        internal const val CACHE_FILE = "releases-cache.json"
+        internal const val META_FILE = "releases-meta.json"
+        internal const val AUTO_CHECK_TTL_MS = 15L * 60_000L
+        internal const val MANUAL_COOLDOWN_MS = 60_000L
+        private const val RATE_LIMIT_MIN_MS = 30_000L
+        private const val RATE_LIMIT_FALLBACK_MS = 5L * 60_000L
+        private const val RATE_LIMIT_MAX_MS = 65L * 60_000L
         private const val TIMEOUT_MS = 15_000
         private const val JSON_LIMIT = 1024 * 1024
         private const val MAX_REDIRECTS = 5

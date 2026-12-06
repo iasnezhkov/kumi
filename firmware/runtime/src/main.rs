@@ -195,6 +195,7 @@ fn poll_uart_rx(
     wakeup_grace_us: u64,
     remote_wakeup_sent: &mut bool,
     wakeup_grace_until_us: &mut u64,
+    remote_wakeup_clear_us: &mut Option<u64>,
 ) -> bool {
     let mut busy = false;
     for _ in 0..32 {
@@ -215,15 +216,16 @@ fn poll_uart_rx(
             } else {
                 status.link_up = true;
                 if let kumi_kbdlink::Message::Hid(report) = kumi_kbdlink::decode(&frame) {
-                    let wake_host = |shared: &app::Shared, sent: &mut bool, grace_until: &mut u64| {
+                    let wake_host = |shared: &app::Shared, sent: &mut bool, grace_until: &mut u64, clear_at: &mut Option<u64>| {
                         shared.touch_activity();
                         if shared.suspended.get() && shared.remote_wakeup_enabled.get() && !*sent {
                             *sent = true;
                             *grace_until = now_us.saturating_add(wakeup_grace_us);
+                            *clear_at = Some(now_us.saturating_add(10_000));
                             board::set_cpu_profile(CpuProfile::Idle90);
                             board::set_wake_timer_ms(board::WAKE_TIMER_MS);
                             board::keep_awake();
-                            usb::trigger_remote_wakeup();
+                            usb::start_remote_wakeup();
                             state.request_synthetic_resume();
                             shared.suspended.set(false);
                         }
@@ -231,7 +233,7 @@ fn poll_uart_rx(
                     kumi_kbdlink::apply_hid(input, &report);
                     shared.poll_presence(&input.keyboard, mono_ms);
                     if shared.passthrough() {
-                        wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                        wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us, remote_wakeup_clear_us);
                         shared.report_passthrough(input);
                     } else {
                         match shared.poll_hold_chord(input, mono_ms) {
@@ -262,7 +264,12 @@ fn poll_uart_rx(
                                                 shared.clear_hid_outputs();
                                             } else {
                                                 if out.consumer != 0 {
-                                                    wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                                                    wake_host(
+                                                        shared,
+                                                        remote_wakeup_sent,
+                                                        wakeup_grace_until_us,
+                                                        remote_wakeup_clear_us,
+                                                    );
                                                 } else if out.case_hotkeys.is_empty() && has_kbd {
                                                     shared.note_hold_blocked();
                                                 }
@@ -272,7 +279,7 @@ fn poll_uart_rx(
                                             status.caps_word = engine.caps_word();
                                         }
                                         HoldMode::Off => {
-                                            wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us);
+                                            wake_host(shared, remote_wakeup_sent, wakeup_grace_until_us, remote_wakeup_clear_us);
                                             let out = engine.process_at(keymap, frame, mono_ms);
                                             if shared.apply_case_hotkeys(&out.case_hotkeys) {
                                                 engine.release_all();
@@ -511,6 +518,7 @@ where
     let mut was_suspended = false;
     let mut suspend_power_applied = false;
     let mut remote_wakeup_sent = false;
+    let mut remote_wakeup_clear_us: Option<u64> = None;
     let mut idle_streak = 0u8;
     let mut last_rpc = shared.rpc_activity.get();
     let mut last_rpc_ms = (boot_us / 1_000) as u32;
@@ -529,6 +537,13 @@ where
         let now = kumi_chip::regs::usb_frame();
         let now_us = board::monotonic_us();
         let mono_ms = (now_us / 1_000) as u32;
+        if let Some(clear_at) = remote_wakeup_clear_us {
+            if now_us >= clear_at {
+                usb::finish_remote_wakeup();
+                remote_wakeup_clear_us = None;
+            }
+            loop_busy = true;
+        }
         let rpc_now = shared.rpc_activity.get();
         if rpc_now != last_rpc {
             last_rpc = rpc_now;
@@ -639,6 +654,7 @@ where
                 WAKEUP_GRACE_US,
                 &mut remote_wakeup_sent,
                 &mut wakeup_grace_until_us,
+                &mut remote_wakeup_clear_us,
             )
         {
             loop_busy = true;

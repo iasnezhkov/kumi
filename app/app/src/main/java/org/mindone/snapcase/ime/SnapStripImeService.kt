@@ -82,6 +82,7 @@ class SnapStripImeService : InputMethodService() {
     private var literalPunctuationField = false
     private var shiftUsedInChord = false
     private var shiftPressedWithAlt = false
+    private var lastDownKeyCode = KeyEvent.KEYCODE_UNKNOWN
     private var longPressConsumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
     private val consumedDownKeys = HashSet<Int>()
     private var kumiSnapshot = KumiLiveSnapshot()
@@ -416,6 +417,7 @@ class SnapStripImeService : InputMethodService() {
         physicalShiftHeld = false
         shiftUsedInChord = false
         shiftPressedWithAlt = false
+        lastDownKeyCode = KeyEvent.KEYCODE_UNKNOWN
         longPressConsumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
         consumedDownKeys.clear()
         if (!editableInput) {
@@ -468,6 +470,7 @@ class SnapStripImeService : InputMethodService() {
         physicalShiftHeld = false
         shiftUsedInChord = false
         shiftPressedWithAlt = false
+        lastDownKeyCode = KeyEvent.KEYCODE_UNKNOWN
         longPressConsumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
         consumedDownKeys.clear()
         processor.finishInput()
@@ -598,6 +601,10 @@ class SnapStripImeService : InputMethodService() {
             return false
         }
 
+        if (event.repeatCount == 0) {
+            lastDownKeyCode = keyCode
+        }
+
         if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) {
             processor.onCursorMovedExternally(inputTarget)
             publishState()
@@ -712,7 +719,11 @@ class SnapStripImeService : InputMethodService() {
         }
 
         if (translated != null && !translated.isISOControl()) {
-            if (event.repeatCount == 1) {
+            val holdMs = event.eventTime - event.downTime
+            if (event.repeatCount == 1 &&
+                lastDownKeyCode == keyCode &&
+                holdMs >= LONG_PRESS_MIN_HOLD_MS
+            ) {
                 if (processor.onLongPressRepeat(
                         translated,
                         inputTarget,
@@ -767,6 +778,9 @@ class SnapStripImeService : InputMethodService() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == lastDownKeyCode) {
+            lastDownKeyCode = KeyEvent.KEYCODE_UNKNOWN
+        }
         if (keyCode == longPressConsumedKeyCode) {
             longPressConsumedKeyCode = KeyEvent.KEYCODE_UNKNOWN
         }
@@ -1011,5 +1025,7 @@ class SnapStripImeService : InputMethodService() {
             val barHeight = rootHeight.coerceAtMost(maxBar)
             return if (decorHeight > 0) (decorHeight - barHeight).coerceAtLeast(0) else 0
         }
+
+        private const val LONG_PRESS_MIN_HOLD_MS = 350L
     }
 }

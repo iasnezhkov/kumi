@@ -462,13 +462,25 @@ pub fn prepare_idle_wake(state: &State) -> bool {
 
 #[unsafe(link_section = ".text.cold")]
 #[inline(never)]
-pub fn trigger_remote_wakeup() {
+pub fn start_remote_wakeup() {
     let power = read8(POWER);
     write8(POWER, power | POWER_RESUME);
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+pub fn finish_remote_wakeup() {
+    write8(POWER, read8(POWER) & !POWER_RESUME);
+}
+
+#[unsafe(link_section = ".text.cold")]
+#[inline(never)]
+pub fn trigger_remote_wakeup() {
+    start_remote_wakeup();
     crate::board::kick_watchdog();
     crate::board::delay_us_at_mhz(10_000, crate::board::cpu_mhz());
     crate::board::kick_watchdog();
-    write8(POWER, read8(POWER) & !POWER_RESUME);
+    finish_remote_wakeup();
 }
 
 pub struct Endpoint<'d> {

@@ -1016,6 +1016,7 @@
     <string name="kumi_presence_title">케이스 키보드에서 확인</string>
     <string name="kumi_presence_tier1_body">이 작업을 허용하려면 케이스 키보드에서 Shift + Backspace를 2초간 길게 누르세요.</string>
     <string name="kumi_presence_tier2_body">이 보안 작업을 확인하려면 케이스 키보드에서 Shift + Backspace를 2초간 길게 누르세요.</string>
+    <string name="kumi_presence_waiting">확인 대기 중… %1$d초</string>
     <string name="kumi_security_title">호스트 페어링 및 보안</string>
     <string name="kumi_security_paired">페어링됨</string>
     <string name="kumi_security_unpaired">페어링 안 됨</string>

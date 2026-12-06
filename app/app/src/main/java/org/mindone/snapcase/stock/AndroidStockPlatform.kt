@@ -2,6 +2,8 @@
 package org.mindone.snapcase.stock
 
 import android.content.Context
+import android.os.Process
+import org.mindone.snapcase.BuildConfig
 import org.mindone.snapcase.protocol.Transport
 import org.mindone.snapcase.system.DeviceState
 import org.mindone.snapcase.system.HidrawNode
@@ -12,16 +14,34 @@ import org.mindone.snapcase.system.UsbPresence
 import org.mindone.snapcase.transport.CaseUsb
 import org.mindone.snapcase.transport.HidrawTransport
 
-class AndroidStockPlatform(private val context: Context, private val sysfs: Sysfs = Sysfs()) : StockPlatform {
+class AndroidStockPlatform internal constructor(
+    private val sysfs: Sysfs,
+    private val sysfsAllowed: Boolean,
+    private val presenceProvider: () -> UsbPresence,
+    private val usbManagerInfoProvider: (Int, Int) -> UsbDeviceInfo?,
+    private val opener: (HidrawNode) -> Transport,
+) : StockPlatform {
     private val id = CaseUsb.STOCK
 
-    override fun findNode(): HidrawNode? = sysfs.findHidraw(id.vendorId, id.productId)
+    constructor(context: Context, sysfs: Sysfs = Sysfs()) : this(
+        sysfs = sysfs,
+        sysfsAllowed = BuildConfig.SYSTEM_BUILD && Process.myUid() == Process.SYSTEM_UID,
+        presenceProvider = { DeviceState.usbPresence(context) },
+        usbManagerInfoProvider = { vid, pid -> DeviceState.usbManagerInfo(context, vid, pid) },
+        opener = { node -> HidrawTransport.open(node.devPath) },
+    )
 
-    override fun usbInfo(): UsbDeviceInfo? = sysfs.findUsbDevice(id.vendorId, id.productId) ?: DeviceState.usbManagerInfo(context, id.vendorId, id.productId)
+    override fun findNode(): HidrawNode? =
+        if (sysfsAllowed && presenceProvider().normal) sysfs.findHidraw(id.vendorId, id.productId) else null
 
-    override fun typec(): List<TypecInfo> = sysfs.typecPorts()
+    override fun usbInfo(): UsbDeviceInfo? {
+        val fromSysfs = if (sysfsAllowed && presenceProvider().normal) sysfs.findUsbDevice(id.vendorId, id.productId) else null
+        return fromSysfs ?: usbManagerInfoProvider(id.vendorId, id.productId)
+    }
 
-    override fun presence(): UsbPresence = DeviceState.usbPresence(context)
+    override fun typec(): List<TypecInfo> = if (sysfsAllowed) sysfs.typecPorts() else emptyList()
 
-    override fun open(node: HidrawNode): Transport = HidrawTransport.open(node.devPath)
+    override fun presence(): UsbPresence = presenceProvider()
+
+    override fun open(node: HidrawNode): Transport = opener(node)
 }
