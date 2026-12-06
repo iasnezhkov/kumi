@@ -1033,6 +1033,10 @@
     <string name="kumi_security_rotate_serial">USB-Seriennummer rotieren</string>
     <string name="kumi_keys_media_window">Tipp-Fenster</string>
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_keys_media_scope">Aktiv</string>
+    <string name="kumi_keys_media_always">Immer</string>
+    <string name="kumi_keys_media_screen_off_only">Nur bei Display aus</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Zurück · 2× Backspace = Weiter · 2× Space = Play/Pause nur bei ausgeschaltetem Display (keine Tippverzögerung).</string>
     <string name="kumi_pair_banner_title">Telefon mit dem Case koppeln</string>
     <string name="kumi_pair_banner_body">Einmalige Einrichtung: Tastenbelegung, Line-Out und Updates laufen automatisch, während fremde Geräte blockiert bleiben.</string>
     <string name="kumi_pair_done_note">Dieses Telefon ist mit dem Case gekoppelt.</string>

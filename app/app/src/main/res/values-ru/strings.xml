@@ -1033,6 +1033,10 @@
     <string name="kumi_security_rotate_serial">Сменить USB-серийник</string>
     <string name="kumi_keys_media_window">Окно нажатия</string>
     <string name="kumi_keys_media_window_ms">%1$d мс</string>
+    <string name="kumi_keys_media_scope">Когда активны</string>
+    <string name="kumi_keys_media_always">Всегда</string>
+    <string name="kumi_keys_media_screen_off_only">Только при выкл. экране</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Пред. · 2× Backspace = След. · 2× Space = Пауза только при выключенном экране (без задержек при наборе).</string>
     <string name="kumi_pair_banner_title">Привяжите телефон к кейсу</string>
     <string name="kumi_pair_banner_body">Настройка на один раз: раскладка, Line-Out и обновления будут применяться без подтверждения с клавиатуры, а чужие устройства останутся заблокированы.</string>
     <string name="kumi_pair_done_note">Этот телефон привязан к кейсу.</string>

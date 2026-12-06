@@ -74,6 +74,7 @@ data class AppSettings(
     val homeTypeToSearch: Boolean = true,
     val backspaceAsBack: Boolean = true,
     val mediaDoubleTap: Boolean = true,
+    val mediaScreenOffOnly: Boolean = false,
     val backspaceBackExcluded: Set<String> = SettingsRepository.DEFAULT_BACKSPACE_EXCLUDED,
     val quickSearchRecent: List<String> = emptyList(),
     val launcherBridgeEnabled: Boolean = false,
@@ -139,6 +140,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             homeTypeToSearch = prefs[HOME_TYPE_TO_SEARCH] ?: true,
             backspaceAsBack = prefs[BACKSPACE_AS_BACK] ?: true,
             mediaDoubleTap = prefs[MEDIA_DOUBLE_TAP] ?: true,
+            mediaScreenOffOnly = prefs[MEDIA_SCREEN_OFF_ONLY] ?: false,
             backspaceBackExcluded = parsePackageSet(prefs[BACKSPACE_BACK_EXCLUDED]),
             quickSearchRecent = parseRecentList(prefs[QUICK_SEARCH_RECENT]),
             launcherBridgeEnabled = prefs[LAUNCHER_BRIDGE_ENABLED] ?: false,
@@ -281,6 +283,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setHomeTypeToSearch(value: Boolean) = store.edit { it[HOME_TYPE_TO_SEARCH] = value }
     suspend fun setBackspaceAsBack(value: Boolean) = store.edit { it[BACKSPACE_AS_BACK] = value }
     suspend fun setMediaDoubleTap(value: Boolean) = store.edit { it[MEDIA_DOUBLE_TAP] = value }
+    suspend fun setMediaScreenOffOnly(value: Boolean) = store.edit { it[MEDIA_SCREEN_OFF_ONLY] = value }
     suspend fun setLauncherBridgeEnabled(value: Boolean) = store.edit { it[LAUNCHER_BRIDGE_ENABLED] = value }
     suspend fun setDapRtaEnabled(value: Boolean) = store.edit { it[DAP_RTA_ENABLED] = value }
     suspend fun setDapAutoOpenOnJack(value: Boolean) = store.edit { it[DAP_AUTO_OPEN_ON_JACK] = value }
@@ -372,6 +375,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         private val HOME_TYPE_TO_SEARCH = booleanPreferencesKey("home_type_to_search")
         private val BACKSPACE_AS_BACK = booleanPreferencesKey("backspace_as_back")
         private val MEDIA_DOUBLE_TAP = booleanPreferencesKey("media_double_tap")
+        private val MEDIA_SCREEN_OFF_ONLY = booleanPreferencesKey("media_screen_off_only")
         private val BACKSPACE_BACK_EXCLUDED = stringPreferencesKey("backspace_back_excluded")
         private val QUICK_SEARCH_RECENT = stringPreferencesKey("quick_search_recent")
         private val LAUNCHER_BRIDGE_ENABLED = booleanPreferencesKey("launcher_bridge_enabled")

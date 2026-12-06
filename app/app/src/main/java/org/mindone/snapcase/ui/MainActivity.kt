@@ -548,7 +548,7 @@ fun SnapApp(
                     KeyboardShortcutOverlay(
                         shortcuts = keyBus.shortcuts,
                         hasScroll = keyBus.hasScroll,
-                        mediaDoubleTap = settings.mediaDoubleTap,
+                        mediaDoubleTap = settings.mediaDoubleTap && !settings.mediaScreenOffOnly,
                         onDismiss = { keyBus.helpVisible = false },
                     )
                 }

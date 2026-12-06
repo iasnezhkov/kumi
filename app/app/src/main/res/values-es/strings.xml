@@ -1033,6 +1033,10 @@
     <string name="kumi_security_rotate_serial">Rotar serie USB</string>
     <string name="kumi_keys_media_window">Ventana de toque</string>
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_keys_media_scope">Activo</string>
+    <string name="kumi_keys_media_always">Siempre</string>
+    <string name="kumi_keys_media_screen_off_only">Solo pantalla apagada</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Ant. · 2× Backspace = Sig. · 2× Space = Pausa solo con la pantalla apagada (sin retraso al escribir).</string>
     <string name="kumi_pair_banner_title">Vincula este teléfono con la funda</string>
     <string name="kumi_pair_banner_body">Configuración única para que el teclado, Line-Out y las actualizaciones funcionen automáticamente y se bloqueen dispositivos desconocidos.</string>
     <string name="kumi_pair_done_note">Este teléfono está vinculado con la funda.</string>

@@ -1202,8 +1202,9 @@ impl Provider for Services<'_> {
     }
 
     fn set_hold_mode(&mut self, mode: HoldMode) -> Ack {
+        let prev = self.shared.hold_mode.get();
         self.shared.set_hold_mode_internal(mode);
-        if mode != HoldMode::Off {
+        if mode != HoldMode::Off || prev != HoldMode::Off {
             self.shared.hold_release_pending.set(true);
             self.shared.clear_hid_outputs();
         }

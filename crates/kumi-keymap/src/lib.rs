@@ -142,8 +142,8 @@ impl Keymap {
         self.media
     }
 
-    fn media_usage_for(&self, source: u8) -> u16 {
-        if !self.media.enabled {
+    fn media_usage_for(&self, source: u8, transport_only: bool) -> u16 {
+        if !self.media.enabled && !transport_only {
             return 0;
         }
         match source {
@@ -744,7 +744,10 @@ impl Engine {
         }
     }
 
-    fn is_media_idle(&self, keymap: &Keymap, now_ms: u32) -> bool {
+    fn is_media_idle(&self, keymap: &Keymap, now_ms: u32, transport_only: bool) -> bool {
+        if transport_only {
+            return true;
+        }
         let guard = u32::from(keymap.media.idle_guard_ms);
         guard == 0 || self.last_typing_ms.is_none_or(|t| now_ms.wrapping_sub(t) >= guard)
     }
@@ -1017,7 +1020,7 @@ impl Engine {
             {
                 self.media_tap_candidate = None;
                 let held_ms = now_ms.wrapping_sub(pressed_at);
-                let usage = keymap.media_usage_for(source);
+                let usage = keymap.media_usage_for(source, transport_only);
                 if usage != 0 && held_ms < media_win {
                     if source == KEY_LSHIFT {
                         if let Some(prev) = self.media_last_shift_tap_ms
@@ -1135,13 +1138,13 @@ impl Engine {
                 if layers_first && unconsumed_new == 1 && keymap.has_combo_for(source) {
                     continue;
                 }
-                if !layers_first && unconsumed_new == 1 && layer == 0 && keymap.media.enabled {
-                    let usage = keymap.media_usage_for(source);
+                if !layers_first && unconsumed_new == 1 && layer == 0 && (keymap.media.enabled || transport_only) {
+                    let usage = keymap.media_usage_for(source, transport_only);
                     if usage != 0 {
                         let other_held = self.pressed.iter().any(|&word| word != 0);
                         if !other_held {
                             if source == KEY_LSHIFT && action == Action::Modifiers(LSHIFT_BIT) {
-                                if self.is_media_idle(keymap, now_ms) {
+                                if self.is_media_idle(keymap, now_ms, transport_only) {
                                     self.media_tap_candidate = Some((KEY_LSHIFT, now_ms));
                                 } else {
                                     self.media_last_shift_tap_ms = None;
@@ -1163,7 +1166,7 @@ impl Engine {
                                     });
                                     continue;
                                 }
-                                if self.is_media_idle(keymap, now_ms) {
+                                if self.is_media_idle(keymap, now_ms, transport_only) {
                                     self.set_pressed(source, true);
                                     self.held[usize::from(source)] = Action::Disabled;
                                     self.media_tap_candidate = Some((source, now_ms));
@@ -1727,5 +1730,39 @@ mod tests {
         let play = engine.process_transport_only(&map, &keys(&[SPACE], 0), 3_120);
         assert_eq!(play.consumer, PLAY);
         assert_eq!(play.keyboard, KeyboardReport::default());
+    }
+
+    #[test]
+    fn transport_only_enables_media_gestures_when_disabled_for_typing() {
+        let mut map = keymap();
+        map.set_media_gestures(MediaGestures { enabled: false, ..MediaGestures::default() });
+        let mut engine = Engine::new();
+
+        let sp = engine.process_at(&map, &keys(&[SPACE], 0), 2_000);
+        assert_eq!(sp.keyboard.keys[0], SPACE);
+        assert_eq!(sp.consumer, 0);
+        let _ = engine.process_at(&map, &keys(&[], 0), 2_030);
+        let sp2 = engine.process_at(&map, &keys(&[SPACE], 0), 2_120);
+        assert_eq!(sp2.keyboard.keys[0], SPACE);
+        assert_eq!(sp2.consumer, 0);
+        let _ = engine.process_at(&map, &keys(&[], 0), 2_150);
+
+        let blocked = engine.process_transport_only(&map, &keys(&[A], 0), 2_200);
+        assert_eq!(blocked.keyboard, KeyboardReport::default());
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 2_230);
+
+        let _ = engine.process_transport_only(&map, &keys(&[KEY_BACKSPACE], 0), 2_300);
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 2_330);
+        let next = engine.process_transport_only(&map, &keys(&[KEY_BACKSPACE], 0), 2_420);
+        assert_eq!(next.consumer, 0xB5);
+        assert_eq!(next.keyboard, KeyboardReport::default());
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 2_450);
+
+        let _ = engine.process_transport_only(&map, &keys(&[], LSHIFT_BIT), 2_600);
+        let _ = engine.process_transport_only(&map, &keys(&[], 0), 2_630);
+        let _ = engine.process_transport_only(&map, &keys(&[], LSHIFT_BIT), 2_720);
+        let prev = engine.process_transport_only(&map, &keys(&[], 0), 2_750);
+        assert_eq!(prev.consumer, 0xB6);
+        assert_eq!(prev.keyboard, KeyboardReport::default());
     }
 }

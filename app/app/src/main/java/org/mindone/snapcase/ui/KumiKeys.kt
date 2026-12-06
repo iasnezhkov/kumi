@@ -85,6 +85,7 @@ import org.mindone.snapcase.kumi.KumiSession
 import org.mindone.snapcase.kumi.MacroProgram
 import org.mindone.snapcase.kumi.MacroStep
 import org.mindone.snapcase.kumi.MouseAction
+import org.mindone.snapcase.kumi.ScreenOffMediaMonitor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,7 +189,10 @@ fun KumiKeysScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable { kumi.setHoldMode(HoldMode.Off) },
+                            .clickable {
+                                ScreenOffMediaMonitor.onManualHoldMode(HoldMode.Off)
+                                kumi.setHoldMode(HoldMode.Off)
+                            },
                     ) {
                         Text(
                             stringResource(
@@ -363,7 +367,10 @@ fun KumiKeysScreen(
                                     settings = hold,
                                     status = state.holdStatus ?: HoldStatus(),
                                     onSettings = { kumi.setHoldSettings(it) },
-                                    onMode = { kumi.setHoldMode(it) },
+                                    onMode = {
+                                        ScreenOffMediaMonitor.onManualHoldMode(it)
+                                        kumi.setHoldMode(it)
+                                    },
                                 )
                             }
                         }
@@ -419,27 +426,44 @@ fun KumiKeysScreen(
                             }
                         }
                         state.mediaGestures?.let { media ->
+                            val screenOffOnly = settings.mediaScreenOffOnly
+                            val gesturesActive = media.enabled || screenOffOnly
                             item {
                                 SectionCard(stringResource(R.string.kumi_keys_media_title)) {
                                     ToggleRow(
                                         title = stringResource(R.string.kumi_keys_media_toggle),
-                                        subtitle = stringResource(R.string.kumi_keys_media_desc),
-                                        checked = media.enabled,
-                                        onCheckedChange = { kumi.setMediaGestures(media.copy(enabled = it)) },
+                                        subtitle = stringResource(
+                                            if (screenOffOnly) R.string.kumi_keys_media_screen_off_desc
+                                            else R.string.kumi_keys_media_desc,
+                                        ),
+                                        checked = gesturesActive,
+                                        onCheckedChange = { on ->
+                                            if (!on) {
+                                                prefs.setMediaScreenOffOnly(false)
+                                                if (media.enabled) {
+                                                    kumi.setMediaGestures(media.copy(enabled = false))
+                                                }
+                                            } else if (!screenOffOnly) {
+                                                kumi.setMediaGestures(media.copy(enabled = true))
+                                            }
+                                        },
                                     )
-                                    if (media.enabled) {
+                                    if (gesturesActive) {
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Text(
-                                                stringResource(R.string.kumi_keys_media_guard),
+                                                stringResource(R.string.kumi_keys_media_scope),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 modifier = Modifier.weight(1f),
                                             )
-                                            listOf(0, 1_200, 2_500).forEach { guardMs ->
-                                                val selected = media.idleGuardMs == guardMs
+                                            listOf(
+                                                false to R.string.kumi_keys_media_always,
+                                                true to R.string.kumi_keys_media_screen_off_only,
+                                            ).forEach { (onlyOff, labelRes) ->
+                                                val selected = screenOffOnly == onlyOff
                                                 Surface(
                                                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                                                     contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -447,18 +471,60 @@ fun KumiKeysScreen(
                                                     modifier = Modifier
                                                         .height(28.dp)
                                                         .clip(CircleShape)
-                                                        .clickable { kumi.setMediaGestures(media.copy(idleGuardMs = guardMs)) },
+                                                        .clickable {
+                                                            val targetHwEnabled = !onlyOff
+                                                            if (media.enabled != targetHwEnabled) {
+                                                                kumi.setMediaGestures(media.copy(enabled = targetHwEnabled)) {
+                                                                    prefs.setMediaScreenOffOnly(onlyOff)
+                                                                }
+                                                            } else {
+                                                                prefs.setMediaScreenOffOnly(onlyOff)
+                                                            }
+                                                        },
                                                 ) {
                                                     Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                                                         Text(
-                                                            if (guardMs == 0) {
-                                                                stringResource(R.string.kumi_crossfeed_off)
-                                                            } else {
-                                                                stringResource(R.string.kumi_keys_media_guard_sec, guardMs / 1000.0)
-                                                            },
+                                                            stringResource(labelRes),
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                         )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (!screenOffOnly) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.kumi_keys_media_guard),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                listOf(0, 1_200, 2_500).forEach { guardMs ->
+                                                    val selected = media.idleGuardMs == guardMs
+                                                    Surface(
+                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .height(28.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { kumi.setMediaGestures(media.copy(idleGuardMs = guardMs)) },
+                                                    ) {
+                                                        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                if (guardMs == 0) {
+                                                                    stringResource(R.string.kumi_crossfeed_off)
+                                                                } else {
+                                                                    stringResource(R.string.kumi_keys_media_guard_sec, guardMs / 1000.0)
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

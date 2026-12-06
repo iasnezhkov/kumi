@@ -1033,6 +1033,10 @@
     <string name="kumi_security_rotate_serial">Girar serial USB</string>
     <string name="kumi_keys_media_window">Janela de toque</string>
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
+    <string name="kumi_keys_media_scope">Ativo</string>
+    <string name="kumi_keys_media_always">Sempre</string>
+    <string name="kumi_keys_media_screen_off_only">Só com tela desligada</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Ant. · 2× Backspace = Próx. · 2× Space = Pausa somente com a tela desligada (sem atraso ao digitar).</string>
     <string name="kumi_pair_banner_title">Emparelhe este telefone com a capa</string>
     <string name="kumi_pair_banner_body">Configuração única para que o teclado, o Line-Out e as atualizações funcionem automaticamente, bloqueando dispositivos desconhecidos.</string>
     <string name="kumi_pair_done_note">Este telefone está emparelhado com a capa.</string>

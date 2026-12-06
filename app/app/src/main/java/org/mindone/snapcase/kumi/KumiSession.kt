@@ -770,9 +770,14 @@ class KumiSession(
         }
     }
 
-    fun setMediaGestures(value: MediaGestures): Job {
+    fun setMediaGestures(value: MediaGestures, onSuccess: () -> Unit = {}): Job {
         val before = _state.value.mediaGestures
-        return change({ it.copy(mediaGestures = value) }, { it.setMediaGestures(value) }, retry = { setMediaGestures(value) }) { c ->
+        return change(
+            { it.copy(mediaGestures = value) },
+            { it.setMediaGestures(value) },
+            retry = { setMediaGestures(value, onSuccess) },
+            onSuccess = onSuccess,
+        ) { c ->
             val gestures = reread(c, KumiClient::mediaGestures, before)
             return@change { s -> s.copy(mediaGestures = gestures) }
         }
@@ -974,6 +979,46 @@ class KumiSession(
         ) { c ->
             val status = reread(c, KumiClient::holdStatus, before)
             return@change { s -> s.copy(holdStatus = status) }
+        }
+    }
+
+    suspend fun trySetHoldModeQuiet(mode: HoldMode, expectAutoHold: Boolean): QuietHoldResult = withContext(dispatcher) {
+        if (flowBusy()) return@withContext QuietHoldResult.Failed
+        val c = client ?: return@withContext QuietHoldResult.NoLiveSession
+        val auth = runCatching { c.authStatus() }.getOrNull() ?: _state.value.authStatus
+        if (auth != null && !auth.sessionPaired) {
+            if (auth.hosts.isEmpty() || !trySilentReauth(c)) {
+                return@withContext QuietHoldResult.Failed
+            }
+        }
+        val current = runCatching { c.holdStatus().mode }.getOrNull() ?: _state.value.holdStatus?.mode
+        if (mode == HoldMode.TransportOnly) {
+            if (current == HoldMode.FullLock) return@withContext QuietHoldResult.SkippedManual
+            if (current == HoldMode.TransportOnly) {
+                return@withContext if (expectAutoHold) QuietHoldResult.Applied else QuietHoldResult.SkippedManual
+            }
+        } else if (mode == HoldMode.Off) {
+            if (current == HoldMode.Off) return@withContext QuietHoldResult.Applied
+            if (current != null && current != HoldMode.TransportOnly) return@withContext QuietHoldResult.SkippedManual
+        }
+        return@withContext try {
+            c.setHoldMode(mode)
+            val updated = runCatching { c.holdStatus() }.getOrNull() ?: (_state.value.holdStatus ?: HoldStatus()).copy(mode = mode)
+            _state.update { it.copy(holdStatus = updated) }
+            SnapLiveMirror.update(_state.value)
+            QuietHoldResult.Applied
+        } catch (error: BridgeException) {
+            if (error.failure.kind == "Link") {
+                disconnect()
+                QuietHoldResult.NoLiveSession
+            } else {
+                if (error.failure.kind == "NoReply" || error.failure.kind == "Transport") {
+                    runCatching { bridge.resetSession() }
+                }
+                QuietHoldResult.Failed
+            }
+        } catch (_: Exception) {
+            QuietHoldResult.Failed
         }
     }
 

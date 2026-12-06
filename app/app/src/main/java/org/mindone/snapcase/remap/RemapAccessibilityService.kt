@@ -102,6 +102,8 @@ class RemapAccessibilityService : AccessibilityService() {
     @Volatile
     private var mediaDoubleTap = true
     @Volatile
+    private var mediaScreenOffOnly = false
+    @Volatile
     private var interactiveWindowTracking = false
     @Volatile
     private var backspaceExcluded: Set<String> = SettingsRepository.DEFAULT_BACKSPACE_EXCLUDED
@@ -135,6 +137,7 @@ class RemapAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         ImeAutoSwitchMonitor.start(applicationContext)
+        org.mindone.snapcase.kumi.ScreenOffMediaMonitor.start(applicationContext)
         inputManager = getSystemService(InputManager::class.java)
         keyguardManager = getSystemService(KeyguardManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
@@ -160,6 +163,7 @@ class RemapAccessibilityService : AccessibilityService() {
                 homeTypeToSearch = it.homeTypeToSearch
                 backspaceAsBack = it.backspaceAsBack
                 mediaDoubleTap = it.mediaDoubleTap
+                mediaScreenOffOnly = it.mediaScreenOffOnly
                 backspaceExcluded = it.backspaceBackExcluded
                 QuickSearchBridge.seedRecent(it.quickSearchRecent)
                 QuickSearchBridge.cachedAmoledWalkman = it.amoledWalkmanTheme
@@ -171,7 +175,7 @@ class RemapAccessibilityService : AccessibilityService() {
     }
 
     private fun needsWindowShortcuts(): Boolean =
-        mediaDoubleTap || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
+        (mediaDoubleTap && !mediaScreenOffOnly) || homeTypeToSearch || backspaceAsBack || (speedKeysEnabled && speedKeys.isNotEmpty())
 
     private fun syncWindowTracking() {
         val active = shouldEnableInteractiveWindowTracking(
@@ -377,7 +381,7 @@ class RemapAccessibilityService : AccessibilityService() {
         fgPkg: String?,
         locked: Boolean,
     ): Boolean {
-        if (!mediaDoubleTap) return false
+        if (!mediaDoubleTap || mediaScreenOffOnly) return false
         val device = if (::inputManager.isInitialized) inputManager.getInputDevice(event.deviceId) else null
         val hwMediaActive = if (DeviceState.isCaseKeyboard(device)) {
             org.mindone.snapcase.kumi.SnapLiveMirror.isHardwareMediaGesturesActive(this)
@@ -475,7 +479,7 @@ class RemapAccessibilityService : AccessibilityService() {
         } else {
             org.mindone.snapcase.kumi.SnapLiveMirror.hardwareMediaGesturesActive
         }
-        if (shouldDelayBackspaceForMedia(mediaDoubleTap, hwMediaActive)) {
+        if (shouldDelayBackspaceForMedia(mediaDoubleTap && !mediaScreenOffOnly, hwMediaActive)) {
             pendingBackJob?.cancel()
             backConsumedKeys.add(event.keyCode)
             pendingBackJob = scope.launch {

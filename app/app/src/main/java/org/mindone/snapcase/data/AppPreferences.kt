@@ -109,6 +109,7 @@ class AppPreferences(private val repository: SettingsRepository, private val sco
     fun setHomeTypeToSearch(value: Boolean) = edit { setHomeTypeToSearch(value) }
     fun setBackspaceAsBack(value: Boolean) = edit { setBackspaceAsBack(value) }
     fun setMediaDoubleTap(value: Boolean) = edit { setMediaDoubleTap(value) }
+    fun setMediaScreenOffOnly(value: Boolean) = edit { setMediaScreenOffOnly(value) }
     fun setLauncherBridgeEnabled(value: Boolean) = edit { setLauncherBridgeEnabled(value) }
     fun setDapRtaEnabled(value: Boolean) = edit { setDapRtaEnabled(value) }
     fun setDapAutoOpenOnJack(value: Boolean) = edit { setDapAutoOpenOnJack(value) }
