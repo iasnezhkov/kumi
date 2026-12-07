@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d мс</string>
     <string name="kumi_keys_media_scope">Коли активні</string>
     <string name="kumi_keys_media_always">Завжди</string>
-    <string name="kumi_keys_media_screen_off_only">Лише при вимк. екрані</string>
-    <string name="kumi_keys_media_screen_off_desc">2× Shift = Попер. · 2× Backspace = Наст. · 2× Space = Пауза лише при вимкненому екрані (без затримок під час набору).</string>
+    <string name="kumi_keys_media_screen_off_only">Вимк. екран і блок.</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Попер. · 2× Backspace = Наст. · 2× Space = Пауза лише при вимкненому або заблокованому екрані (без затримок після розблокування).</string>
     <string name="kumi_pair_banner_title">Прив’яжіть телефон до кейса</string>
     <string name="kumi_pair_banner_body">Одноразове налаштування: розкладка, Line-Out та оновлення застосовуватимуться без підтвердження з клавіатури, а сторонні пристрої залишаться заблокованими.</string>
     <string name="kumi_pair_done_note">Цей телефон прив’язано до кейса.</string>

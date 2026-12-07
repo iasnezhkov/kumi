@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">Aktywne</string>
     <string name="kumi_keys_media_always">Zawsze</string>
-    <string name="kumi_keys_media_screen_off_only">Tylko wyłączony ekran</string>
-    <string name="kumi_keys_media_screen_off_desc">2× Shift = Poprz. · 2× Backspace = Nast. · 2× Space = Pauza tylko przy wyłączonym ekranie (bez opóźnień pisania).</string>
+    <string name="kumi_keys_media_screen_off_only">Wył. ekran i blokada</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Poprz. · 2× Backspace = Nast. · 2× Space = Pauza tylko przy wyłączonym lub zablokowanym ekranie (bez opóźnień po odblokowaniu).</string>
     <string name="kumi_pair_banner_title">Sparuj ten telefon z etui</string>
     <string name="kumi_pair_banner_body">Jednorazowa konfiguracja: układ klawiszy, Line-Out i aktualizacje będą działać automatycznie, a nieznane urządzenia pozostaną zablokowane.</string>
     <string name="kumi_pair_done_note">Ten telefon jest sparowany z etui.</string>

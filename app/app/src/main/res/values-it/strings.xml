@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">Attivo</string>
     <string name="kumi_keys_media_always">Sempre</string>
-    <string name="kumi_keys_media_screen_off_only">Solo schermo spento</string>
-    <string name="kumi_keys_media_screen_off_desc">2× Shift = Prec. · 2× Backspace = Succ. · 2× Space = Play/Pausa solo a schermo spento (nessun ritardo di digitazione).</string>
+    <string name="kumi_keys_media_screen_off_only">Spento e blocco</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Prec. · 2× Backspace = Succ. · 2× Space = Play/Pausa solo a schermo spento o bloccato (nessun ritardo dopo lo sblocco).</string>
     <string name="kumi_pair_banner_title">Associa questo telefono alla cover</string>
     <string name="kumi_pair_banner_body">Configurazione una tantum per applicare automaticamente tastiera, Line-Out e aggiornamenti bloccando i dispositivi sconosciuti.</string>
     <string name="kumi_pair_done_note">Questo telefono è associato alla cover.</string>

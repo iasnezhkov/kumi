@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package org.mindone.snapcase.kumi
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -41,17 +42,26 @@ enum class QuietHoldResult {
 class ScreenOffMediaPolicy(
     private var enabled: Boolean = false,
     private var screenInteractive: Boolean = true,
+    private var keyguardLocked: Boolean = false,
 ) {
     var autoHoldApplied: Boolean = false
         private set
 
-    fun onSettingChanged(nowEnabled: Boolean, isInteractive: Boolean): ScreenOffHoldAction {
+    private val shouldHold: Boolean
+        get() = enabled && (!screenInteractive || keyguardLocked)
+
+    fun onSettingChanged(
+        nowEnabled: Boolean,
+        isInteractive: Boolean,
+        isKeyguardLocked: Boolean = false,
+    ): ScreenOffHoldAction {
         enabled = nowEnabled
         screenInteractive = isInteractive
-        if (!nowEnabled) {
+        keyguardLocked = isKeyguardLocked
+        if (!shouldHold) {
             return if (autoHoldApplied) ScreenOffHoldAction.ReleaseHoldNow else ScreenOffHoldAction.None
         }
-        return if (!isInteractive && !autoHoldApplied) {
+        return if (!autoHoldApplied) {
             ScreenOffHoldAction.EnableTransportHold
         } else {
             ScreenOffHoldAction.None
@@ -63,39 +73,53 @@ class ScreenOffMediaPolicy(
         return if (enabled) ScreenOffHoldAction.EnableTransportHold else ScreenOffHoldAction.None
     }
 
-    fun onScreenOn(): ScreenOffHoldAction {
+    fun onScreenOn(isKeyguardLocked: Boolean = false): ScreenOffHoldAction {
         screenInteractive = true
+        keyguardLocked = isKeyguardLocked
+        if (shouldHold) {
+            return if (!autoHoldApplied) ScreenOffHoldAction.EnableTransportHold else ScreenOffHoldAction.None
+        }
         return if (autoHoldApplied) ScreenOffHoldAction.ReleaseHoldDelayed else ScreenOffHoldAction.None
     }
 
     fun onUserPresent(): ScreenOffHoldAction {
         screenInteractive = true
+        keyguardLocked = false
         return if (autoHoldApplied) ScreenOffHoldAction.ReleaseHoldNow else ScreenOffHoldAction.None
     }
 
-    fun onCaseAttached(isInteractive: Boolean): ScreenOffHoldAction {
+    fun onCaseAttached(
+        isInteractive: Boolean,
+        isKeyguardLocked: Boolean = false,
+    ): ScreenOffHoldAction {
         screenInteractive = isInteractive
-        if (enabled && !isInteractive) {
+        keyguardLocked = isKeyguardLocked
+        if (shouldHold) {
             return ScreenOffHoldAction.EnableTransportHold
         }
-        if (isInteractive && autoHoldApplied) {
+        if (autoHoldApplied) {
             autoHoldApplied = false
         }
         return ScreenOffHoldAction.None
     }
 
+    fun syncState(isInteractive: Boolean, isKeyguardLocked: Boolean) {
+        screenInteractive = isInteractive
+        keyguardLocked = isKeyguardLocked
+    }
+
     fun shouldApply(target: HoldMode): Boolean = when (target) {
-        HoldMode.TransportOnly -> enabled && !screenInteractive
-        HoldMode.Off -> autoHoldApplied && (!enabled || screenInteractive)
+        HoldMode.TransportOnly -> shouldHold
+        HoldMode.Off -> autoHoldApplied && !shouldHold
         HoldMode.FullLock -> false
     }
 
     fun onHoldApplied(mode: HoldMode): ScreenOffHoldAction {
         autoHoldApplied = mode == HoldMode.TransportOnly
-        if (autoHoldApplied && (!enabled || screenInteractive)) {
+        if (autoHoldApplied && !shouldHold) {
             return ScreenOffHoldAction.ReleaseHoldNow
         }
-        if (!autoHoldApplied && enabled && !screenInteractive) {
+        if (!autoHoldApplied && shouldHold) {
             return ScreenOffHoldAction.EnableTransportHold
         }
         return ScreenOffHoldAction.None
@@ -130,12 +154,14 @@ object ScreenOffMediaMonitor {
             val app = appContext ?: context.applicationContext
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> dispatch(app, synchronized(policyLock) { policy.onScreenOff() })
-                Intent.ACTION_SCREEN_ON -> dispatch(app, synchronized(policyLock) { policy.onScreenOn() })
+                Intent.ACTION_SCREEN_ON -> dispatch(app, synchronized(policyLock) { policy.onScreenOn(isKeyguardLocked(app)) })
                 Intent.ACTION_USER_PRESENT -> dispatch(app, synchronized(policyLock) { policy.onUserPresent() })
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                     val device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                     if (device != null && !KumiUsb.isKumi(device)) return
-                    dispatch(app, synchronized(policyLock) { policy.onCaseAttached(isScreenInteractive(app)) })
+                    dispatch(app, synchronized(policyLock) {
+                        policy.onCaseAttached(isScreenInteractive(app), isKeyguardLocked(app))
+                    })
                 }
             }
         }
@@ -163,7 +189,7 @@ object ScreenOffMediaMonitor {
                 .catch { emit(false) }
                 .collect { enabled ->
                     val action = synchronized(policyLock) {
-                        policy.onSettingChanged(enabled, isScreenInteractive(app))
+                        policy.onSettingChanged(enabled, isScreenInteractive(app), isKeyguardLocked(app))
                     }
                     dispatch(app, action)
                 }
@@ -178,6 +204,11 @@ object ScreenOffMediaMonitor {
 
     private fun isScreenInteractive(context: Context): Boolean =
         context.getSystemService(PowerManager::class.java)?.isInteractive != false
+
+    private fun isKeyguardLocked(context: Context): Boolean =
+        context.getSystemService(KeyguardManager::class.java)?.let {
+            it.isKeyguardLocked || it.isDeviceLocked
+        } == true
 
     private fun dispatch(context: Context, action: ScreenOffHoldAction) {
         when (action) {
@@ -194,6 +225,9 @@ object ScreenOffMediaMonitor {
             pendingJob = scope.launch {
                 if (delayMs > 0L) {
                     delay(delayMs)
+                    synchronized(policyLock) {
+                        policy.syncState(isScreenInteractive(context), isKeyguardLocked(context))
+                    }
                 }
                 val (shouldRun, expectAutoHold) = synchronized(policyLock) {
                     policy.shouldApply(target) to policy.autoHoldApplied

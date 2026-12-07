@@ -1051,8 +1051,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">Active when</string>
     <string name="kumi_keys_media_always">Always</string>
-    <string name="kumi_keys_media_screen_off_only">Screen off only</string>
-    <string name="kumi_keys_media_screen_off_desc">2× Shift = Prev · 2× Backspace = Next · 2× Space = Play/Pause only while screen is off (zero typing delay when screen is on).</string>
+    <string name="kumi_keys_media_screen_off_only">Screen off &amp; lock</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Prev · 2× Backspace = Next · 2× Space = Play/Pause only while screen is off or locked (zero typing delay when unlocked).</string>
     <string name="kumi_pair_banner_title">Pair this phone with your case</string>
     <string name="kumi_pair_banner_body">One-time setup so keyboard settings, Line-Out, and updates work automatically while blocking untrusted devices.</string>
     <string name="kumi_pair_done_note">This phone is paired with your case.</string>

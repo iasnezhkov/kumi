@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">生效条件</string>
     <string name="kumi_keys_media_always">始终</string>
-    <string name="kumi_keys_media_screen_off_only">仅息屏时</string>
-    <string name="kumi_keys_media_screen_off_desc">仅在息屏时启用 2× Shift = 上一曲 · 2× Backspace = 下一曲 · 2× Space = 播放/暂停（亮屏打字零延迟）。</string>
+    <string name="kumi_keys_media_screen_off_only">息屏与锁屏时</string>
+    <string name="kumi_keys_media_screen_off_desc">仅在息屏或锁屏时启用 2× Shift = 上一曲 · 2× Backspace = 下一曲 · 2× Space = 播放/暂停（解锁后打字零延迟）。</string>
     <string name="kumi_pair_banner_title">将此手机与保护壳配对</string>
     <string name="kumi_pair_banner_body">一次性设置：之后键盘布局、Line-Out 和固件更新将自动生效，同时阻止未授权设备。</string>
     <string name="kumi_pair_done_note">此手机已与保护壳配对。</string>

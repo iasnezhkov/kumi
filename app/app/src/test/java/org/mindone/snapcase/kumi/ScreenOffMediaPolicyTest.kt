@@ -9,19 +9,45 @@ import org.junit.Test
 class ScreenOffMediaPolicyTest {
 
     @Test
-    fun enablesTransportHoldOnScreenOffAndReleasesOnWake() {
+    fun enablesTransportHoldOnScreenOffAndReleasesOnUnlockedWake() {
         val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
         assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOff())
         assertTrue(policy.shouldApply(HoldMode.TransportOnly))
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
         assertTrue(policy.autoHoldApplied)
 
-        assertEquals(ScreenOffHoldAction.ReleaseHoldDelayed, policy.onScreenOn())
+        assertEquals(ScreenOffHoldAction.ReleaseHoldDelayed, policy.onScreenOn(isKeyguardLocked = false))
         assertEquals(ScreenOffHoldAction.ReleaseHoldNow, policy.onUserPresent())
         assertTrue(policy.shouldApply(HoldMode.Off))
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.Off))
         assertFalse(policy.autoHoldApplied)
-        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn())
+        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn(isKeyguardLocked = false))
+    }
+
+    @Test
+    fun keepsTransportHoldWhenWakingOntoLockscreenUntilUnlocked() {
+        val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOff())
+        assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
+        assertTrue(policy.autoHoldApplied)
+
+        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn(isKeyguardLocked = true))
+        assertTrue(policy.shouldApply(HoldMode.TransportOnly))
+        assertFalse(policy.shouldApply(HoldMode.Off))
+
+        assertEquals(ScreenOffHoldAction.ReleaseHoldNow, policy.onUserPresent())
+        assertTrue(policy.shouldApply(HoldMode.Off))
+        assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.Off))
+        assertFalse(policy.autoHoldApplied)
+    }
+
+    @Test
+    fun enablesTransportHoldOnLockscreenWakeIfNotYetApplied() {
+        val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = false)
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOn(isKeyguardLocked = true))
+        assertTrue(policy.shouldApply(HoldMode.TransportOnly))
+        assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
+        assertTrue(policy.autoHoldApplied)
     }
 
     @Test
@@ -29,7 +55,7 @@ class ScreenOffMediaPolicyTest {
         val policy = ScreenOffMediaPolicy(enabled = false, screenInteractive = true)
         assertEquals(ScreenOffHoldAction.None, policy.onScreenOff())
         assertFalse(policy.shouldApply(HoldMode.TransportOnly))
-        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn())
+        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn(isKeyguardLocked = true))
     }
 
     @Test
@@ -39,15 +65,27 @@ class ScreenOffMediaPolicyTest {
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
         policy.onManualHoldMode(HoldMode.FullLock)
         assertFalse(policy.autoHoldApplied)
-        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn())
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOn(isKeyguardLocked = true))
+        policy.onManualHoldMode(HoldMode.FullLock)
+        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn(isKeyguardLocked = false))
         assertEquals(ScreenOffHoldAction.None, policy.onUserPresent())
     }
 
     @Test
-    fun fastWakeDuringInFlightScreenOffTriggersImmediateRelease() {
+    fun fastWakeOntoLockscreenDuringInFlightScreenOffKeepsTransportHold() {
         val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
         assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOff())
-        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn())
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOn(isKeyguardLocked = true))
+        assertTrue(policy.shouldApply(HoldMode.TransportOnly))
+        assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
+        assertTrue(policy.autoHoldApplied)
+    }
+
+    @Test
+    fun fastUnlockDuringInFlightScreenOffTriggersImmediateRelease() {
+        val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOff())
+        assertEquals(ScreenOffHoldAction.None, policy.onScreenOn(isKeyguardLocked = false))
         assertFalse(policy.shouldApply(HoldMode.TransportOnly))
         assertEquals(ScreenOffHoldAction.ReleaseHoldNow, policy.onHoldApplied(HoldMode.TransportOnly))
         assertTrue(policy.shouldApply(HoldMode.Off))
@@ -66,21 +104,43 @@ class ScreenOffMediaPolicyTest {
     }
 
     @Test
-    fun togglingSettingReconcilesCurrentScreenState() {
-        val policy = ScreenOffMediaPolicy(enabled = false, screenInteractive = false)
-        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onSettingChanged(true, isInteractive = false))
+    fun togglingSettingReconcilesCurrentScreenAndKeyguardState() {
+        val policy = ScreenOffMediaPolicy(enabled = false, screenInteractive = true, keyguardLocked = true)
+        assertEquals(
+            ScreenOffHoldAction.EnableTransportHold,
+            policy.onSettingChanged(true, isInteractive = true, isKeyguardLocked = true),
+        )
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
-        assertEquals(ScreenOffHoldAction.ReleaseHoldNow, policy.onSettingChanged(false, isInteractive = false))
+        assertEquals(
+            ScreenOffHoldAction.ReleaseHoldNow,
+            policy.onSettingChanged(false, isInteractive = true, isKeyguardLocked = true),
+        )
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.Off))
         assertFalse(policy.autoHoldApplied)
     }
 
     @Test
-    fun reattachWhileScreenOffReappliesTransportHold() {
+    fun reattachWhileLockedOrScreenOffReappliesTransportHold() {
         val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
-        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onCaseAttached(isInteractive = false))
+        assertEquals(
+            ScreenOffHoldAction.EnableTransportHold,
+            policy.onCaseAttached(isInteractive = true, isKeyguardLocked = true),
+        )
         assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
-        assertEquals(ScreenOffHoldAction.None, policy.onCaseAttached(isInteractive = true))
+        assertEquals(
+            ScreenOffHoldAction.None,
+            policy.onCaseAttached(isInteractive = true, isKeyguardLocked = false),
+        )
         assertFalse(policy.autoHoldApplied)
+    }
+
+    @Test
+    fun delayedReleaseCancelsIfKeyguardReengagesBeforeDelayExpires() {
+        val policy = ScreenOffMediaPolicy(enabled = true, screenInteractive = true)
+        assertEquals(ScreenOffHoldAction.EnableTransportHold, policy.onScreenOff())
+        assertEquals(ScreenOffHoldAction.None, policy.onHoldApplied(HoldMode.TransportOnly))
+        assertEquals(ScreenOffHoldAction.ReleaseHoldDelayed, policy.onScreenOn(isKeyguardLocked = false))
+        policy.syncState(isInteractive = true, isKeyguardLocked = true)
+        assertFalse(policy.shouldApply(HoldMode.Off))
     }
 }

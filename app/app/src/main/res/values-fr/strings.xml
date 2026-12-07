@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">Actif</string>
     <string name="kumi_keys_media_always">Toujours</string>
-    <string name="kumi_keys_media_screen_off_only">Écran éteint uniquement</string>
-    <string name="kumi_keys_media_screen_off_desc">2× Shift = Préc. · 2× Backspace = Suiv. · 2× Space = Lecture/Pause uniquement écran éteint (aucun délai de frappe).</string>
+    <string name="kumi_keys_media_screen_off_only">Écran éteint et verrouillé</string>
+    <string name="kumi_keys_media_screen_off_desc">2× Shift = Préc. · 2× Backspace = Suiv. · 2× Space = Lecture/Pause uniquement écran éteint ou verrouillé (aucun délai après déverrouillage).</string>
     <string name="kumi_pair_banner_title">Associer ce téléphone à l’étui</string>
     <string name="kumi_pair_banner_body">Configuration unique pour appliquer automatiquement le clavier, le mode Line-Out et les mises à jour tout en bloquant les appareils inconnus.</string>
     <string name="kumi_pair_done_note">Ce téléphone est associé à l’étui.</string>

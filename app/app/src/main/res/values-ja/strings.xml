@@ -1035,8 +1035,8 @@
     <string name="kumi_keys_media_window_ms">%1$d ms</string>
     <string name="kumi_keys_media_scope">有効条件</string>
     <string name="kumi_keys_media_always">常時</string>
-    <string name="kumi_keys_media_screen_off_only">画面オフ時のみ</string>
-    <string name="kumi_keys_media_screen_off_desc">画面オフ時のみ 2× Shift = 前の曲 · 2× Backspace = 次の曲 · 2× Space = 再生/停止（画面オン時は入力遅延なし）。</string>
+    <string name="kumi_keys_media_screen_off_only">画面オフ・ロック時</string>
+    <string name="kumi_keys_media_screen_off_desc">画面オフ時とロック画面のみ 2× Shift = 前の曲 · 2× Backspace = 次の曲 · 2× Space = 再生/停止（ロック解除後は入力遅延なし）。</string>
     <string name="kumi_pair_banner_title">このスマホをケースとペアリング</string>
     <string name="kumi_pair_banner_body">一度ペアリングすると、キー設定・Line-Out・更新が自動で適用され、未登録端末からの操作をブロックします。</string>
     <string name="kumi_pair_done_note">このスマホはケースとペアリング済みです。</string>
