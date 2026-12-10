@@ -37,6 +37,66 @@ sealed interface ImeSwitchDecision {
     ) : ImeSwitchDecision
 }
 
+data class ImeSubtypeRef(
+    val imeId: String,
+    val index: Int,
+    val isAuxiliary: Boolean = false,
+    val mode: String? = "keyboard",
+)
+
+data class DetachedPassThroughTarget(
+    val imeId: String,
+    val subtypeIndex: Int?,
+)
+
+class DetachedPassThroughGuard(
+    private val windowMs: Long = 2_000L,
+    private val maxArmsInWindow: Int = 4,
+    private val cooldownMs: Long = 2_500L,
+) {
+    private val armTimestamps = ArrayDeque<Long>()
+    private var cooldownUntilMs: Long = 0L
+
+    @Synchronized
+    fun canArm(nowMs: Long): Boolean {
+        if (cooldownUntilMs > 0L && nowMs < cooldownUntilMs) return false
+        prune(nowMs)
+        return armTimestamps.size < maxArmsInWindow
+    }
+
+    @Synchronized
+    fun recordArm(nowMs: Long): Boolean {
+        if (cooldownUntilMs > 0L && nowMs < cooldownUntilMs) return false
+        prune(nowMs)
+        if (armTimestamps.size >= maxArmsInWindow) {
+            cooldownUntilMs = nowMs + cooldownMs
+            return false
+        }
+        armTimestamps.addLast(nowMs)
+        if (armTimestamps.size >= maxArmsInWindow) {
+            cooldownUntilMs = nowMs + cooldownMs
+        }
+        return true
+    }
+
+    @Synchronized
+    fun recordFailure(nowMs: Long) {
+        cooldownUntilMs = nowMs + cooldownMs
+    }
+
+    @Synchronized
+    fun reset() {
+        armTimestamps.clear()
+        cooldownUntilMs = 0L
+    }
+
+    private fun prune(nowMs: Long) {
+        while (armTimestamps.isNotEmpty() && nowMs - armTimestamps.first() > windowMs) {
+            armTimestamps.removeFirst()
+        }
+    }
+}
+
 object ImeAutoSwitchController {
     fun canonicalImeId(id: String?): String? {
         val trimmed = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -186,6 +246,107 @@ object ImeAutoSwitchController {
             val switchedNext = runCatching { switchToNext() }.getOrDefault(false)
             if (switchedNext && (leftKumi() || awaitChange())) return true
         }
+        return leftKumi()
+    }
+
+    fun shouldPassThroughDetached(
+        autoSwitchEnabled: Boolean?,
+        editableInput: Boolean,
+        restarting: Boolean,
+        caseAttached: Boolean,
+        otherHardwareKeyboardAttached: Boolean,
+        anyCaseUsbPresent: Boolean,
+        detachPending: Boolean,
+        guardAllowsArm: Boolean,
+        hasNonAuxVirtualIme: () -> Boolean,
+    ): Boolean {
+        if (autoSwitchEnabled != true || !editableInput || restarting) return false
+        if (caseAttached || otherHardwareKeyboardAttached || anyCaseUsbPresent || detachPending) return false
+        if (!guardAllowsArm) return false
+        return hasNonAuxVirtualIme()
+    }
+
+    fun pickDetachedPassThroughTarget(
+        kumiImeId: String?,
+        enabledImeIds: List<String>,
+        auxiliaryImeIds: Set<String> = emptySet(),
+        subtypesByIme: Map<String, List<ImeSubtypeRef>> = emptyMap(),
+        lastSubtypeImeId: String? = null,
+        lastSubtypeIndex: Int? = null,
+        savedPreviousImeId: String? = null,
+    ): DetachedPassThroughTarget? {
+        val nonAuxNonKumi = enabledImeIds.filter {
+            !sameIme(it, kumiImeId) && !isAuxiliaryIme(it, auxiliaryImeIds)
+        }
+        if (nonAuxNonKumi.isEmpty()) return null
+
+        fun keyboardSubtypesFor(imeId: String): List<ImeSubtypeRef> {
+            val canonical = canonicalImeId(imeId) ?: return emptyList()
+            val raw = subtypesByIme.entries
+                .firstOrNull { canonicalImeId(it.key) == canonical }
+                ?.value
+                .orEmpty()
+                .filter { !it.isAuxiliary }
+            val keyboardOnly = raw.filter { it.mode == null || it.mode.equals("keyboard", ignoreCase = true) }
+            return keyboardOnly.ifEmpty { raw }
+        }
+
+        val originIme = resolveEnabledImeId(lastSubtypeImeId, nonAuxNonKumi)
+        if (originIme != null) {
+            val subtypes = keyboardSubtypesFor(originIme)
+            if (subtypes.size >= 2 && lastSubtypeIndex != null) {
+                val pos = subtypes.indexOfFirst { it.index == lastSubtypeIndex }
+                if (pos >= 0) {
+                    val next = subtypes[(pos + 1) % subtypes.size]
+                    return DetachedPassThroughTarget(imeId = originIme, subtypeIndex = next.index)
+                }
+            }
+            if (nonAuxNonKumi.size >= 2) {
+                val originIdx = nonAuxNonKumi.indexOfFirst { sameIme(it, originIme) }
+                if (originIdx >= 0) {
+                    val nextIme = nonAuxNonKumi[(originIdx + 1) % nonAuxNonKumi.size]
+                    val nextSub = keyboardSubtypesFor(nextIme).firstOrNull()?.index
+                    return DetachedPassThroughTarget(imeId = nextIme, subtypeIndex = nextSub)
+                }
+            }
+            return DetachedPassThroughTarget(
+                imeId = originIme,
+                subtypeIndex = subtypes.firstOrNull()?.index,
+            )
+        }
+
+        val preferred = resolveEnabledImeId(savedPreviousImeId, nonAuxNonKumi) ?: nonAuxNonKumi.first()
+        val subtypes = keyboardSubtypesFor(preferred)
+        if (subtypes.size >= 2 && lastSubtypeIndex != null) {
+            val pos = subtypes.indexOfFirst { it.index == lastSubtypeIndex }
+            if (pos >= 0) {
+                val next = subtypes[(pos + 1) % subtypes.size]
+                return DetachedPassThroughTarget(imeId = preferred, subtypeIndex = next.index)
+            }
+        }
+        return DetachedPassThroughTarget(imeId = preferred, subtypeIndex = null)
+    }
+
+    suspend fun executeDetachedPassThrough(
+        targetImeId: String,
+        hasTargetSubtype: Boolean,
+        switchByIdAndSubtype: () -> Unit,
+        switchById: (String) -> Unit,
+        switchToPrevious: () -> Boolean,
+        leftKumi: () -> Boolean,
+        awaitChange: suspend () -> Boolean,
+    ): Boolean {
+        if (leftKumi()) return true
+        if (hasTargetSubtype) {
+            runCatching { switchByIdAndSubtype() }
+            if (awaitChange()) return true
+        }
+        if (targetImeId.isNotBlank()) {
+            runCatching { switchById(targetImeId) }
+            if (awaitChange()) return true
+        }
+        val switchedPrev = runCatching { switchToPrevious() }.getOrDefault(false)
+        if (switchedPrev && (leftKumi() || awaitChange())) return true
         return leftKumi()
     }
 }

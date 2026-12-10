@@ -370,4 +370,273 @@ class ImeAutoSwitchControllerTest {
             ),
         )
     }
+
+    @Test
+    fun detachedPassThroughCyclesLanguagesInBothDirectionsOnSameVirtualIme() {
+        val en = ImeSubtypeRef(gboard, index = 0)
+        val ru = ImeSubtypeRef(gboard, index = 1)
+        val ja = ImeSubtypeRef(gboard, index = 2)
+        val subtypes = mapOf(gboard to listOf(en, ru, ja))
+
+        val fromEn = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, kumiShort),
+            subtypesByIme = subtypes,
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = en.index,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, ru.index), fromEn)
+
+        val fromRu = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, kumiShort),
+            subtypesByIme = subtypes,
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = ru.index,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, ja.index), fromRu)
+
+        val fromJa = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, kumiShort),
+            subtypesByIme = subtypes,
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = ja.index,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, en.index), fromJa)
+    }
+
+    @Test
+    fun detachedPassThroughSkipsAuxiliarySubtypesInsideVirtualIme() {
+        val en = ImeSubtypeRef(gboard, index = 0)
+        val ru = ImeSubtypeRef(gboard, index = 1)
+        val voice = ImeSubtypeRef(gboard, index = 2, isAuxiliary = true, mode = "voice")
+        val target = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, voiceIme, kumiShort),
+            auxiliaryImeIds = setOf(voiceIme),
+            subtypesByIme = mapOf(gboard to listOf(en, ru, voice)),
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = ru.index,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, en.index), target)
+    }
+
+    @Test
+    fun detachedPassThroughSwitchesToSecondVirtualImeWhenOriginHasOneLanguage() {
+        val gboardEn = ImeSubtypeRef(gboard, index = 0)
+        val heliEn = ImeSubtypeRef(heliboard, index = 0)
+        val target = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, heliboard, kumiShort),
+            subtypesByIme = mapOf(gboard to listOf(gboardEn), heliboard to listOf(heliEn)),
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = gboardEn.index,
+        )
+        assertEquals(DetachedPassThroughTarget(heliboard, heliEn.index), target)
+    }
+
+    @Test
+    fun detachedPassThroughReturnsToSingleLanguageVirtualImeInsteadOfStayingOnKumi() {
+        val en = ImeSubtypeRef(gboard, index = 0)
+        val target = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(gboard, kumiShort),
+            subtypesByIme = mapOf(gboard to listOf(en)),
+            lastSubtypeImeId = gboard,
+            lastSubtypeIndex = en.index,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, en.index), target)
+    }
+
+    @Test
+    fun detachedPassThroughReturnsNullWhenOnlyKumiAndAuxiliaryImesEnabled() {
+        assertNull(
+            ImeAutoSwitchController.pickDetachedPassThroughTarget(
+                kumiImeId = kumiShort,
+                enabledImeIds = listOf(kumiShort, voiceIme),
+                auxiliaryImeIds = setOf(voiceIme),
+            ),
+        )
+    }
+
+    @Test
+    fun detachedPassThroughFallsBackToSavedPreviousWhenOriginUnknown() {
+        val target = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiShort,
+            enabledImeIds = listOf(heliboard, gboard, kumiShort),
+            lastSubtypeImeId = null,
+            lastSubtypeIndex = null,
+            savedPreviousImeId = gboard,
+        )
+        assertEquals(DetachedPassThroughTarget(gboard, null), target)
+    }
+
+    @Test
+    fun shouldPassThroughDetachedEnforcesAllHardwareTriStateRestartAndLazyGuards() {
+        var virtualChecks = 0
+        val countVirtual = {
+            virtualChecks++
+            true
+        }
+        assertTrue(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = true,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = false,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertEquals(1, virtualChecks)
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = null,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = false,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = false,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = false,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = true,
+                editableInput = true,
+                restarting = true,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = false,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = true,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = true,
+                detachPending = false,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = true,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = true,
+                guardAllowsArm = true,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertFalse(
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = true,
+                editableInput = true,
+                restarting = false,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = false,
+                detachPending = false,
+                guardAllowsArm = false,
+                hasNonAuxVirtualIme = countVirtual,
+            ),
+        )
+        assertEquals(1, virtualChecks)
+    }
+
+    @Test
+    fun detachedPassThroughGuardBreaksPingPongLoopAndClearsAfterCooldown() {
+        val guard = DetachedPassThroughGuard(windowMs = 2_000L, maxArmsInWindow = 3, cooldownMs = 2_500L)
+        assertTrue(guard.canArm(1_000L))
+        assertTrue(guard.recordArm(1_000L))
+        assertTrue(guard.recordArm(1_400L))
+        assertTrue(guard.recordArm(1_800L))
+        assertFalse(guard.canArm(1_900L))
+        assertFalse(guard.recordArm(2_000L))
+        assertFalse(guard.canArm(4_299L))
+        assertTrue(guard.canArm(4_300L))
+
+        guard.recordFailure(5_000L)
+        assertFalse(guard.canArm(6_000L))
+        assertTrue(guard.canArm(7_500L))
+
+        guard.recordFailure(8_000L)
+        guard.reset()
+        assertTrue(guard.canArm(8_100L))
+    }
+
+    @Test
+    fun executeDetachedPassThroughPrefersTargetSubtypeSwitch() = runBlocking {
+        var active = kumiShort
+        var subtypeCalls = 0
+        var idCalls = 0
+        val ok = ImeAutoSwitchController.executeDetachedPassThrough(
+            targetImeId = gboard,
+            hasTargetSubtype = true,
+            switchByIdAndSubtype = {
+                subtypeCalls++
+                active = gboard
+            },
+            switchById = {
+                idCalls++
+                active = it
+            },
+            switchToPrevious = { false },
+            leftKumi = { !ImeAutoSwitchController.sameIme(active, kumiShort) },
+            awaitChange = { !ImeAutoSwitchController.sameIme(active, kumiShort) },
+        )
+        assertTrue(ok)
+        assertEquals(1, subtypeCalls)
+        assertEquals(0, idCalls)
+    }
+
+    @Test
+    fun executeDetachedPassThroughFallsBackToIdWhenTargetSubtypeNull() = runBlocking {
+        var active = kumiShort
+        var idTarget: String? = null
+        val ok = ImeAutoSwitchController.executeDetachedPassThrough(
+            targetImeId = gboard,
+            hasTargetSubtype = false,
+            switchByIdAndSubtype = {},
+            switchById = {
+                idTarget = it
+                active = it
+            },
+            switchToPrevious = { false },
+            leftKumi = { !ImeAutoSwitchController.sameIme(active, kumiShort) },
+            awaitChange = { !ImeAutoSwitchController.sameIme(active, kumiShort) },
+        )
+        assertTrue(ok)
+        assertEquals(gboard, idTarget)
+    }
 }

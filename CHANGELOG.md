@@ -1,5 +1,11 @@
 # Kumi Changelog
 
+## 1.3.3
+
+### Kumi Strip IME & Language Switching
+- **Stop the on-screen keyboard's language-switch key from trapping you on Kumi Strip when the case is detached:** when auto-switch is enabled and neither the Snap-In Case nor another hardware keyboard is connected, activating `SnapStripImeService` on an editable field suppresses the empty strip and immediately advances to the next enabled non-auxiliary language subtype of your active on-screen keyboard (`switchInputMethod(id, subtype)`), preserving two-way language cycling (`EN <-> RU <-> JA`) instead of closing the virtual keyboard.
+- **Hardened detached pass-through safety:** preserves attached-case stability across transient HID dropouts (`anyCaseUsb` and detach-debounce guards), uses a tri-state mirrored auto-switch setting with safe strip reveal (`requestShowSelf`) on cancel/failure, avoids intra-Kumi subtype churn on input restarts, and enforces a sliding-window loop guard when Kumi is the only enabled keyboard.
+
 ## 1.3.2
 
 ### Audio Resume Reliability & Jitter Resilience

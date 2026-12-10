@@ -498,7 +498,7 @@ class SnapStripImeService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         inputTokenReady = true
         editableInput = isEditableInput(attribute)
-        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput)
+        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput, restarting)
         editableInputActive = editableInput
         actualPasswordField = isActualPassword(attribute)
         numericField = isNumericField(attribute)
@@ -545,7 +545,7 @@ class SnapStripImeService : InputMethodService() {
             editableInput = true
             editableInputActive = true
         }
-        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput)
+        ImeAutoSwitchMonitor.onImeStartInput(this, editableInput, restarting)
         if (ImeAutoSwitchMonitor.shouldSuppressInputView(applicationContext)) {
             requestSelfHide()
             return
@@ -921,6 +921,48 @@ class SnapStripImeService : InputMethodService() {
             switchById = { id -> switchInputMethod(id) },
             switchToPrevious = { switchToPreviousInputMethod() },
             switchToNext = { switchToNextInputMethod(false) },
+            leftKumi = ::leftKumi,
+            awaitChange = ::awaitChange,
+        )
+    }
+
+    internal fun revealStripAfterSuppressedRestore() {
+        selfHideUntilMs = 0L
+        userDismissed = false
+        updateInputViewShown()
+        if (editableInput && onEvaluateInputViewShown()) {
+            wantStripVisible = true
+            requestShowSelf(0)
+        }
+    }
+
+    internal suspend fun passThroughToVirtualKeyboard(
+        targetImeId: String,
+        targetSubtype: InputMethodSubtype?,
+    ): Boolean {
+        if (!inputTokenReady) return false
+        val kumiId = ImeAutoSwitchMonitor.kumiImeId(applicationContext)
+        fun leftKumi(): Boolean {
+            val active = ImeAutoSwitchMonitor.currentDefaultImeId(applicationContext) ?: return false
+            return !ImeAutoSwitchController.sameIme(active, kumiId)
+        }
+        suspend fun awaitChange(): Boolean {
+            repeat(8) {
+                if (leftKumi()) return true
+                delay(40L)
+            }
+            return leftKumi()
+        }
+        return ImeAutoSwitchController.executeDetachedPassThrough(
+            targetImeId = targetImeId,
+            hasTargetSubtype = targetSubtype != null,
+            switchByIdAndSubtype = {
+                if (targetSubtype != null) {
+                    switchInputMethod(targetImeId, targetSubtype)
+                }
+            },
+            switchById = { id -> switchInputMethod(id) },
+            switchToPrevious = { switchToPreviousInputMethod() },
             leftKumi = ::leftKumi,
             awaitChange = ::awaitChange,
         )

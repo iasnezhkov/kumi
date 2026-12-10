@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.InputMethodSubtype
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -36,12 +37,20 @@ import org.mindone.snapcase.transport.CaseUsb
 
 object ImeAutoSwitchMonitor {
     private const val TAG = "KumiImeSwitch"
+    private const val PREFS_MIRROR = "kumi_ime_autoswitch_mirror"
+    private const val PREF_ENABLED = "enabled"
     private const val DETACH_DEBOUNCE_MS = 1_200L
     private const val RESTORE_SUPPRESS_MS = 1_500L
+    private const val PASS_THROUGH_SUPPRESS_MS = 1_500L
 
     private data class PendingRestore(
         val targetImeId: String?,
         val preferPrevious: Boolean,
+    )
+
+    private data class ResolvedPassThroughTarget(
+        val imeId: String,
+        val subtype: InputMethodSubtype?,
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, error ->
@@ -72,6 +81,19 @@ object ImeAutoSwitchMonitor {
     @Volatile
     private var restoringInFlight: Boolean = false
 
+    private val passThroughInFlight = AtomicBoolean(false)
+
+    private val passThroughGuard = DetachedPassThroughGuard()
+
+    @Volatile
+    private var autoSwitchEnabledCached: Boolean? = null
+
+    @Volatile
+    private var lastKnownVirtualImeId: String? = null
+
+    @Volatile
+    private var lastKnownVirtualSubtypeHash: Int? = null
+
     private var detachJob: Job? = null
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -97,6 +119,9 @@ object ImeAutoSwitchMonitor {
     fun start(context: Context) {
         val app = context.applicationContext
         appContext = app
+        if (autoSwitchEnabledCached == null) {
+            autoSwitchEnabledCached = readMirrorEnabled(app)
+        }
         if (!started.compareAndSet(false, true)) return
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -107,6 +132,22 @@ object ImeAutoSwitchMonitor {
             app.registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         }.onFailure { error ->
             Log.w(TAG, "registerReceiver failed: ${error.message}")
+        }
+        scope.launch {
+            SettingsRepository.from(app).settings
+                .map { it.imeAutoSwitchOnCase }
+                .distinctUntilChanged()
+                .catch { error ->
+                    Log.w(TAG, "settings observer failed: ${error.message}")
+                }
+                .collect { enabled ->
+                    autoSwitchEnabledCached = enabled
+                    writeMirrorEnabled(app, enabled)
+                    if (!enabled) {
+                        passThroughGuard.reset()
+                        clearSuppression()
+                    }
+                }
         }
         scope.launch {
             var sawFirst = false
@@ -177,21 +218,28 @@ object ImeAutoSwitchMonitor {
 
     fun shouldSuppressInputView(context: Context): Boolean {
         val app = appContext ?: context.applicationContext
-        if (isCaseKeyboardAttached(app) || DeviceState.hasOtherHardwareKeyboard(app) || DeviceState.usbPresence(app).service) {
+        if (isCaseKeyboardAttached(app) || DeviceState.hasOtherHardwareKeyboard(app) || DeviceState.usbPresence(app).anyCaseUsb) {
             suppressUntilElapsedMs = 0L
+            passThroughGuard.reset()
             return false
         }
-        val now = SystemClock.elapsedRealtime()
-        if (restoringInFlight) return now < suppressUntilElapsedMs
-        return now < suppressUntilElapsedMs
+        if (restoringInFlight || passThroughInFlight.get()) return true
+        return SystemClock.elapsedRealtime() < suppressUntilElapsedMs
     }
 
-    fun onImeStartInput(service: SnapStripImeService, editableInput: Boolean = true) {
+    fun onImeStartInput(
+        service: SnapStripImeService,
+        editableInput: Boolean = true,
+        restarting: Boolean = false,
+    ) {
         val app = appContext ?: service.applicationContext
+        start(app)
         imeService = service
-        if (isCaseKeyboardAttached(app) || DeviceState.hasOtherHardwareKeyboard(app) || DeviceState.usbPresence(app).service) {
+        val usb = DeviceState.usbPresence(app)
+        if (isCaseKeyboardAttached(app) || DeviceState.hasOtherHardwareKeyboard(app) || usb.service) {
             detachedAtElapsedMs = 0L
             pendingRestore = null
+            passThroughGuard.reset()
             clearSuppression()
             return
         }
@@ -201,9 +249,9 @@ object ImeAutoSwitchMonitor {
             return
         }
         val detachedAt = detachedAtElapsedMs
-        if (detachJob?.isActive == true && detachedAt > 0L) {
+        val hasActiveDetachJob = detachJob?.isActive == true
+        if (hasActiveDetachJob && detachedAt > 0L) {
             val elapsed = SystemClock.elapsedRealtime() - detachedAt
-            val usb = DeviceState.usbPresence(app)
             if (!usb.service && (elapsed >= DETACH_DEBOUNCE_MS || (editableInput && !usb.anyCaseUsb))) {
                 detachJob?.cancel()
                 detachJob = null
@@ -212,7 +260,32 @@ object ImeAutoSwitchMonitor {
                 return
             }
         }
-        if (!initialReconciled && !DeviceState.usbPresence(app).service) {
+        val now = SystemClock.elapsedRealtime()
+        val detachPending = hasActiveDetachJob || detachedAt > 0L
+        if (!restoringInFlight &&
+            !passThroughInFlight.get() &&
+            ImeAutoSwitchController.shouldPassThroughDetached(
+                autoSwitchEnabled = autoSwitchEnabledCached,
+                editableInput = editableInput,
+                restarting = restarting,
+                caseAttached = false,
+                otherHardwareKeyboardAttached = false,
+                anyCaseUsbPresent = usb.anyCaseUsb,
+                detachPending = detachPending,
+                guardAllowsArm = passThroughGuard.canArm(now),
+                hasNonAuxVirtualIme = { hasEnabledNonAuxVirtualIme(app) },
+            ) &&
+            passThroughInFlight.compareAndSet(false, true)
+        ) {
+            if (passThroughGuard.recordArm(now)) {
+                suppressUntilElapsedMs = now + PASS_THROUGH_SUPPRESS_MS
+                scope.launch { attemptDetachedPassThrough(service) }
+                return
+            } else {
+                passThroughInFlight.set(false)
+            }
+        }
+        if (!initialReconciled && !usb.service) {
             scope.launch {
                 evaluate(app, attached = false, forceSync = false, liveDetach = false)
                 initialReconciled = true
@@ -242,6 +315,9 @@ object ImeAutoSwitchMonitor {
     fun setEnabled(context: Context, enabled: Boolean) {
         val app = context.applicationContext
         start(app)
+        autoSwitchEnabledCached = enabled
+        writeMirrorEnabled(app, enabled)
+        passThroughGuard.reset()
         scope.launch {
             mutex.withLock {
                 runCatching { SettingsRepository.from(app).setImeAutoSwitchOnCase(enabled) }
@@ -331,9 +407,29 @@ object ImeAutoSwitchMonitor {
         val wasSuppressed = suppressUntilElapsedMs > 0L
         suppressUntilElapsedMs = 0L
         if (wasSuppressed) {
-            imeService?.updateInputViewShown()
+            imeService?.revealStripAfterSuppressedRestore()
         }
     }
+
+    private fun readMirrorEnabled(context: Context): Boolean? = runCatching {
+        val prefs = context.getSharedPreferences(PREFS_MIRROR, Context.MODE_PRIVATE)
+        if (prefs.contains(PREF_ENABLED)) prefs.getBoolean(PREF_ENABLED, true) else null
+    }.getOrNull()
+
+    private fun writeMirrorEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS_MIRROR, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(PREF_ENABLED, enabled)
+                .apply()
+        }
+    }
+
+    private fun selectedSubtypeHash(context: Context): Int? = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.SELECTED_INPUT_METHOD_SUBTYPE)
+            ?.trim()
+            ?.toIntOrNull()
+    }.getOrNull()
 
     private fun handleWakeReconcile(app: Context) {
         if (isCaseKeyboardAttached(app) || DeviceState.hasOtherHardwareKeyboard(app) || DeviceState.usbPresence(app).service) {
@@ -398,6 +494,173 @@ object ImeAutoSwitchMonitor {
         }
     }
 
+    private suspend fun attemptDetachedPassThrough(service: SnapStripImeService) {
+        val app = appContext ?: service.applicationContext
+        try {
+            if (isCaseKeyboardAttached(app) ||
+                DeviceState.hasOtherHardwareKeyboard(app) ||
+                DeviceState.usbPresence(app).anyCaseUsb ||
+                detachJob?.isActive == true ||
+                detachedAtElapsedMs > 0L
+            ) {
+                clearSuppression()
+                return
+            }
+            val repo = SettingsRepository.from(app)
+            val settings = runCatching { repo.settings.first() }.getOrNull()
+            val enabled = settings?.imeAutoSwitchOnCase ?: (autoSwitchEnabledCached == true)
+            autoSwitchEnabledCached = enabled
+            writeMirrorEnabled(app, enabled)
+            if (!enabled) {
+                clearSuppression()
+                return
+            }
+            val kumiId = kumiImeId(app)
+            val currentId = currentDefaultImeId(app)
+            if (currentId != null && !ImeAutoSwitchController.sameIme(currentId, kumiId)) {
+                suppressUntilElapsedMs = 0L
+                return
+            }
+            val target = resolveDetachedPassThroughTarget(app, settings?.imeSavedPreviousId)
+            if (target == null) {
+                passThroughGuard.recordFailure(SystemClock.elapsedRealtime())
+                clearSuppression()
+                return
+            }
+            suppressUntilElapsedMs = SystemClock.elapsedRealtime() + PASS_THROUGH_SUPPRESS_MS
+            val switched = service.passThroughToVirtualKeyboard(
+                targetImeId = target.imeId,
+                targetSubtype = target.subtype,
+            )
+            Log.i(
+                TAG,
+                "detached pass-through target=${target.imeId} tag=${target.subtype?.languageTag} ok=$switched",
+            )
+            if (switched) {
+                lastKnownVirtualImeId = target.imeId
+                lastKnownVirtualSubtypeHash = target.subtype?.hashCode()
+                suppressUntilElapsedMs = 0L
+                if (!isCaseKeyboardAttached(app) && !DeviceState.usbPresence(app).anyCaseUsb) {
+                    mutex.withLock {
+                        if (!isCaseKeyboardAttached(app) && !DeviceState.usbPresence(app).anyCaseUsb) {
+                            runCatching {
+                                repo.setImeAutoSwitchTracking(
+                                    savedPreviousId = null,
+                                    lastAppliedAttached = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                passThroughGuard.recordFailure(SystemClock.elapsedRealtime())
+                clearSuppression()
+            }
+        } finally {
+            passThroughInFlight.set(false)
+        }
+    }
+
+    private fun hasEnabledNonAuxVirtualIme(context: Context): Boolean {
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return false
+        val enabledList = runCatching { imm.enabledInputMethodList.orEmpty() }.getOrDefault(emptyList())
+        val kumiId = kumiImeId(context)
+        return enabledList.any { info ->
+            !ImeAutoSwitchController.sameIme(info.id, kumiId) &&
+                !(info.subtypeCount > 0 && (0 until info.subtypeCount).all { info.getSubtypeAt(it).isAuxiliary })
+        }
+    }
+
+    private fun resolveDetachedPassThroughTarget(
+        context: Context,
+        savedPreviousImeId: String?,
+    ): ResolvedPassThroughTarget? {
+        val imm = context.getSystemService(InputMethodManager::class.java) ?: return null
+        val enabledList = runCatching { imm.enabledInputMethodList.orEmpty() }.getOrDefault(emptyList())
+        if (enabledList.isEmpty()) return null
+        val kumiId = kumiImeId(context)
+        val auxiliaryIds = enabledList
+            .filter { info ->
+                info.subtypeCount > 0 && (0 until info.subtypeCount).all { info.getSubtypeAt(it).isAuxiliary }
+            }
+            .map { it.id }
+            .toSet()
+        val subtypesByImeObj = LinkedHashMap<String, List<InputMethodSubtype>>(enabledList.size)
+        val subtypesByImeRef = LinkedHashMap<String, List<ImeSubtypeRef>>(enabledList.size)
+        for (info in enabledList) {
+            val enabledSubs = runCatching { imm.getEnabledInputMethodSubtypeList(info, true).orEmpty() }
+                .getOrDefault(emptyList())
+            subtypesByImeObj[info.id] = enabledSubs
+            subtypesByImeRef[info.id] = enabledSubs.mapIndexed { idx, sub ->
+                ImeSubtypeRef(
+                    imeId = info.id,
+                    index = idx,
+                    isAuxiliary = sub.isAuxiliary,
+                    mode = sub.mode,
+                )
+            }
+        }
+
+        val lastSubtype = runCatching { imm.lastInputMethodSubtype }.getOrNull()
+        var originImeId: String? = null
+        var originSubtypeIndex: Int? = null
+        if (lastSubtype != null) {
+            for (info in enabledList) {
+                if (ImeAutoSwitchController.sameIme(info.id, kumiId)) continue
+                val subs = subtypesByImeObj[info.id].orEmpty()
+                val exactIdx = subs.indexOfFirst { it == lastSubtype }
+                if (exactIdx >= 0) {
+                    originImeId = info.id
+                    originSubtypeIndex = exactIdx
+                    break
+                }
+            }
+            if (originImeId == null) {
+                for (info in enabledList) {
+                    if (ImeAutoSwitchController.sameIme(info.id, kumiId)) continue
+                    val subs = subtypesByImeObj[info.id].orEmpty()
+                    val hashIdx = subs.indexOfFirst { it.hashCode() == lastSubtype.hashCode() }
+                    if (hashIdx >= 0) {
+                        originImeId = info.id
+                        originSubtypeIndex = hashIdx
+                        break
+                    }
+                }
+            }
+        }
+        if (originImeId == null) {
+            val rememberedIme = lastKnownVirtualImeId
+            val rememberedHash = lastKnownVirtualSubtypeHash
+            if (rememberedIme != null) {
+                val matchedInfo = enabledList.firstOrNull { ImeAutoSwitchController.sameIme(it.id, rememberedIme) }
+                if (matchedInfo != null) {
+                    originImeId = matchedInfo.id
+                    if (rememberedHash != null) {
+                        val idx = subtypesByImeObj[matchedInfo.id].orEmpty().indexOfFirst { it.hashCode() == rememberedHash }
+                        if (idx >= 0) originSubtypeIndex = idx
+                    }
+                }
+            }
+        }
+
+        val decision = ImeAutoSwitchController.pickDetachedPassThroughTarget(
+            kumiImeId = kumiId,
+            enabledImeIds = enabledList.map { it.id },
+            auxiliaryImeIds = auxiliaryIds,
+            subtypesByIme = subtypesByImeRef,
+            lastSubtypeImeId = originImeId,
+            lastSubtypeIndex = originSubtypeIndex,
+            savedPreviousImeId = savedPreviousImeId ?: lastKnownVirtualImeId,
+        ) ?: return null
+        val targetSubtype = decision.subtypeIndex?.let { idx ->
+            subtypesByImeObj[decision.imeId]?.getOrNull(idx)
+        }
+        return ResolvedPassThroughTarget(
+            imeId = decision.imeId,
+            subtype = targetSubtype,
+        )
+    }
+
     private suspend fun evaluate(
         context: Context,
         attached: Boolean,
@@ -413,6 +676,8 @@ object ImeAutoSwitchMonitor {
             clearSuppression()
             return@withLock
         }
+        autoSwitchEnabledCached = settings.imeAutoSwitchOnCase
+        writeMirrorEnabled(context, settings.imeAutoSwitchOnCase)
         val state = ImeAutoSwitchState(
             enabled = settings.imeAutoSwitchOnCase,
             savedPreviousImeId = settings.imeSavedPreviousId,
@@ -441,6 +706,10 @@ object ImeAutoSwitchMonitor {
             }
 
             is ImeSwitchDecision.SwitchToKumi -> {
+                if (decision.savedPreviousImeId != null) {
+                    lastKnownVirtualImeId = decision.savedPreviousImeId
+                    lastKnownVirtualSubtypeHash = selectedSubtypeHash(context)
+                }
                 val switched = putDefaultInputMethod(context, decision.kumiImeId)
                 pendingRestore = null
                 clearSuppression()
